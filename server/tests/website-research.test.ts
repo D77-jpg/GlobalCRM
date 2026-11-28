@@ -56,8 +56,12 @@ before(async()=>{
  memory=await MongoMemoryServer.create({instance:{dbName:'website_research_fictional'}});mongoose=await import('mongoose');await mongoose.connect(memory.getUri('website_research_fictional'));
  models=await import('../src/models');service=await import('../src/services/website/research.service');Research=(await import('../src/models/WebsiteResearch')).WebsiteResearch;
  await Promise.all([Research.init(),models.Customer.init()]);
- await models.Project.insertMany([{_id:projectId,name:'Genesis FICTIONAL',slug:'genesis-fixture',code:'GENESIS-TEST',companyName:'FICTIONAL Bags',mailProfileKey:'fixture'},{_id:otherProject,name:'IRONHUE FICTIONAL',slug:'ironhue',code:'IRONHUE-TEST',companyName:'FICTIONAL Weights',mailProfileKey:'fixture'}]);
- await models.User.insertMany([userId,otherUser].map((id,i)=>({_id:id,username:i?'other-fixture':actor.username,displayName:'Fictional Seller',passwordHash:randomBytes(32).toString('hex'),role:'user',status:'active',projectIds:[projectId,otherProject]})));
+ const {ensureDefaultOrganization}=await import('../src/services/organization.service');
+ const organization=await ensureDefaultOrganization();
+ const organizationId=organization._id;
+ actor.organizationId=other.organizationId=foreign.organizationId=String(organizationId);
+ await models.Project.insertMany([{organizationId,_id:projectId,name:'Genesis FICTIONAL',slug:'genesis-fixture',code:'GENESIS-TEST',companyName:'FICTIONAL Bags',mailProfileKey:'fixture'},{organizationId,_id:otherProject,name:'IRONHUE FICTIONAL',slug:'ironhue',code:'IRONHUE-TEST',companyName:'FICTIONAL Weights',mailProfileKey:'fixture'}]);
+ await models.User.insertMany([userId,otherUser].map((id,i)=>({organizationId,_id:id,username:i?'other-fixture':actor.username,displayName:'Fictional Seller',passwordHash:randomBytes(32).toString('hex'),role:'user',status:'active',projectIds:[projectId,otherProject]})));
  const {createApp}=await import('../src/app');server=createServer(createApp());await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+(server.address() as {port:number}).port+'/api';
  const {signToken}=await import('../src/services/auth.service');token=signToken({id:actor.id,username:actor.username,displayName:actor.displayName,role:actor.role}).token;
 });

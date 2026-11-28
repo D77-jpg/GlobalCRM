@@ -96,6 +96,13 @@ export const requireIntegrationProject: RequestHandler = async (req, res, next) 
   }
 };
 
+// Match fixed paths when authentication stops Express before route resolution.
+// Other early failures are grouped without recording their path parameters.
+const fixedAuditPaths = new Set([
+  '/health', '/customers/upsert', '/outcomes', '/stats/overview', '/inquiries',
+  '/products', '/company-profile', '/playbook', '/knowledge/summaries',
+]);
+
 /**
  * 审计日志：响应结束后落一条 IntegrationRequestLog。
  * 必须挂载在认证中间件之前——认证失败（401）恰恰是最需要审计的请求。
@@ -103,10 +110,13 @@ export const requireIntegrationProject: RequestHandler = async (req, res, next) 
  * 不记录 token、请求体与询盘内容。
  */
 export const integrationAuditLog: RequestHandler = (req, res, next) => {
-  const requestId = randomUUID();
+  const requestId = (res.locals.requestId as string | undefined) ?? randomUUID();
   res.locals.requestId = requestId;
   res.setHeader('X-Request-Id', requestId);
   res.locals.integrationStartedAt = process.hrtime.bigint();
+  const auditMount = req.baseUrl;
+  const requestedPath = req.path.replace(/\/+$/, '');
+  const fallbackRoute = fixedAuditPaths.has(requestedPath) ? requestedPath : '/[unmatched]';
 
   res.on('finish', () => {
     const started = res.locals.integrationStartedAt as bigint | undefined;
@@ -116,12 +126,11 @@ export const integrationAuditLog: RequestHandler = (req, res, next) => {
       credentialId: req.integration?.credentialId ?? null,
       projectId: req.project?.id ?? null,
       method: req.method,
-      route: `${req.baseUrl}${req.route?.path ?? ''}` || req.originalUrl.split('?')[0],
+      route: `${auditMount}${typeof req.route?.path === 'string' ? req.route.path : fallbackRoute}`,
       scope: res.locals.integrationScope ?? null,
       statusCode: res.statusCode,
       errorCode: res.locals.apiErrorCode ?? null,
       latencyMs: Math.round(latencyMs),
-      externalId: typeof req.body?.externalId === 'string' ? req.body.externalId : null,
     }).catch(() => undefined);
   });
   next();

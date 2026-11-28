@@ -73,8 +73,10 @@ router.get('/overview', asyncHandler(async (_req, res) => {
   });
 }));
 
-router.get('/errors', asyncHandler(async (_req, res) => {
-  sendSuccess(res, recentErrors());
+const errorQuery = z.object({ requestId: z.uuid().optional() }).strict();
+router.get('/errors', validate({ query: errorQuery }), asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  sendSuccess(res, recentErrors(req.query.requestId as string | undefined));
 }));
 
 router.get('/organizations', asyncHandler(async (_req, res) => {

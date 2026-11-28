@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { randomBytes, generateKeyPairSync, createHash, createPublicKey, verify } from 'node:crypto';
 import { writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createServer, type Socket } from 'node:net';
+import { simpleParser } from 'mailparser';
 import { inquiryFixture } from './fixtures/integration-inquiry';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
@@ -236,26 +238,86 @@ test('C5 code and access token expiration are enforced without relying on TTL de
     assert.equal((await info(good.body.access_token)).status, 401);
     mock.timers.reset();
 });
+async function systemMailFixture() {
+    const sockets = new Set<Socket>();
+    const delivered: string[] = [];
+    const server = createServer(socket => {
+        sockets.add(socket);
+        socket.once('close', () => { sockets.delete(socket); });
+        socket.setEncoding('utf8');
+        socket.write('220 localhost fixture\r\n');
+        let pending = '';
+        let message: string[] | undefined;
+        socket.on('data', chunk => {
+            pending += chunk;
+            let newline: number;
+            while ((newline = pending.indexOf('\r\n')) >= 0) {
+                const line = pending.slice(0, newline);
+                pending = pending.slice(newline + 2);
+                if (message) {
+                    if (line === '.') {
+                        delivered.push(message.join('\r\n'));
+                        message = undefined;
+                        socket.write('250 accepted\r\n');
+                    } else message.push(line);
+                } else if (line.startsWith('EHLO')) socket.write('250-localhost\r\n250 AUTH PLAIN\r\n');
+                else if (line.startsWith('AUTH PLAIN')) socket.write('235 authenticated\r\n');
+                else if (line.startsWith('MAIL FROM:') || line.startsWith('RCPT TO:')) socket.write('250 accepted\r\n');
+                else if (line === 'DATA') { message = []; socket.write('354 send mail\r\n'); }
+                else if (line === 'QUIT') socket.end('221 bye\r\n');
+                else socket.write('500 unsupported fixture command\r\n');
+            }
+        });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    const bound = server.address();
+    assert.ok(bound && typeof bound === 'object');
+    const env = (await import('../src/config/env')).default;
+    const settings = {
+        MAIL_TRANSPORT: 'smtp', smtpConfigured: true, SMTP_HOST: '127.0.0.1', SMTP_PORT: bound.port,
+        SMTP_SECURE: false, SMTP_REQUIRE_TLS: false, SMTP_USER: 'fixture', SMTP_PASS: 'fictional-credential',
+    };
+    const previous = Object.fromEntries(Object.keys(settings).map(key => [key, env[key as keyof typeof env]]));
+    const { closeMailer } = await import('../src/services/mailer.service');
+    closeMailer();
+    Object.assign(env, settings);
+    return {
+        delivered,
+        async close() {
+            closeMailer();
+            Object.assign(env, previous);
+            for (const socket of sockets) socket.destroy();
+            await new Promise<void>(resolve => server.close(() => resolve()));
+        },
+    };
+}
+
 test('C5 two-step verification is required and its proof is carried into the ID Token', async () => {
-    let code = '';
-    mock.method(console, 'warn', (message: unknown) => { code = /\b\d{6}\b/.exec(String(message))?.[0] ?? code; });
-    const pass = password(), user = await f.asA(async () => f.m.User.create({ organizationId: f.org._id, username: 'fictional-c5-otp', displayName: 'Fictional OTP User', email: 'fictional-otp@example.test', twoFactorEnabled: true, role: 'viewer', passwordHash: await f.m.hashPassword(pass), projectIds: [f.project._id] }));
-    const jar = new Jar(), challenge = await jar.json('/api/auth/login', 'POST', { username: user.username, password: pass });
-    assert(challenge.body.data.twoFactorRequired);
-    const started = await start(jar);
-    assert.equal((await jar.json('/api/auth/oauth/interactions/' + started.uid)).status, 401);
-    assert.equal((await jar.json('/api/auth/login/verify-2fa', 'POST', { challengeId: challenge.body.data.challengeId, code })).status, 200);
-    const token = await exchange(await authorize(jar, { scopes: ['openid', 'email'] }));
-    assert.equal(token.status, 200);
-    const payload = JSON.parse(Buffer.from(token.body.id_token.split('.')[1], 'base64url').toString());
-    assert(payload.amr.includes('otp'));
-    assert(payload.auth_time);
-    const profile = await info(token.body.access_token);
-    assert.equal(profile.body.email_verified, false);
-    assert.equal(profile.body.email, 'fictional-otp@example.test');
-    await f.asA(() => f.m.User.updateOne({ _id: user._id }, { $inc: { oauthSecurityVersion: 1 }, $set: { twoFactorEnabled: false } }));
-    assert.equal((await info(token.body.access_token)).status, 401);
-    mock.restoreAll();
+    const mail = await systemMailFixture();
+    try {
+        const pass = password(), user = await f.asA(async () => f.m.User.create({ organizationId: f.org._id, username: 'fictional-c5-otp', displayName: 'Fictional OTP User', email: 'fictional-otp@example.test', twoFactorEnabled: true, role: 'viewer', passwordHash: await f.m.hashPassword(pass), projectIds: [f.project._id] }));
+        const jar = new Jar(), challenge = await jar.json('/api/auth/login', 'POST', { username: user.username, password: pass });
+        assert(challenge.body.data.twoFactorRequired);
+        assert.equal(mail.delivered.length, 1);
+        const email = await simpleParser(mail.delivered[0]);
+        const code = /\b\d{6}\b/.exec(email.text ?? '')?.[0];
+        assert.ok(code);
+        const started = await start(jar);
+        assert.equal((await jar.json('/api/auth/oauth/interactions/' + started.uid)).status, 401);
+        assert.equal((await jar.json('/api/auth/login/verify-2fa', 'POST', { challengeId: challenge.body.data.challengeId, code })).status, 200);
+        const token = await exchange(await authorize(jar, { scopes: ['openid', 'email'] }));
+        assert.equal(token.status, 200);
+        const payload = JSON.parse(Buffer.from(token.body.id_token.split('.')[1], 'base64url').toString());
+        assert(payload.amr.includes('otp'));
+        assert(payload.auth_time);
+        const profile = await info(token.body.access_token);
+        assert.equal(profile.body.email_verified, false);
+        assert.equal(profile.body.email, 'fictional-otp@example.test');
+        await f.asA(() => f.m.User.updateOne({ _id: user._id }, { $inc: { oauthSecurityVersion: 1 }, $set: { twoFactorEnabled: false } }));
+        assert.equal((await info(token.body.access_token)).status, 401);
+    } finally {
+        await mail.close();
+    }
 });
 test('C5 shared Mongo rate limit enforces client and subject budget', async () => {
     const good = await exchange(await authorize(viewer));

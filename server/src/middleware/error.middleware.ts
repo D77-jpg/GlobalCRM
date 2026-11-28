@@ -13,21 +13,16 @@
  */
 import type { ErrorRequestHandler, RequestHandler } from 'express';
 import mongoose from 'mongoose';
-import env from '../config/env';
 import { createLogger } from '../config/logger';
 import { ApiError, type ApiErrorDetail } from '../utils/ApiError';
 import { captureError } from '../services/error-monitor.service';
+import { currentRequestDuration } from './request-id.middleware';
 
 const logger = createLogger('http');
 
-/** Query strings can contain tokens; only log/echo the URL path. */
-function safeRequestPath(req: { originalUrl: string }): string {
-  return req.originalUrl.split('?')[0];
-}
-
 /** 404：路由不存在 */
-export const notFoundHandler: RequestHandler = (req, _res, next) => {
-  next(ApiError.notFound(`接口不存在: ${req.method} ${safeRequestPath(req)}`));
+export const notFoundHandler: RequestHandler = (_req, _res, next) => {
+  next(ApiError.notFound('接口不存在'));
 };
 
 interface MongoServerErrorLike extends Error {
@@ -72,19 +67,15 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
   } else if ((err as { type?: string })?.type === 'entity.parse.failed') {
     apiError = ApiError.badRequest('请求体不是合法的 JSON');
   } else {
-    apiError = ApiError.internal(env.isProd ? '服务器内部错误，请稍后重试' : (err as Error)?.message || '服务器内部错误');
+    apiError = ApiError.internal('服务器内部错误，请稍后重试');
   }
 
-  // 4xx 记 warn，5xx 记 error 并带堆栈
-  // Integration routes contain caller-supplied refs; avoid reflecting raw path segments.
-  const requestPath = req.path.startsWith('/api/integrations/') ? '/api/integrations/[redacted]' : safeRequestPath(req);
-  const logLine = `${req.method} ${requestPath} -> ${apiError.statusCode} ${apiError.code}`;
-  if (apiError.statusCode >= 500) {
-    logger.error(logLine, { status:apiError.statusCode,code:apiError.code });
-    captureError(err, { status: apiError.statusCode, method: req.method, route: requestPath });
-  } else {
-    logger.warn(logLine, { status:apiError.statusCode,code:apiError.code });
-  }
+  const requestId = res.locals.requestId as string | undefined;
+  const route = typeof req.route?.path === 'string' ? req.route.path : undefined;
+  const meta = { status: apiError.statusCode, code: apiError.code, requestId, durationMs: currentRequestDuration() };
+  captureError(err, { ...meta, method: req.method, route });
+  const log = apiError.statusCode >= 500 ? logger.error : logger.warn;
+  log('HTTP 请求错误', meta);
 
   // 供集成 API 审计日志记录稳定错误码（仅错误码，不含敏感内容）
   res.locals.apiErrorCode = apiError.code;
@@ -97,8 +88,6 @@ export const errorHandler: ErrorRequestHandler = (err, req, res, _next) => {
       ...(apiError.details ? { details: apiError.details } : {}),
       // 集成请求带 requestId，便于两端对账排查
       ...(res.locals.requestId ? { requestId: res.locals.requestId } : {}),
-      // 仅开发环境返回堆栈，便于调试
-      ...(!env.isProd && apiError.statusCode >= 500 && err?.stack ? { stack: String(err.stack) } : {}),
     },
   });
 };

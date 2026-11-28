@@ -5,11 +5,11 @@ import { mountOAuth } from './services/oauth-provider';
  * 只负责「中间件 + 路由」的组合，不监听端口（便于测试时直接 import app）。
  */
 import express, { type Application } from 'express';
+import { captureError } from './services/error-monitor.service';
 import { httpMetricsMiddleware, renderMetrics } from './services/metrics.service';
 import cors from 'cors';
 import helmet from 'helmet';
 import compression from 'compression';
-import morgan from 'morgan';
 import { rateLimit } from 'express-rate-limit';
 
 import env from './config/env';
@@ -59,8 +59,7 @@ const corsOptions: cors.CorsOptions = {
       callback(null, true);
       return;
     }
-    logger.warn(`拒绝跨域请求，origin=${origin} 不在白名单内`);
-    callback(ApiError.forbidden(`来源 ${origin} 未被允许跨域访问`));
+    callback(ApiError.forbidden('来源未被允许跨域访问'));
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -92,6 +91,22 @@ export function createApp(): Application {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(requestIdMiddleware);
+  app.use((req, res, next) => {
+    const start = performance.now();
+    const logSuccess = !req.path.startsWith('/api/health') && !req.path.startsWith('/api/tracking/');
+    res.once('finish', () => {
+      const status = res.statusCode;
+      if (res.locals.apiErrorCode || (status < 400 && !logSuccess)) return;
+      const level = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
+      const requestId = res.locals.requestId as string;
+      if (status >= 400) {
+        const route = typeof req.route?.path === 'string' ? req.route.path : undefined;
+        captureError(undefined, { status, requestId, method: req.method, route });
+      }
+      safeLog(level, 'http', { status, requestId, durationMs: performance.now() - start });
+    });
+    next();
+  });
   if (env.METRICS_ENABLED) app.use(httpMetricsMiddleware);
 
   /* ---------- 安全与基础中间件 ---------- */
@@ -138,9 +153,6 @@ export function createApp(): Application {
       : LARGE_BODY_ROUTE.test(req.path) ? largeBodyJson : defaultBodyJson
   )(req, res, next));
   app.use((req, res, next) => (LARGE_BODY_ROUTE.test(req.path) ? largeBodyUrl : defaultBodyUrl)(req, res, next));
-
-  /* ---------- 访问日志 ---------- */
-  app.use(morgan((tokens,req,res)=>{safeLog('info','http',{status:Number(tokens.status(req,res)),durationMs:Number(tokens['response-time'](req,res))});return undefined;},{skip:req=>req.originalUrl.startsWith('/api/health')||req.originalUrl.startsWith('/api/tracking/')}));
 
   /* ---------- 路由 ---------- */
   app.use('/api', apiLimiter, apiRoutes);

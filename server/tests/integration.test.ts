@@ -868,3 +868,25 @@ test('审计日志：请求被记录且不含敏感内容', async () => {
   const denied = await IntegrationRequestLog.findOne({ statusCode: 401 }).lean();
   assert.ok(denied);
 });
+
+
+test('集成审计和响应使用相同的服务端请求 ID', async () => {
+  const response = await fetch(`${baseUrl}/health?fixture=PRIVATE_REQUEST_MARKER`, {
+    headers: { 'x-request-id': 'PRIVATE_REQUEST_MARKER' },
+  });
+  assert.equal(response.status, 401);
+  const id = response.headers.get('x-request-id');
+  assert.ok(id);
+  assert.match(id, /^[0-9a-f-]{36}$/);
+  const { error } = await response.json() as { error: { requestId: string } };
+  assert.equal(error.requestId, id);
+  let row: Awaited<ReturnType<typeof IntegrationRequestLog.findOne>> = null;
+  for (let attempt = 0; attempt < 25; attempt++) {
+    row = await IntegrationRequestLog.findOne({ requestId: id });
+    if (row) break;
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  assert.equal(row?.route, '/api/integrations/v1/health');
+  assert.equal(row?.requestId, id);
+  assert.doesNotMatch(JSON.stringify(row), /PRIVATE_REQUEST_MARKER/);
+});
