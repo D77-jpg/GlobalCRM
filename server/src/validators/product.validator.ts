@@ -4,7 +4,7 @@ import {idParamsSchema,isoDateSchema,optionalText,paginationQuerySchema} from '.
 
 const cartonDimension = z.number().finite().min(0.01).max(2_000);
 const cartonWeight = z.number().finite().min(0.001).max(10_000);
-const cartonSchema = z.object({
+export const cartonSchema = z.object({
   lengthCm: cartonDimension, widthCm: cartonDimension, heightCm: cartonDimension,
   pcsPerCarton: z.number().int().min(1).max(1_000_000),
   grossKg: cartonWeight, netKg: cartonWeight,

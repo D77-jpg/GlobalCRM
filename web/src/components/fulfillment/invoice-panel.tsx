@@ -9,6 +9,7 @@ import { downloadFile } from '@/lib/download';
 import type { Paginated, QuotationCurrency } from '@/types';
 import { billingMoney, billingSelectClass, formValue, type Invoice, type Payment, type Profile } from './billing-data';
 import { BillingField, BillingForm } from './billing-form';
+import { ShipmentPanel } from './shipment-panel';
 
 type ApprovedQuote = { id: string; quotationNo: string; title: string; version: number; currency: QuotationCurrency };
 type QualifiedSample = { id: string; title: string; currency: QuotationCurrency; feeConfirmedAt?: string;
@@ -113,6 +114,7 @@ export function InvoicePanel({ accountId, dealId, readOnly }: { accountId: strin
   const { t, language } = useI18n();
   const [issue, setIssue] = useState(false);
   const [openId, setOpenId] = useState('');
+  const [shipmentId, setShipmentId] = useState('');
   const [page, setPage] = useState(1);
   const route = `/accounts/${accountId}/deals/${dealId}`;
   const root = billing + route;
@@ -148,8 +150,11 @@ export function InvoicePanel({ accountId, dealId, readOnly }: { accountId: strin
           <Button type="button" variant="outline" className="min-h-11" onClick={() => download('contract')}>{t('fulfillment.downloadContract')}</Button>
           <Button type="button" variant="outline" className="min-h-11" aria-expanded={openId === row.id}
             onClick={() => { setOpenId(openId === row.id ? '' : row.id); void invoices.run(); }}>{t('fulfillment.slips')}</Button>
+          <Button type="button" variant="outline" className="min-h-11" aria-expanded={shipmentId === row.id}
+            onClick={() => setShipmentId(shipmentId === row.id ? '' : row.id)}>{t('shipping.title')}</Button>
         </div>
         {openId === row.id && <InvoiceReceipts row={row} readOnly={readOnly} />}
+        {shipmentId === row.id && <ShipmentPanel invoiceId={row.id} currency={row.currency} accountId={accountId} readOnly={readOnly} />}
       </div>;
     })}
     {invoices.data && invoices.data.totalPages > 1 && <div className="flex gap-2">

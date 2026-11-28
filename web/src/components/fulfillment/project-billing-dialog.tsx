@@ -17,6 +17,7 @@ import {
   type Invoice, type Payment, type Profile,
 } from './billing-data';
 import { BillingField, BillingForm } from './billing-form';
+import { ShipmentPanel } from './shipment-panel';
 
 const billing = '/fulfillment';
 
@@ -120,10 +121,11 @@ function ProjectReceipts() {
   const [status, setStatus] = useState<typeof paymentStates[number]>('pending');
   const [page, setPage] = useState(1);
   const [reviewing, setReviewing] = useState('');
+  const [shipping, setShipping] = useState('');
   const receipts = useAsync(() => apiGet<Paginated<Payment>>(billing + '/payments', { params: { status, page, limit: 20 } }), [status, page]);
   return <div className="space-y-3">
     <BillingField label={t('fulfillment.slips')}><select className={billingSelectClass} value={status} onChange={event => {
-      setReviewing(''); setPage(1); setStatus(event.target.value as typeof status);
+      setReviewing(''); setShipping(''); setPage(1); setStatus(event.target.value as typeof status);
     }}>
       {paymentStates.map(state => <option key={state} value={state}>{t(`fulfillment.${state}`)}</option>)}
     </select></BillingField>
@@ -143,12 +145,15 @@ function ProjectReceipts() {
         ).catch(reason => toast.error(toErrorMessage(reason)))}>{t('fulfillment.downloadSlip')}</Button>
         {status === 'pending' && receipt.submittedBy !== userId && receipt.invoice && <Button type="button" className="min-h-11"
           onClick={() => setReviewing(receipt.id)}>{t('fulfillment.review')}</Button>}
+        {receipt.invoice && <Button type="button" variant="outline" className="min-h-11" aria-expanded={shipping === receipt.id}
+          onClick={() => setShipping(shipping === receipt.id ? '' : receipt.id)}>{t('shipping.title')}</Button>}
       </div>
       {status === 'pending' && receipt.submittedBy === userId && <p className="text-muted-foreground">{t('fulfillment.separate')}</p>}
       {reviewing === receipt.id && <ReceiptReview receipt={receipt} close={() => setReviewing('')} refresh={async () => {
         if (page > 1 && receipts.data?.items.length === 1) setPage(page - 1);
         else await receipts.run();
       }} />}
+      {shipping === receipt.id && receipt.invoice && <ShipmentPanel invoiceId={receipt.invoiceId} currency={receipt.invoice.currency} financeOnly />}
     </article>)}
     {receipts.data && receipts.data.totalPages > 1 && <div className="flex flex-wrap gap-2">
       <Button type="button" variant="outline" className="min-h-11" disabled={!receipts.data.hasPrev} onClick={() => setPage(page - 1)}>{t('account.previous')}</Button>

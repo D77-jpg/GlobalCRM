@@ -9,6 +9,7 @@ import { inboxZh, inboxEn } from './inbox';
 import { tradeZh, tradeEn } from './trade';
 import { samplesZh, samplesEn } from './samples';
 import { fulfillmentZh, fulfillmentEn } from './fulfillment';
+import { shippingZh, shippingEn } from './shipping';
 /**
  * Lightweight i18n for the CRM shell.
  *
@@ -68,6 +69,7 @@ const zh = {
   ...tradeZh,
   ...samplesZh,
   ...fulfillmentZh,
+  ...shippingZh,
   'products.unitCost': '工厂单位成本',
   'products.unitCostCurrency': '工厂成本币种',
   'products.unitCostCurrencyUnknown': '待确认',
@@ -423,6 +425,7 @@ const en: Record<TranslationKey, string> = {
   ...tradeEn,
   ...samplesEn,
   ...fulfillmentEn,
+  ...shippingEn,
   'products.unitCost': 'Factory unit cost',
   'products.unitCostCurrency': 'Factory cost currency',
   'products.unitCostCurrencyUnknown': 'Unconfirmed',

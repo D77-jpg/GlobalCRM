@@ -21,6 +21,7 @@ import { runMailQueue } from '../services/mail-queue.service';
 import { syncInbox } from '../services/mail-sync.service';
 import { runWhatsAppMedia } from '../services/whatsapp-media.service';
 import { runSampleOrderJobs } from '../services/sample-order-worker.service';
+import { runTradeShipmentJobs } from '../services/trade-shipment-worker.service';
 
 const logger = createLogger('worker');
 const timers: NodeJS.Timeout[] = [];
@@ -54,6 +55,14 @@ export function startBackgroundJobs(): void {
     };
     sampleTick();
     timers.push(setInterval(sampleTick, 15_000));
+    let restocks: Promise<void> | undefined;
+    const restockTick = () => {
+      restocks ??= trackBackgroundRun(() => runTradeShipmentJobs())
+        .catch(() => logger.warn('补货任务本轮失败'))
+        .finally(() => { restocks = undefined; });
+    };
+    restockTick();
+    timers.push(setInterval(restockTick, 30_000));
     timers.push(setInterval(() => {
       void trackBackgroundRun(runWhatsAppMedia).catch(() => logger.warn('WhatsApp 媒体队列本轮失败'));
     }, 2500));
