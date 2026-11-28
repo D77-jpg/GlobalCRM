@@ -31,6 +31,14 @@ import { cancelPendingOutreachLetters } from './outreach-followup.service';
 
 const logger = createLogger('customer-service');
 
+function followUpDayBounds(now = new Date()) {
+  const today = new Date(now);
+  today.setHours(0, 0, 0, 0);
+  const tomorrow = new Date(today);
+  tomorrow.setDate(tomorrow.getDate() + 1);
+  return { today, tomorrow };
+}
+
 /** 负责人摘要（populate 后转出的对外结构） */
 export interface OwnerDto {
   id: string;
@@ -136,10 +144,7 @@ export function buildCustomerFilter(query: ListCustomersQuery): FilterQuery<ICus
 
   // 跟进时间筛选：以本地时区「今天 0 点」为分界
   if (query.followUp && query.followUp !== 'all') {
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
-    const startOfTomorrow = new Date(startOfToday);
-    startOfTomorrow.setDate(startOfTomorrow.getDate() + 1);
+    const { today: startOfToday, tomorrow: startOfTomorrow } = followUpDayBounds();
 
     if (query.followUp === 'overdue') {
       filter.nextFollowUpAt = { $lt: startOfToday };
@@ -151,6 +156,23 @@ export function buildCustomerFilter(query: ListCustomersQuery): FilterQuery<ICus
   }
 
   return filter as FilterQuery<ICustomer>;
+}
+
+export async function listDueFollowUpCustomers(actor: AuthUser, input: { afterAt?: string; afterId?: string }) {
+  if (!actor.organizationId || !Types.ObjectId.isValid(actor.organizationId)) throw ApiError.forbidden();
+  const { tomorrow } = followUpDayBounds();
+  const after = input.afterAt && input.afterId ? {
+    $or: [
+      { nextFollowUpAt: { $gt: new Date(input.afterAt) } },
+      { nextFollowUpAt: new Date(input.afterAt), _id: { $gt: new Types.ObjectId(input.afterId) } },
+    ],
+  } : {};
+  const rows = await Customer.find({
+    ...customerScope(actor), ...after, organizationId: actor.organizationId, nextFollowUpAt: { $type: 'date', $lt: tomorrow },
+  }).select('name company nextFollowUpAt').sort({ nextFollowUpAt: 1, _id: 1 }).limit(21).lean();
+  const items = rows.slice(0, 20).map(row => ({ id: String(row._id), name: row.company || row.name, at: row.nextFollowUpAt! }));
+  const last = items.at(-1);
+  return { items, next: last && rows.length > items.length ? { afterId: last.id, afterAt: last.at } : null };
 }
 
 /* ------------------------------------------------------------------ */

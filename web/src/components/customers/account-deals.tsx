@@ -1,4 +1,5 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -173,8 +174,9 @@ function DealQuotations({ root, dealId, readOnly }: { root: string; dealId: stri
   </div>;
 }
 
-export function AccountDeals({ accountId }: { accountId: string }) {
+export function AccountDeals({ accountId, dealId, editDeal }: { accountId: string; dealId?: string; editDeal?: boolean }) {
   const { t } = useI18n();
+  const [params, setParams] = useSearchParams();
   const readOnly = useAuthStore(state => state.user?.role === 'viewer');
   const root = '/accounts/' + accountId;
   const [page, setPage] = useState(1);
@@ -182,8 +184,28 @@ export function AccountDeals({ accountId }: { accountId: string }) {
   const [dealEditor, setDealEditor] = useState<Deal | null>();
   const [quoteDeal, setQuoteDeal] = useState<string>();
   const contacts = useAsync(() => apiGet<Contact[]>(root + '/contacts'), [root]);
-  const deals = useAsync(() => apiGet<Paginated<Deal>>(root + '/deals', { params: { page, limit: 10 } }), [root, page]);
-  return <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(230px,1fr)_minmax(0,2fr)]">
+  const selectedId = /^[a-f0-9]{24}$/.test(dealId ?? '') ? dealId : undefined;
+  const deals = useAsync(() => selectedId
+    ? apiGet<Deal>(root + '/deals/' + selectedId).then(item => ({
+      items: [item], total: 1, page: 1, limit: 1, totalPages: 1, hasPrev: false, hasNext: false,
+    }))
+    : apiGet<Paginated<Deal>>(root + '/deals', { params: { page, limit: 10 } }), [root, page, selectedId]);
+  useEffect(() => {
+    if (!selectedId || !deals.data?.items[0]) return;
+    document.getElementById('account-deals')?.scrollIntoView({ block: 'start' });
+  }, [selectedId, deals.data]);
+  useEffect(() => {
+    if (!editDeal || readOnly || !selectedId) return;
+    const match = deals.data?.items.find(row => row.id === selectedId);
+    if (match) setDealEditor(match);
+  }, [deals.data, editDeal, readOnly, selectedId]);
+  function clearBoardSelection() {
+    const next = new URLSearchParams(params);
+    next.delete('deal');
+    next.delete('editDeal');
+    setParams(next, { replace: true });
+  }
+  return <div id="account-deals" className="grid min-w-0 scroll-mt-4 items-start gap-4 lg:grid-cols-[minmax(230px,1fr)_minmax(0,2fr)]">
     <Card className="min-w-0">
       <CardHeader className="gap-2">
         <CardTitle>{t('account.contacts')}</CardTitle>
@@ -205,12 +227,20 @@ export function AccountDeals({ accountId }: { accountId: string }) {
     <Card className="min-w-0">
       <CardHeader className="gap-2">
         <CardTitle>{t('account.deals')}</CardTitle>
+        {selectedId && <Button type="button" className="min-h-11 self-start" variant="outline" onClick={clearBoardSelection}>{t('account.allDeals')}</Button>}
         {!readOnly && <Button type="button" className="min-h-11 self-start" onClick={() => setDealEditor(null)}>{t('account.newDeal')}</Button>}
       </CardHeader>
       <CardContent className="space-y-3">
         {deals.loading && <p role="status">{t('common.loading')}</p>}
         {deals.error && <p role="alert" className="text-destructive">{deals.error}</p>}
-        {dealEditor !== undefined && <DealEditor key={dealEditor?.id ?? 'new'} root={root} deal={dealEditor} contacts={contacts.data ?? []} reload={deals.run} onClose={() => setDealEditor(undefined)} />}
+        {dealEditor !== undefined && <DealEditor key={dealEditor?.id ?? 'new'} root={root} deal={dealEditor} contacts={contacts.data ?? []} reload={deals.run} onClose={() => {
+          setDealEditor(undefined);
+          if (editDeal) {
+            const next = new URLSearchParams(params);
+            next.delete('editDeal');
+            setParams(next, { replace: true });
+          }
+        }} />}
         {deals.data?.items.length === 0 && <p>{t('account.emptyDeals')}</p>}
         {deals.data?.items.map(deal => <article key={deal.id} className="space-y-2 break-words rounded-md border p-3 text-sm">
           <h3 className="font-semibold">{deal.title}</h3>

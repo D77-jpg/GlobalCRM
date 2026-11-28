@@ -1,14 +1,15 @@
 import { createHash } from 'node:crypto';
-import { Types, type ClientSession } from 'mongoose';
+import { Types, type ClientSession, type PipelineStage } from 'mongoose';
 import { Contact, Customer, Deal, Quotation, roundMoney } from '../models';
 import { AccountMigrationReview } from '../models/AccountMigrationReview';
 import type { IContact } from '../models/Contact';
-import type { IDeal } from '../models/Deal';
+import { DEAL_STAGES, type IDeal } from '../models/Deal';
 import type { AuthUser } from '../types/express';
 import { accountContactScope, legacyAccountContacts } from '../utils/account-contacts';
 import { archivedCustomerIds, salesCustomerScope, isProjectManager, requireProjectId } from '../utils/access';
 import { ApiError } from '../utils/ApiError';
 import { buildPaginated } from '../utils/pagination';
+import { escapeRegExp } from '../utils/text';
 import { activeExchangeRate, convertQuotationAmount, getProjectExchangeRate } from './quotation-exchange-rate.service';
 
 function projectOrganizationScope(actor: AuthUser) {
@@ -30,6 +31,8 @@ type DealTerms = Pick<IDeal, 'title' | 'stage' | 'expectedAmount' | 'currency' |
 };
 type DealInput = DealTerms & { source: 'inquiry' | 'repeat_order'; requestKey: string };
 type Page = { page: number; limit: number };
+type BoardStage = typeof DEAL_STAGES[number] | 'unset';
+type BoardRow = IDeal & { _id: Types.ObjectId; account: { name: string; company?: string } };
 
 function contactDto(contact: IContact & { _id: Types.ObjectId }) {
   const { _id, source, name, email, phone, whatsapp, title, role, discoverySource, discoveredAt, confidence } = contact;
@@ -150,6 +153,58 @@ export async function listAccountDeals(accountId: string, actor: AuthUser, { pag
     Deal.countDocuments(scope),
   ]);
   return buildPaginated(rows.map(dealDto), total, page, limit);
+}
+
+export async function getAccountDeal(accountId: string, dealId: string, actor: AuthUser) {
+  const scope = accountContactScope(await getAccount(accountId, actor));
+  const deal = await Deal.findOne({ ...scope, _id: dealId }).lean();
+  if (!deal) throw ApiError.notFound('商机不存在或无权访问');
+  return dealDto(deal);
+}
+
+export async function listDealBoard(actor: AuthUser, query: Page & { stage?: BoardStage; search?: string }) {
+  const scope = projectOrganizationScope(actor);
+  const stages = query.stage ? [query.stage] : [...DEAL_STAGES, 'unset'] as const;
+  const search = query.search ? new RegExp(escapeRegExp(query.search), 'i') : null;
+  const lanes = Object.fromEntries(stages.map(stage => [stage, [
+    { $match: { stage: stage === 'unset' ? null : stage } },
+    { $sort: { updatedAt: -1, _id: -1 } },
+    { $skip: (query.page - 1) * query.limit },
+    { $limit: query.limit },
+  ] satisfies PipelineStage.FacetPipelineStage[]]));
+  const [result] = await Deal.aggregate<Record<string, BoardRow[]> & { counts: { _id: BoardStage | null; total: number }[] }>([
+    { $match: { ...scope, ...(query.stage ? { stage: query.stage === 'unset' ? null : query.stage } : {}) } },
+    { $lookup: {
+      from: Customer.collection.name, localField: 'accountId', foreignField: '_id', as: 'account',
+      pipeline: [
+        { $match: { ...salesCustomerScope(actor), ...scope, archivedAt: null } },
+        { $project: { _id: 0, name: 1, company: 1 } },
+      ],
+    } },
+    { $unwind: '$account' },
+    ...(search ? [{ $match: { $or: [{ title: search }, { 'account.name': search }, { 'account.company': search }] } }] : []),
+    { $facet: { ...lanes, counts: [{ $group: { _id: '$stage', total: { $sum: 1 } } }] } },
+  ]);
+  return stages.map(stage => {
+    const total = result.counts.find(entry => (entry._id ?? 'unset') === stage)?.total ?? 0;
+    const rows = result[stage].map(row => ({ ...dealDto(row), company: row.account.company || row.account.name }));
+    return { stage, ...buildPaginated(rows, total, query.page, query.limit) };
+  });
+}
+
+export async function moveDealStage(
+  accountId: string, dealId: string, actor: AuthUser,
+  input: { stage: typeof DEAL_STAGES[number]; expectedUpdatedAt: string },
+) {
+  const scope = accountContactScope(await getAccount(accountId, actor));
+  const expected = new Date(input.expectedUpdatedAt);
+  const changed = await Deal.findOneAndUpdate({ ...scope, _id: dealId, updatedAt: expected }, {
+    $set: { stage: input.stage, updatedAt: new Date(Math.max(Date.now(), expected.getTime() + 1)) },
+    ...(input.stage === 'lost' ? {} : { $unset: { lossReason: 1 } }),
+  }, { new: true, timestamps: false, runValidators: true });
+  if (changed) return dealDto(changed);
+  if (!await Deal.exists({ ...scope, _id: dealId })) throw ApiError.notFound('商机不存在或无权访问');
+  throw ApiError.conflict('商机已更新，请刷新看板后重试');
 }
 
 export async function updateAccountDeal(accountId: string, dealId: string, actor: AuthUser, input: DealTerms) {

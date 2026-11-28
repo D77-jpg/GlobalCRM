@@ -5,7 +5,7 @@
  * 数据与条件全部托管在 useCustomerStore，页面只负责「组装」与「交互反馈」。
  */
 import * as React from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {useUiStore} from '@/store/ui.store';
 import { toast } from 'sonner';
 import { Download, FileSpreadsheet, Columns3, Table2, Trash2, UserPlus } from 'lucide-react';
@@ -356,6 +356,7 @@ export function CustomersPage(): React.JSX.Element {
         }
         actions={
           <>
+            <Button asChild variant="outline" size="sm"><Link to="/customers/deals">{t('account.board')}</Link></Button>
             <div className="os-segmented text-xs">
               <button
                 type="button"

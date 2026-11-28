@@ -35,16 +35,20 @@ import {
 import { FOLLOW_UP_METHOD_OPTIONS, FOLLOW_UP_RESULT_OPTIONS } from '@/constants';
 import { useFollowUpStore } from '@/store/followup.store';
 import { useSaveShortcut } from '@/hooks/use-ui';
+import { useI18n } from '@/i18n';
 import type { FollowUp, FollowUpInput, FollowUpMethod, FollowUpResult } from '@/types';
 
 export interface FollowUpDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   customerId: string;
+  customerName?: string;
+  refreshDetail?: boolean;
   /** 传入已有跟进记录则为「编辑模式」，为空则是「新增模式」 */
   followUp?: FollowUp | null;
   /** 保存（新增 / 编辑）成功后回调：可能同步了 nextFollowUpAt，详情页据此刷新客户档案 */
   onSaved?: () => void;
+  onSavedAndNext?: () => void;
 }
 
 /** 表单值 → 接口载荷（时间空串转 undefined，让后端按默认处理） */
@@ -107,13 +111,18 @@ export function FollowUpDialog({
   open,
   onOpenChange,
   customerId,
+  customerName,
+  refreshDetail = true,
   followUp,
   onSaved,
+  onSavedAndNext,
 }: FollowUpDialogProps): React.JSX.Element {
+  const { t } = useI18n();
   const createFollowUp = useFollowUpStore((state) => state.createFollowUp);
   const updateFollowUp = useFollowUpStore((state) => state.updateFollowUp);
   const isEdit = Boolean(followUp);
   const [submitting, setSubmitting] = React.useState(false);
+  const submission = React.useRef(false);
   const [serverError, setServerError] = React.useState<string | null>(null);
 
   const {
@@ -141,20 +150,25 @@ export function FollowUpDialog({
   const methodValue = watch('method');
   const resultValue = watch('result');
 
-  const submit = React.useCallback(async () => {
+  const submit = React.useCallback(async (advance = false) => {
     await handleSubmit(async (values) => {
+      if (submission.current) return;
+      submission.current = true;
       setSubmitting(true);
       setServerError(null);
       try {
         if (followUp) {
           await updateFollowUp(customerId, followUp.id, toPayload(values));
-          toast.success('跟进记录已更新');
+          toast.success(t('followup.updated'));
         } else {
-          await createFollowUp(customerId, toPayload(values));
-          toast.success('跟进记录已保存');
+          await createFollowUp(customerId, toPayload(values), { refreshDetail });
+          toast.success(t('followup.saved'));
         }
-        onSaved?.();
-        onOpenChange(false);
+        if (advance && onSavedAndNext) onSavedAndNext();
+        else {
+          onSaved?.();
+          onOpenChange(false);
+        }
       } catch (error) {
         if (error instanceof ApiClientError) {
           for (const detail of error.details) {
@@ -165,13 +179,14 @@ export function FollowUpDialog({
           }
           setServerError(error.message);
         } else {
-          setServerError(error instanceof Error ? error.message : '保存失败，请稍后重试');
+          setServerError(error instanceof Error ? error.message : t('followup.saveFailed'));
         }
       } finally {
+        submission.current = false;
         setSubmitting(false);
       }
     })();
-  }, [handleSubmit, customerId, followUp, createFollowUp, updateFollowUp, onOpenChange, onSaved, setError]);
+  }, [handleSubmit, customerId, refreshDetail, followUp, createFollowUp, updateFollowUp, onOpenChange, onSaved, onSavedAndNext, setError, t]);
 
   useSaveShortcut(() => {
     if (open && !submitting) void submit();
@@ -181,16 +196,15 @@ export function FollowUpDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
-      <DialogContent className="max-w-xl">
+      <DialogContent className="max-w-xl" data-no-translate>
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <NotebookPen className="h-4 w-4 text-primary" aria-hidden />
-            {isEdit ? '编辑跟进记录' : '新增跟进记录'}
+            {t(isEdit ? 'followup.edit' : 'followup.new')}
           </DialogTitle>
           <DialogDescription>
-            {isEdit
-              ? '修改这次联系的方式与结果，保存后立即刷新列表。带 * 的为必填项。'
-              : '记录这次联系的方式与结果，方便后续追溯。带 * 的为必填项。'}
+            {customerName ? t('account.boardFollowUpCustomer', { name: customerName })
+              : t(isEdit ? 'followup.editHint' : 'followup.newHint')}
           </DialogDescription>
         </DialogHeader>
 
@@ -210,43 +224,43 @@ export function FollowUpDialog({
             ) : null}
 
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="跟进方式" required htmlFor="fu-method" error={fieldError('method')}>
+              <Field label={t('followup.method')} required htmlFor="fu-method" error={fieldError('method')}>
                 <Select
                   value={methodValue}
                   onValueChange={(value) => setValue('method', value as FollowUpMethod, { shouldValidate: true })}
                 >
                   <SelectTrigger id="fu-method" invalid={Boolean(errors.method)}>
-                    <SelectValue placeholder="请选择方式" />
+                    <SelectValue placeholder={t('followup.method')} />
                   </SelectTrigger>
                   <SelectContent>
                     {FOLLOW_UP_METHOD_OPTIONS.map((option) => (
                       <SelectItem key={option.value} value={option.value}>
-                        {option.label}
+                        {t(`followup.method.${option.value}`)}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </Field>
 
-              <Field label="跟进结果" required htmlFor="fu-result" error={fieldError('result')}>
+              <Field label={t('followup.result')} required htmlFor="fu-result" error={fieldError('result')}>
                 <Select
                   value={resultValue}
                   onValueChange={(value) => setValue('result', value as FollowUpResult, { shouldValidate: true })}
                 >
                   <SelectTrigger id="fu-result" invalid={Boolean(errors.result)}>
-                    <SelectValue placeholder="请选择结果" />
+                    <SelectValue placeholder={t('followup.result')} />
                   </SelectTrigger>
                   <SelectContent>
                     {FOLLOW_UP_RESULT_OPTIONS.map((option) => (
                       <SelectItem key={option.value} value={option.value}>
-                        {option.label}
+                        {t(`followup.result.${option.value}`)}
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
               </Field>
 
-              <Field label="跟进时间" htmlFor="fu-at" error={fieldError('followUpAt')} hint="默认为今天">
+              <Field label={t('followup.date')} htmlFor="fu-at" error={fieldError('followUpAt')} hint={t('followup.todayHint')}>
                 <Input
                   id="fu-at"
                   type="date"
@@ -257,10 +271,10 @@ export function FollowUpDialog({
               </Field>
 
               <Field
-                label="下一次跟进"
+                label={t('followup.nextDate')}
                 htmlFor="fu-next"
                 error={fieldError('nextFollowUpAt')}
-                hint="填写后会同步到客户主档"
+                hint={t('followup.nextHint')}
               >
                 <Input
                   id="fu-next"
@@ -272,7 +286,7 @@ export function FollowUpDialog({
               </Field>
 
               <Field
-                label="跟进内容"
+                label={t('followup.content')}
                 required
                 htmlFor="fu-content"
                 error={fieldError('content')}
@@ -281,7 +295,6 @@ export function FollowUpDialog({
                 <Textarea
                   id="fu-content"
                   rows={4}
-                  placeholder="例如：已通过 WhatsApp 沟通报价，客户对 MOQ 有疑问，下周一再跟进。"
                   invalid={Boolean(errors.content)}
                   {...register('content')}
                 />
@@ -291,11 +304,14 @@ export function FollowUpDialog({
 
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
-              取消
+              {t('common.cancel')}
             </Button>
             <Button type="submit" loading={submitting}>
-              {isEdit ? '保存修改' : '保存跟进'}
+              {t(isEdit ? 'common.save' : 'followup.save')}
             </Button>
+            {onSavedAndNext && <Button type="button" variant="outline" disabled={submitting} onClick={() => void submit(true)}>
+              {t('account.boardSaveNext')}
+            </Button>}
           </DialogFooter>
         </form>
       </DialogContent>

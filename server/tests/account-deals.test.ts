@@ -179,3 +179,64 @@ test('inbound mail relinks an exact registered contact and leaves ambiguous acco
   await f.asA(() => relinkMailCustomers({ projectId: String(f.project._id) }));
   assert.equal((await MailMessage.findById(ambiguous.id))?.customerId ?? null, null);
 });
+
+test('deal board pages independent deals, rejects stale moves and follows a queue across edited due dates', async () => {
+  const marker = 'Fictional board ' + randomUUID();
+  const due = new Date(Date.now() - 86_400_000);
+  const buyer = await account(marker, { nextFollowUpAt: due });
+  const extraBuyers = await Promise.all(Array.from({ length: 21 }, (_, index) => account(marker + ' ' + index, { nextFollowUpAt: due })));
+  const excluded = await account(marker + ' recycled', { nextFollowUpAt: due, archivedAt: new Date() });
+  const createDeal = (accountId: string, input: Record<string, unknown> = {}) => f.userRequest('/accounts/' + accountId + '/deals', {
+    title: 'Fixture follow-up', source: 'inquiry', stage: 'inquiry', requestKey: randomUUID(), ...input,
+  });
+  const rows = await Promise.all(Array.from({ length: 4 }, () => createDeal(buyer.id)));
+  assert(rows.every(row => row.status === 201));
+  const oldDeal = await createDeal(buyer.id, { stage: 'lost', lossReason: 'Fictional prior order ended' });
+  assert.equal(oldDeal.status, 201);
+  await f.asA(() => f.m.Deal.create({
+    organizationId: f.org._id, projectId: f.project._id, accountId: excluded._id,
+    source: 'inquiry', sourceKey: randomUUID(), title: marker, stage: 'inquiry',
+  }));
+  const board = '/accounts/deal-board?search=' + encodeURIComponent(marker) + '&limit=2';
+  const first = await f.userRequest(board);
+  assert.equal(first.status, 200);
+  assert.equal(first.body.data.find((lane: { stage: string }) => lane.stage === 'lost').total, 1);
+  const inquiry = first.body.data.find((lane: { stage: string }) => lane.stage === 'inquiry');
+  assert.equal(inquiry.total, 4);
+  const second = await f.userRequest(board + '&stage=inquiry&page=2');
+  assert.equal(second.status, 200);
+  assert.equal(new Set([...inquiry.items, ...second.body.data[0].items].map(row => row.id)).size, 4);
+  const outside = await f.userRequest(board, undefined, f.outsider, String(f.other._id));
+  assert.equal(outside.status, 200);
+  assert(outside.body.data.every((lane: { total: number }) => lane.total === 0));
+  const target = oldDeal.body.data;
+  const detail = '/accounts/' + buyer.id + '/deals/' + target.id;
+  const move = async (stage: string, actor = f.manager) => fetch(f.base + '/api' + detail + '/stage', {
+    method: 'PATCH', headers: f.headers(f.tokenFor(actor)),
+    body: JSON.stringify({ stage, expectedUpdatedAt: target.updatedAt }),
+  });
+  assert.equal((await move('won', f.viewer)).status, 403);
+  const concurrent = await Promise.all([move('quoting'), move('negotiating')]);
+  assert.deepEqual(concurrent.map(response => response.status).sort(), [200, 409]);
+  const latest = (await f.userRequest(detail)).body.data;
+  assert.equal(latest.lossReason, null);
+  assert.equal(latest.title, target.title);
+  assert.equal((await f.userRequest('/customers/' + buyer.id)).body.data.status, 'pending');
+
+  const queue = '/accounts/follow-up-queue';
+  const start = await f.userRequest(queue);
+  assert.equal(start.status, 200);
+  assert.equal(start.body.data.items.length, 20);
+  const processed = start.body.data.items[0].id;
+  const saved = await f.userRequest('/customers/' + processed + '/follow-ups', {
+    method: 'email', result: 'replied', content: 'Fictional specifications confirmed.',
+    nextFollowUpAt: new Date(Date.now() + 7 * 86_400_000).toISOString(),
+  });
+  assert.equal(saved.status, 201);
+  const end = await f.userRequest(queue + '?' + new URLSearchParams(start.body.data.next));
+  assert.equal(end.status, 200);
+  const ids = [...start.body.data.items, ...end.body.data.items].map(row => row.id);
+  assert.equal(new Set(ids).size, 22);
+  assert.deepEqual(new Set(ids), new Set([buyer.id, ...extraBuyers.map(row => row.id)]));
+  assert.equal(end.body.data.next, null);
+});

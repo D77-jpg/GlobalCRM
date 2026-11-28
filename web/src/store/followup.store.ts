@@ -25,7 +25,7 @@ interface FollowUpState {
 
   fetchFollowUps: (customerId: string) => Promise<void>;
   fetchTimeline: (customerId: string) => Promise<void>;
-  createFollowUp: (customerId: string, input: FollowUpInput) => Promise<FollowUp | null>;
+  createFollowUp: (customerId: string, input: FollowUpInput, options?: { refreshDetail?: boolean }) => Promise<FollowUp | null>;
   updateFollowUp: (customerId: string, followUpId: string, input: FollowUpInput) => Promise<FollowUp | null>;
   deleteFollowUp: (customerId: string, followUpId: string) => Promise<boolean>;
   reset: () => void;
@@ -61,13 +61,13 @@ export const useFollowUpStore = create<FollowUpState>()((set, get) => ({
     }
   },
 
-  async createFollowUp(customerId, input) {
+  async createFollowUp(customerId, input, { refreshDetail = true } = {}) {
     set({ mutating: true, error: null });
     try {
       const followUp = await apiPost<FollowUp>(`/customers/${customerId}/follow-ups`, input);
       set({ mutating: false });
       // 跟进记录会进入时间线，且可能同步了客户的下一次跟进时间，两者都刷新
-      await Promise.all([get().fetchFollowUps(customerId), get().fetchTimeline(customerId)]);
+      if (refreshDetail) await Promise.all([get().fetchFollowUps(customerId), get().fetchTimeline(customerId)]);
       return followUp;
     } catch (error) {
       set({ mutating: false });

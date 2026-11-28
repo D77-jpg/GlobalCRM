@@ -23,7 +23,6 @@ import { hasProtectedCustomerMail } from './agent/mail-thread-analysis.service';
 import { draftHash, knowledgeFreshness } from './agent/knowledge-grounding';
 import {
   automatedReviewIssue,
-  extractContextGapWarnings,
   inspectBodyFactAudit,
 } from './agent/knowledge-send-gate';
 import { workflowLabels } from './agent/evidence-workflow';
@@ -50,6 +49,18 @@ import {
   syncOutreachFollowUps,
 } from './outreach-followup.service';
 import { resolveProjectSalesProfile, type OutreachStep } from './project-profile';
+import { dayIn, formatLocalWindowLabel, isWithinSendWindow, nextSendWindow } from './outreach-timezone';
+import { campaignPacingReady, nextRandomizedPacingMs } from './outreach-cadence';
+import { ensureEnrollment } from './outreach-enrollment';
+import {
+  buildDraftAuditDetail, classifySendGateDetail, inferDraftAuditFailure, inspectOutreachDraftAudit,
+  isVerificationBlockedReason, type OutreachDraftAuditDetail, type OutreachSendGateDetail,
+} from './outreach-send-gate';
+
+export { dayIn, formatLocalWindowLabel, isWithinSendWindow, localClock, nextSendWindow } from './outreach-timezone';
+export { nextRandomizedPacingMs } from './outreach-cadence';
+export { inspectOutreachDraftAudit, isVerificationBlockedReason } from './outreach-send-gate';
+export type { OutreachDraftAuditDetail, OutreachSendGateCode, OutreachSendGateDetail } from './outreach-send-gate';
 
 const logger = createLogger('outreach-automation');
 const AUTO_TARGET_STATUSES = ['pending', 'contacted'] as const;
@@ -97,106 +108,6 @@ export function isAiUpstreamFailedEnrollmentReason(lastError?: string | null): b
   if (!lastError) return false;
   if (/状态异常|占位符|SMTP|发件箱/.test(lastError)) return false;
   return /AI\s*(?:任务|上游|请求|通道|服务)|OPENAI_|HTTP\s*5\d\d|HTTP\s*429|HTTP\s*40[13]|鉴权失败|TASK_WORKFLOW_LIMIT|TASK_BUDGET_EXCEEDED|超时|熔断|并发队列已满/i.test(lastError);
-}
-
-const FACT_AUDIT_FAILURE_CATEGORY_LABELS: Record<FactAuditFailureCategory, string> = {
-  model_call_failed: '模型调用失败',
-  output_parse_failed: '输出格式解析失败',
-  quote_mismatch: '引用偏移未匹配',
-  unsupported_claims: '正文主张缺少依据',
-  verifier_disabled: '核验服务未启用',
-  evidence_unavailable: '知识依据不可用',
-};
-
-const FACT_AUDIT_STAGE_LABELS: Record<FactAuditStage, string> = {
-  precheck: '前置检查',
-  round0_check: '首轮逐项核验',
-  round0_rewrite: '无依据主张重写',
-  round1_check: '重写后二轮核验',
-  sentence_check: '句级拆分核验',
-};
-
-function inferDraftAuditFailure(review?: {
-  status?: string;
-  issues?: { code?: string; message?: string }[];
-  factAudit?: {
-    mode?: string;
-    checks?: { status?: string; reason?: string }[];
-    failureCategory?: FactAuditFailureCategory;
-    failureCode?: string;
-    failureStage?: FactAuditStage;
-    failureDetail?: string;
-  };
-} | null): {
-  failureCategory?: FactAuditFailureCategory;
-  failureCategoryLabel?: string;
-  failureCode?: string;
-  failureStage?: FactAuditStage;
-  failureStageLabel?: string;
-  failureDetail?: string;
-} {
-  if (!review) return {};
-  const fa = review.factAudit;
-  if (fa?.failureCategory) {
-    return {
-      failureCategory: fa.failureCategory,
-      failureCategoryLabel: FACT_AUDIT_FAILURE_CATEGORY_LABELS[fa.failureCategory],
-      ...(fa.failureCode ? { failureCode: fa.failureCode } : {}),
-      ...(fa.failureStage ? { failureStage: fa.failureStage, failureStageLabel: FACT_AUDIT_STAGE_LABELS[fa.failureStage] } : {}),
-      ...(fa.failureDetail ? { failureDetail: fa.failureDetail } : {}),
-    };
-  }
-  const issues = review.issues ?? [];
-  const checks = fa?.checks ?? [];
-  const failedChecks = checks.filter((c) => c.status !== 'supported' && c.status !== 'non_claim');
-  const semanticMsg = issues.find((i) => i.code === 'semantic_unverified')?.message ?? '';
-  if (['retrieval_failed', 'index_stale', 'index_not_ready', 'conflict'].includes(String(review.status ?? ''))) {
-    return {
-      failureCategory: 'evidence_unavailable',
-      failureCategoryLabel: FACT_AUDIT_FAILURE_CATEGORY_LABELS.evidence_unavailable,
-      failureCode: String(review.status).toUpperCase(),
-      failureDetail: semanticMsg || '知识依据状态异常',
-    };
-  }
-  if (failedChecks.length > 0 && failedChecks.every((c) => /引用里没有能对上|引用片段未能全部精确匹配/.test(String(c.reason ?? '')))) {
-    return {
-      failureCategory: 'quote_mismatch',
-      failureCategoryLabel: FACT_AUDIT_FAILURE_CATEGORY_LABELS.quote_mismatch,
-      failureCode: 'QUOTE_OFFSET_MISMATCH',
-      failureDetail: `${failedChecks.length} 处核验引用片段未能精确匹配本次授权证据`,
-    };
-  }
-  if (/语义核验服务未启用/.test(semanticMsg)) {
-    return {
-      failureCategory: 'verifier_disabled',
-      failureCategoryLabel: FACT_AUDIT_FAILURE_CATEGORY_LABELS.verifier_disabled,
-      failureCode: 'VERIFIER_DISABLED',
-      failureDetail: semanticMsg,
-    };
-  }
-  if (/JSON|格式|schema|输入.*上限/i.test(semanticMsg)) {
-    return {
-      failureCategory: 'output_parse_failed',
-      failureCategoryLabel: FACT_AUDIT_FAILURE_CATEGORY_LABELS.output_parse_failed,
-      failureDetail: semanticMsg,
-    };
-  }
-  if (/经一次重写仍有无法支持的主张/.test(semanticMsg) || failedChecks.some((c) => c.status === 'unsupported' || c.status === 'contradicted')) {
-    return {
-      failureCategory: 'unsupported_claims',
-      failureCategoryLabel: FACT_AUDIT_FAILURE_CATEGORY_LABELS.unsupported_claims,
-      failureCode: 'UNSUPPORTED_AFTER_REWRITE',
-      failureDetail: semanticMsg || '正文存在缺少依据或与证据冲突的主张',
-    };
-  }
-  if (/暂时失败|超时|熔断|502|503|504/.test(semanticMsg) || fa?.mode === 'unavailable') {
-    return {
-      failureCategory: 'model_call_failed',
-      failureCategoryLabel: FACT_AUDIT_FAILURE_CATEGORY_LABELS.model_call_failed,
-      failureDetail: semanticMsg || '历史草稿未记录具体失败分层，需重新核验后定位',
-    };
-  }
-  return {};
 }
 
 export function humanizeTaskError(error?: { code?: string; message?: string } | null): string {
@@ -309,22 +220,6 @@ function extractLongParagraphExcerpt(bodyText: string): { text: string; reason: 
   }];
 }
 
-const WEEKDAY_ZH = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'] as const;
-
-export function formatLocalWindowLabel(effectiveAt: Date, timezone: string, now = new Date()): string {
-  const targetDay = dayIn(timezone, effectiveAt);
-  const todayDay = dayIn(timezone, now);
-  const tomorrowDay = dayIn(timezone, new Date(now.getTime() + DAY_MS));
-  const { minutes, weekday } = localClock(timezone, effectiveAt);
-  const hh = String(Math.floor(minutes / 60)).padStart(2, '0');
-  const mm = String(minutes % 60).padStart(2, '0');
-  const timeText = `${hh}:${mm}`;
-  if (targetDay === todayDay) return `预计客户当地今天 ${timeText} 后发送`;
-  if (targetDay === tomorrowDay) return `预计客户当地明天 ${timeText} 后发送`;
-  const dayLabel = WEEKDAY_ZH[weekday] ?? targetDay;
-  return `预计客户当地${dayLabel} ${timeText} 后发送`;
-}
-
 function isSupersededArchiveCancellation(letter?: { status?: string; error?: string } | null): boolean {
   return Boolean(letter && letter.status === 'cancelled' && letter.error === SUPERSEDED_ARCHIVE_ERROR);
 }
@@ -348,268 +243,6 @@ async function hasProjectStep1CapabilityEvidence(
     if (!rev || !String(rev.content ?? '').trim()) return false;
     return STEP1_CAPABILITY_CATEGORIES.has(String(rev.category ?? 'company'));
   });
-}
-
-export function inspectOutreachDraftAudit(letter?: {
-  status?: string;
-  needsReview?: boolean;
-  review?: { decision?: string } | null;
-  knowledgeReview?: {
-    status?: string;
-    completeness?: string;
-    issues?: { code?: string; message?: string }[];
-    questions?: { status?: string }[];
-    factAudit?: {
-      mode?: string;
-      checks?: { status?: string }[];
-    };
-  } | null;
-} | null): { needsReverify: boolean; reason?: string; contextWarnings: { code: string; message: string }[] } {
-  const contextWarnings = extractContextGapWarnings(letter?.knowledgeReview as Parameters<typeof extractContextGapWarnings>[0]);
-  if (!letter || letter.status !== 'draft') return { needsReverify: false, contextWarnings };
-  // Single source of truth shared with automated send gate: judges ONLY the facts/claims written in the body.
-  const audit = inspectBodyFactAudit(
-    letter.knowledgeReview as Parameters<typeof inspectBodyFactAudit>[0],
-    {
-      needsReview: letter.needsReview,
-      approved: letter.review?.decision === 'approved',
-    },
-  );
-  return {
-    needsReverify: !audit.passed,
-    ...(audit.reason ? { reason: audit.reason } : {}),
-    contextWarnings: audit.contextWarnings,
-  };
-}
-
-export function isVerificationBlockedReason(reason?: string | null): boolean {
-  if (!reason) return false;
-  if (/已回复|退订|退信|拒绝|已删除|归属已变化|不在可开发状态/.test(reason)) return false;
-  return /核验|核对|依据审核|依据已变化|模拟校验|缺少依据|缺少对应依据|与公司资料不一致|需要修改|需要人工确认|尚未确认依据|内容需要确认|partial|unverif/i.test(reason);
-}
-
-export type OutreachSendGateCode =
-  | 'missing_supplier_evidence'
-  | 'offer_unauthorized'
-  | 'offer_condition_unmet'
-  | 'paragraph_too_long'
-  | 'word_count'
-  | 'cta_count'
-  | 'body_changed'
-  | 'stale_knowledge'
-  | 'other_send_gate';
-
-export interface OutreachSendGateDetail {
-  code: OutreachSendGateCode;
-  label: string;
-  detail: string;
-  guidance: string;
-  wordCount?: number;
-  paragraphCount?: number;
-  maxParagraphWords?: number;
-  canStripOffer?: boolean;
-  canSplitParagraphs?: boolean;
-  canRecheck?: boolean;
-}
-
-export interface OutreachDraftAuditDetail {
-  completeness?: string;
-  factAuditMode?: string;
-  failureCategory?: string;
-  failureCategoryLabel?: string;
-  failureCode?: string;
-  failureStage?: string;
-  failureStageLabel?: string;
-  failureDetail?: string;
-  summary: string;
-  checksTotal: number;
-  checksFailed: number;
-  failedChecks: { id: string; status: string; excerpt: string; reason: string }[];
-  rebuiltAndFailedAgain?: boolean;
-  previousError?: string;
-}
-
-function classifySendGateDetail(
-  issueMessage: string,
-  letter?: { contentText?: string; subject?: string; outreachStep?: number; knowledgeReview?: unknown } | null,
-  signature?: ReturnType<typeof resolveProjectSalesProfile>['signature'],
-  approvedOffers?: Parameters<typeof automatedReviewIssue>[2] extends infer O
-    ? O extends { approvedOffers?: infer A } ? A : undefined
-    : undefined,
-): OutreachSendGateDetail {
-  const rawBody = String(letter?.contentText ?? '');
-  const cleanBody = signature && rawBody ? splitSignatureText(rawBody, signature).body : rawBody;
-  const quality = cleanBody
-    ? evaluateOutreachDraftQuality({
-      bodyText: cleanBody,
-      subject: letter?.subject,
-      step: letter?.outreachStep ?? 1,
-      approvedOffers,
-      review: letter?.knowledgeReview as Parameters<typeof evaluateOutreachDraftQuality>[0]['review'],
-    })
-    : undefined;
-
-  if (/首封缺少已发布的我方能力依据/.test(issueMessage)) {
-    return {
-      code: 'missing_supplier_evidence',
-      label: '首封缺少公司能力介绍',
-      detail: '首封开发信至少需要包含 1 句已确认的公司产能、认证或产品优势介绍',
-      guidance: '请点「重新生成」，系统会自动带入公司标准卖点；如项目尚未录入，请先补充公司介绍资料。',
-      canRecheck: true,
-    };
-  }
-  if (/寄样\/色卡|免费承诺|运费\/快递|未授权|授权条件不满足|未获授权|已关闭/.test(issueMessage)) {
-    const conditionUnmet = /条件不满足|requiresEvidence|缺少依据/.test(issueMessage);
-    const mentionsFree = /免费|包邮|运费|快递/.test(issueMessage);
-    return {
-      code: conditionUnmet ? 'offer_condition_unmet' : 'offer_unauthorized',
-      label: mentionsFree
-        ? '这封信提到了免费或运费承诺'
-        : conditionUnmet
-          ? '寄样/色卡提议缺少项目依据'
-          : '这封信提到了寄样或未开放的优惠提议',
-      detail: mentionsFree
-        ? '这封信提到了免费/包邮/运费承诺，请删掉这项提议后再检查'
-        : '这封信提到了寄样/色卡提议，请删掉这项提议或确认项目授权后再检查',
-      guidance: '可直接点「删除提议后再检查」移除相关句子，或点「查看并修改」手动调整。',
-      canStripOffer: true,
-      canRecheck: true,
-    };
-  }
-  if (/存在过长段落/.test(issueMessage)) {
-    return {
-      code: 'paragraph_too_long',
-      label: quality
-        ? `单个段落偏长（单段 ${quality.maxParagraphWords} 词，共 ${quality.paragraphCount} 段）`
-        : '单个段落偏长',
-      detail: '单段文字过长不利于客户手机阅读，建议拆分为 2–3 个短段',
-      guidance: '可直接点「拆段后再检查」，系统会按句拆分且不改动任何内容。',
-      wordCount: quality?.wordCount,
-      paragraphCount: quality?.paragraphCount,
-      maxParagraphWords: quality?.maxParagraphWords,
-      canSplitParagraphs: true,
-      canRecheck: true,
-    };
-  }
-  if (/字数超界|正文过短|正文过长/.test(issueMessage)) {
-    return {
-      code: 'word_count',
-      label: quality ? `正文字数超界（${quality.wordCount} 词）` : '正文字数超界',
-      detail: issueMessage,
-      guidance: '请精简或补充正文至对应步骤建议词数后点「重检」，或点「重新生成」。',
-      wordCount: quality?.wordCount,
-      paragraphCount: quality?.paragraphCount,
-      canRecheck: true,
-    };
-  }
-  if (/回复问题|CTA|提问负担/.test(issueMessage)) {
-    return {
-      code: 'cta_count',
-      label: '回复提问不符合规则',
-      detail: issueMessage,
-      guidance: '第 1、2 封应保留 1 个轻量明确的回复问题；请调整后点「重检」或「重新生成」。',
-      canRecheck: true,
-    };
-  }
-  if (/bodyHash|正文核验指纹|发生变化/.test(issueMessage)) {
-    return {
-      code: 'body_changed',
-      label: '正文在核对后发生修改',
-      detail: issueMessage,
-      guidance: '草稿修改后与原核对内容不一致，请点「重新生成」或在草稿页重新核对。',
-      canRecheck: true,
-    };
-  }
-  if (/依据已更新|过期|新鲜度/.test(issueMessage)) {
-    return {
-      code: 'stale_knowledge',
-      label: '引用的知识依据已更新',
-      detail: issueMessage,
-      guidance: '草稿引用的知识条目在生成后有更新，请点「重新生成」按最新资料重新核对。',
-      canRecheck: true,
-    };
-  }
-  return {
-    code: 'other_send_gate',
-    label: '发送前待调整',
-    detail: issueMessage,
-    guidance: '请对照提示处理后点击「重检」或「重新生成」。',
-    canRecheck: true,
-  };
-}
-
-function buildDraftAuditDetail(
-  letter: {
-    updatedAt?: Date | string;
-    knowledgeReview?: {
-      status?: string;
-      completeness?: string;
-      issues?: { code?: string; message?: string }[];
-      factAudit?: {
-        mode?: string;
-        checks?: { id?: string; text?: string; status?: string; reason?: string }[];
-        failureCategory?: FactAuditFailureCategory;
-        failureCode?: string;
-        failureStage?: FactAuditStage;
-        failureDetail?: string;
-      };
-    } | null;
-  } | null | undefined,
-  auditReason: string | undefined,
-  errorHistory: { at: Date | string; message: string; resolvedReason?: string }[],
-  enrollmentLastError?: string,
-): OutreachDraftAuditDetail | undefined {
-  if (!letter) return undefined;
-  const review = letter.knowledgeReview;
-  const checks = review?.factAudit?.checks ?? [];
-  const rawFailed = checks.filter((c) => c.status !== 'supported' && c.status !== 'non_claim');
-  const failedChecks = rawFailed.slice(0, 5).map((c, idx) => ({
-    id: String(c.id ?? `s${idx}`),
-    status: String(c.status ?? 'unverifiable'),
-    excerpt: String(c.text ?? '').replace(/\s+/g, ' ').trim().slice(0, 120),
-    reason: String(c.reason || '未提供原因'),
-  }));
-  const failureInfo = inferDraftAuditFailure(review ?? undefined);
-  const completeness = review?.completeness;
-  const factAuditMode = review?.factAudit?.mode;
-
-  let summary = '';
-  if (failedChecks.length > 0) {
-    const first = failedChecks[0]!;
-    const statusText = first.status === 'contradicted'
-      ? '与公司资料不一致'
-      : first.status === 'unsupported'
-        ? '缺少对应依据'
-        : '需要人工确认';
-    summary = `有 ${rawFailed.length} 处内容需要修改（${statusText}：“${first.excerpt}”${first.reason ? ` — ${first.reason}` : ''}）`;
-  } else if (failureInfo.failureDetail) {
-    summary = failureInfo.failureDetail;
-  } else if (completeness === 'partial') {
-    summary = '这封邮件有部分内容尚未确认依据，请检查后修改或重新生成';
-  } else {
-    summary = auditReason || '这封邮件有内容需要确认，请检查后再发送';
-  }
-
-  const priorMessages = errorHistory.map((item) => item.message).filter(Boolean);
-  const previousDiffers = Boolean(
-    (priorMessages.length > 0 && priorMessages[priorMessages.length - 1] !== summary)
-    || (enrollmentLastError && enrollmentLastError !== summary && enrollmentLastError !== auditReason),
-  );
-  const rebuiltAndFailedAgain = errorHistory.length > 0 || previousDiffers;
-
-  return {
-    ...(completeness ? { completeness } : {}),
-    ...(factAuditMode ? { factAuditMode } : {}),
-    ...failureInfo,
-    summary,
-    checksTotal: checks.length,
-    checksFailed: rawFailed.length,
-    failedChecks,
-    ...(rebuiltAndFailedAgain ? {
-      rebuiltAndFailedAgain: true,
-      ...(priorMessages.length > 0 ? { previousError: priorMessages[priorMessages.length - 1] } : {}),
-    } : {}),
-  };
 }
 
 export interface OutreachAutomationConfigDto {
@@ -789,64 +422,6 @@ export interface OutreachAutomationConfigInput {
   maxPacingSeconds?: number;
 }
 
-const dayFormatter = (timezone: string): Intl.DateTimeFormat => {
-  try {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' });
-  } catch {
-    return new Intl.DateTimeFormat('en-CA', { timeZone: 'UTC', year: 'numeric', month: '2-digit', day: '2-digit' });
-  }
-};
-
-const timeFormatter = (timezone: string): Intl.DateTimeFormat => {
-  try {
-    return new Intl.DateTimeFormat('en-GB', { timeZone: timezone, hour: '2-digit', minute: '2-digit', hour12: false, weekday: 'short' });
-  } catch {
-    return new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', hour12: false, weekday: 'short' });
-  }
-};
-
-export function dayIn(timezone: string, now = new Date()): string {
-  return dayFormatter(timezone).format(now);
-}
-
-export function localClock(timezone: string, now = new Date()): { minutes: number; weekday: number } {
-  const parts = timeFormatter(timezone).formatToParts(now);
-  const hour = Number(parts.find((part) => part.type === 'hour')?.value ?? 0);
-  const minute = Number(parts.find((part) => part.type === 'minute')?.value ?? 0);
-  const weekdayName = parts.find((part) => part.type === 'weekday')?.value ?? 'Mon';
-  const weekdayMap: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
-  return { minutes: hour * 60 + minute, weekday: weekdayMap[weekdayName] ?? 1 };
-}
-
-export function isWithinSendWindow(
-  config: Pick<OutreachAutomationConfigDto, 'windowStart' | 'windowEnd' | 'timezone'> & { workdays?: number[] },
-  now = new Date(),
-): boolean {
-  const { minutes, weekday } = localClock(config.timezone, now);
-  const workdays = config.workdays ?? [1, 2, 3, 4, 5];
-  const [startHour, startMinute] = config.windowStart.split(':').map(Number);
-  const [endHour, endMinute] = config.windowEnd.split(':').map(Number);
-  const start = startHour * 60 + startMinute;
-  const end = endHour * 60 + endMinute;
-  if (start <= end) return workdays.includes(weekday) && minutes >= start && minutes <= end;
-  // A shift starting before midnight belongs to its opening weekday.
-  return (minutes >= start && workdays.includes(weekday))
-    || (minutes <= end && workdays.includes((weekday + 6) % 7));
-}
-
-/** 下一个实际可发送的时间；周末/非当地工作日和夜间会顺延到下一个工作日时段（自动兼容夏令时）。 */
-export function nextSendWindow(
-  config: Pick<OutreachAutomationConfigDto, 'windowStart' | 'windowEnd' | 'timezone'> & { workdays?: number[] },
-  from: Date,
-): Date {
-  const startAt = new Date(from);
-  for (let minute = 0; minute <= 8 * 24 * 60; minute += 1) {
-    const candidate = new Date(startAt.getTime() + minute * 60_000);
-    if (isWithinSendWindow(config, candidate)) return candidate;
-  }
-  return startAt;
-}
-
 function configDto(doc: InstanceType<typeof OutreachAutomationConfig>): OutreachAutomationConfigDto {
   return {
     id: String(doc._id),
@@ -1000,73 +575,6 @@ async function domainAtLimit(campaignId: Types.ObjectId, email: string, limit: n
     sentAt: { $gte: new Date(now.getTime() - DAY_MS) },
   }).select('recipientEmail').lean();
   return letters.filter((letter) => String(letter.recipientEmail).toLowerCase().endsWith(`@${domain}`)).length >= limit;
-}
-
-/** Compute next randomized staggered send interval (seconds) within [min, max]. */
-export function nextRandomizedPacingMs(minSeconds = 90, maxSeconds = 240, rng = Math.random): number {
-  const lo = Math.max(30, Math.trunc(minSeconds));
-  const hi = Math.max(lo, Math.trunc(maxSeconds));
-  const jitter = lo + Math.floor(rng() * (hi - lo + 1));
-  return jitter * 1000;
-}
-
-/** Keep a randomized staggered interval between automatic sends, even if many rows are due. */
-async function campaignPacingReady(
-  config: Pick<InstanceType<typeof OutreachAutomationConfig>, '_id' | 'nextPacingAt' | 'minPacingSeconds'>,
-  now: Date,
-): Promise<boolean> {
-  if (config.nextPacingAt && now.getTime() < new Date(config.nextPacingAt).getTime()) return false;
-  const last = await DevelopmentLetter.findOne({
-    automationCampaignId: config._id,
-    status: { $in: ['sent', 'opened', 'queued', 'scheduled', 'sending', 'retrying'] },
-  }).sort({ sentAt: -1, createdAt: -1 }).select('createdAt sentAt').lean();
-  const at = last?.sentAt ?? last?.createdAt;
-  const minFloorMs = Math.max(60_000, Number(config.minPacingSeconds ?? 60) * 1000);
-  return !at || now.getTime() - new Date(at).getTime() >= minFloorMs;
-}
-
-async function ensureEnrollment(
-  campaignId: Types.ObjectId,
-  actor: AuthUser,
-  customer: { _id: Types.ObjectId; outreachStep?: number; nextFollowUpAt?: Date },
-  now: Date,
-  ownerId: Types.ObjectId,
-) {
-  const existing = await OutreachAutomationEnrollment.findOne({ campaignId, customerId: customer._id });
-  if (existing) {
-    if (['paused', 'failed'].includes(existing.status)) {
-      await OutreachAutomationEnrollment.updateOne(
-        { _id: existing._id },
-        {
-          $set: {
-            status: 'active',
-            nextRunAt: now,
-            lastError: null,
-            attempts: 0,
-          },
-          $unset: { pauseOrigin: 1, pausedAt: 1, pausedReason: 1 },
-        },
-      );
-    }
-    return existing;
-  }
-  try {
-    return await OutreachAutomationEnrollment.create({
-      projectId: new Types.ObjectId(requireProjectId(actor)),
-      campaignId,
-      userId: ownerId,
-      customerId: customer._id,
-      status: 'active',
-      currentStep: Number(customer.outreachStep ?? 0),
-      nextRunAt: customer.nextFollowUpAt && new Date(customer.nextFollowUpAt) > now ? customer.nextFollowUpAt : now,
-      taskIds: [],
-    });
-  } catch (error) {
-    if ((error as { code?: number }).code !== 11000) throw error;
-    const raced = await OutreachAutomationEnrollment.findOne({ campaignId, customerId: customer._id });
-    if (!raced) throw ApiError.internal('自动开发队列创建失败');
-    return raced;
-  }
 }
 
 /**

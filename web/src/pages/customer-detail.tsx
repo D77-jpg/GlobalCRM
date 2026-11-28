@@ -551,6 +551,8 @@ export function CustomerDetailPage(): React.JSX.Element {
       setDetailTab('letters');
     } else if (hash === '#globalsite-inquiries') {
       setDetailTab('overview');
+    } else if (hash === '#account-deals') {
+      setDetailTab('quotes');
     }
   }, [hash]);
 
@@ -1728,7 +1730,8 @@ export function CustomerDetailPage(): React.JSX.Element {
       {/* ---------------------------- 报价单 ---------------------------- */}
       {detailTab === 'quotes' ? (
         <>
-          <AccountDeals key={customer.id} accountId={customer.id} />
+          <AccountDeals key={customer.id + ':' + (searchParams.get('deal') ?? '')} accountId={customer.id}
+            dealId={searchParams.get('deal') ?? undefined} editDeal={searchParams.get('editDeal') === '1'} />
           <CustomerQuotations customerId={customer.id} onCustomerChanged={() => void reloadCustomer()} />
           <CustomerAgreements customerId={customer.id} admin={isAdmin} />
           <CustomerTradePanel customerId={customer.id} />
