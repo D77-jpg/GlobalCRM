@@ -22,8 +22,11 @@ export async function inboundMailboxScope(actor: AuthUser) {
   };
 }
 
-export async function agentMailOrThrow(id:string,actor:AuthUser){
- if(!Types.ObjectId.isValid(id))throw ApiError.notFound('邮件不存在');const mail=await MailMessage.findOne({_id:id,deleted:{$ne:true},...await inboundAgentScope(actor)});
+export async function agentMailOrThrow(id:string,actor:AuthUser,includeAttachmentKeys=false){
+ if(!Types.ObjectId.isValid(id))throw ApiError.notFound('邮件不存在');
+ const query=MailMessage.findOne({_id:id,deleted:{$ne:true},...await inboundAgentScope(actor)});
+ if(includeAttachmentKeys)query.select('+attachments.filename');
+ const mail=await query;
  if(!mail)throw ApiError.notFound('邮件不存在或无权访问');
  if(mail.customerId&&!await Customer.exists({_id:mail.customerId,...customerScope(actor)}))throw ApiError.notFound('客户权限已变化');return mail;
 }

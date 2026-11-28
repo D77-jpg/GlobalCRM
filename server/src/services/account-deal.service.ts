@@ -221,7 +221,7 @@ export async function updateAccountDeal(accountId: string, dealId: string, actor
   return dealDto(deal);
 }
 
-async function dealQuotationScope(accountId: string, dealId: string, actor: AuthUser) {
+export async function dealQuotationScope(accountId: string, dealId: string, actor: AuthUser) {
   const scope = accountContactScope(await getAccount(accountId, actor));
   if (!await Deal.exists({ ...scope, _id: dealId })) throw ApiError.notFound('商机不存在或无权访问');
   return { projectId: scope.projectId, organizationId: scope.organizationId, customerId: scope.accountId, dealId: new Types.ObjectId(dealId) };

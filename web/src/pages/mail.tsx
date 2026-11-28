@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { MailCopilotPane } from '@/components/workbench/mail-copilot-pane';
+import { InboundSpecifications } from '@/components/workbench/inbound-specifications';
 import { toast } from 'sonner';
 import { apiGet, apiPost, toErrorMessage } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
@@ -554,6 +555,7 @@ export function MailPage(): React.JSX.Element {
 
             <div className="flex flex-wrap items-center gap-2 border-y border-border/50 py-3">
               {detail.mail.direction === 'inbound' && <Button variant="outline" size="sm" disabled={busy} onClick={() => void action(() => apiPost(`/mail/${detail.mail.id}/read`, { read: !detail.mail.read }), detail.mail.read ? '已标记为未读' : '已标记为已读')}>{detail.mail.read ? '标记未读' : '标记已读'}</Button>}
+              {!readOnly && detail.mail.direction === 'inbound' && <InboundSpecifications key={detail.mail.id} kind="mail" id={detail.mail.id} />}
               {detail.customer && !readOnly && detail.mail.direction === 'inbound' && (!detail.mail.mailboxUserId || detail.mail.mailboxUserId === currentUserId)
                 ? <>
                   <Button size="sm" onClick={() => openReply()}><Mail className="mr-1.5 h-3.5 w-3.5" aria-hidden />回复客户</Button>

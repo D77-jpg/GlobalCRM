@@ -5,6 +5,7 @@ import { INBOX_FILTERS, listInbox } from '../services/inbox.service';
 import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess } from '../utils/pagination';
 import { draftInquiryReply, listGlobalSiteInquiries, listInquiryReplyQuotations } from '../services/integration-inquiry.service';
+import { adoptInboundSpecification, getInboundSpecification } from '../services/inbox-specification-job.service';
 
 const query = z.object({
   filter: z.enum(INBOX_FILTERS).default('all'), search: z.string().trim().min(1).max(160).optional(),
@@ -23,6 +24,22 @@ const router = Router();
 router.use((_req, res, next) => { res.setHeader('Cache-Control', 'private, no-store'); next(); });
 router.get('/', validate({ query }), asyncHandler(async (req, res) => {
   sendSuccess(res, await listInbox(req.user!, query.parse(req.query)));
+}));
+const specificationParams = z.object({ kind: z.enum(['mail', 'channel']), id: inquiryId });
+router.get('/specifications/:kind/:id', validate({ params: specificationParams }), asyncHandler(async (req, res) => {
+  const { kind, id } = specificationParams.parse(req.params);
+  sendSuccess(res, await getInboundSpecification(kind, id, req.user!));
+}));
+router.post('/specifications/:kind/:id', validate({ params: specificationParams, body: z.object({}).strict() }), asyncHandler(async (req, res) => {
+  const { kind, id } = specificationParams.parse(req.params);
+  sendSuccess(res, await getInboundSpecification(kind, id, req.user!, true), 202);
+}));
+router.post('/specifications/:kind/:id/adopt', validate({ params: specificationParams,
+  body: z.object({ fingerprint: z.string().regex(/^[a-f0-9]{64}$/), dealId: inquiryId.optional() }).strict(),
+}), asyncHandler(async (req, res) => {
+  const { kind, id } = specificationParams.parse(req.params);
+  const result = await adoptInboundSpecification(kind, id, req.body.fingerprint, req.user!, req.body.dealId);
+  sendSuccess(res, result, result?.replayed ? 200 : 201);
 }));
 router.get('/inquiries/:inquiryId', validate({ params: inquiryParams, query: inquiryQuery }), asyncHandler(async (req, res) => {
   const { customerId } = inquiryQuery.parse(req.query);

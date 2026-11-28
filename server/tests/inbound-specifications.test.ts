@@ -1,0 +1,193 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { createServer, type Server } from 'node:http';
+import { after, before, test } from 'node:test';
+import mongoose, { Types } from 'mongoose';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
+
+process.env.NODE_ENV = 'test';
+process.env.AI_PROVIDER = 'mock';
+process.env.MAIL_TRANSPORT = 'mock';
+process.env.JWT_SECRET = 'isolated-p33-fictional-test-key-never-used-elsewhere';
+process.env.ADMIN_PASSWORD = 'isolated-p33-fictional-admin-password';
+
+let memory: MongoMemoryReplSet;
+let app: Server;
+let origin: string;
+let organizationId: string;
+let projectId: string;
+let ownerId: string;
+let customerId: string;
+let dealId: string;
+let ownerHeaders: Record<string, string>;
+let colleagueHeaders: Record<string, string>;
+let foreignHeaders: Record<string, string>;
+let models: typeof import('../src/models');
+
+before(async () => {
+  memory = await MongoMemoryReplSet.create({ replSet: { count: 1 }, binary: { version: process.env.MONGOMS_VERSION ?? '7.0.14' } });
+  await mongoose.connect(memory.getUri('p33_inbound_fixture'));
+  models = await import('../src/models');
+  const { inboundSpecificationMigration } = await import('../src/migrations/031-inbound-specification');
+  await inboundSpecificationMigration.up(mongoose.connection);
+  await models.CustomerRfq.init();
+  const org = await models.Organization.create({ name: 'Synthetic P33', slug: 'p33-fixture-org' });
+  const foreignOrg = await models.Organization.create({ name: 'Synthetic P33 Foreign', slug: 'p33-fixture-foreign' });
+  const project = await models.Project.create({ organizationId: org._id, name: 'P33', code: 'P33', slug: 'p33-fixture', companyName: 'Fixture', mailProfileKey: 'default' });
+  const foreignProject = await models.Project.create({ organizationId: foreignOrg._id, name: 'P33F', code: 'P33F', slug: 'p33-foreign', companyName: 'Fixture', mailProfileKey: 'default' });
+  organizationId = org.id;
+  projectId = project.id;
+  const password = 'p33-fixture-local-login-only';
+  const passwordHash = await models.hashPassword(password);
+  const makeUser = (username: string, orgId: Types.ObjectId, id: Types.ObjectId) => models.User.create({
+    username, passwordHash, role: 'user', organizationId: orgId, projectIds: [id],
+  });
+  const owner = await makeUser('p33-owner', org._id, project._id);
+  await makeUser('p33-colleague', org._id, project._id);
+  await makeUser('p33-foreign', foreignOrg._id, foreignProject._id);
+  ownerId = owner.id;
+  const customer = await models.Customer.create({ organizationId: org._id, projectId: project._id, name: 'Synthetic buyer',
+    ownerId: owner._id, email: 'p33-buyer@example.test' });
+  customerId = customer.id;
+  const deal = await models.Deal.create({ organizationId: org._id, projectId: project._id, accountId: customer._id,
+    title: 'Synthetic purchase', source: 'inquiry', sourceKey: 'p33-fixture', stage: 'inquiry' });
+  dealId = deal.id;
+  const { createApp } = await import('../src/app');
+  app = createServer(createApp()).listen(0, '127.0.0.1');
+  await once(app, 'listening');
+  origin = `http://127.0.0.1:${(app.address() as import('node:net').AddressInfo).port}/api`;
+  async function login(username: string, project: string) {
+    const response = await fetch(`${origin}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ username, password }) });
+    assert.equal(response.status, 200);
+    const cookies = response.headers.getSetCookie().map(value => value.split(';')[0]);
+    return { 'content-type': 'application/json', cookie: cookies.join('; '), 'x-project-id': project,
+      'x-csrf-token': cookies.find(value => value.startsWith('cdlm_csrf='))!.slice('cdlm_csrf='.length) };
+  }
+  ownerHeaders = await login('p33-owner', projectId);
+  colleagueHeaders = await login('p33-colleague', projectId);
+  foreignHeaders = await login('p33-foreign', foreignProject.id);
+});
+
+after(async () => {
+  if (app) {
+    app.closeAllConnections();
+    await new Promise<void>(resolve => app.close(() => resolve()));
+  }
+  await mongoose.disconnect();
+  await memory?.stop();
+});
+
+async function request(method: string, route: string, expected: number, body?: unknown, headers = ownerHeaders) {
+  const response = await fetch(origin + route, { method, headers, body: body !== undefined ? JSON.stringify(body) : undefined });
+  const result = await response.json() as { data: any; error?: { code: string } };
+  assert.equal(response.status, expected, result.error?.code);
+  return result.data;
+}
+
+const brands = [
+  'Product: Arcadia Drawstring Pouch\nMaterial: Velvet\nSize: 120 x 160 mm\nQuantity: 500 pcs\nLogo: Gold foil\nColor: Black\nPrinting: No print\nClosure: Drawstring\nInsert: Cotton pad\nPackaging: Kraft carton',
+  'Producto: Boreal Folding Box\nMaterial: Kraft\nMedidas: 200 x 130 x 40 mm\nCantidad: 1,500 piezas\nLogotipo: Emboss\nColor: Brown\nImpresión: Black\nCierre: Magnetic\nInserto: Cardboard\nEmbalaje: Carton',
+  '产品：Cirrus Steel Pullup Bar\n材质：碳钢\n尺寸：900 x 140 mm\n数量：800 件\n标识：贴标\n颜色：哑黑\n印刷：白色丝印\n开合：螺栓式\n内托：纸托\n包装：独立纸箱',
+];
+
+test('three-brand source offsets, conflicting specifications, numeric units and missing products stay grounded', async () => {
+  const { attachExactSpecEvidence, extractInboundSpecs, inboundSpecsToRfq } = await import('../src/services/inbox-specifications');
+  let manual = 0;
+  for (const [index, text] of brands.entries()) {
+    const evidence = { id: String(index), title: 'Synthetic inquiry', text };
+    const [line] = extractInboundSpecs([evidence]);
+    assert.equal(Object.keys(line.fields).length, 10);
+    const [rfq] = inboundSpecsToRfq([line]);
+    assert.equal(rfq.pricingStatus, 'pending');
+    manual += rfq.qty ? 0 : 1;
+    for (const field of Object.values(line.fields)) {
+      const span = field.evidence[0];
+      assert.equal(text.slice(span.start, span.end), span.quote);
+      assert.equal(field.value, span.quote);
+    }
+  }
+  assert.ok(manual / 30 < 0.15);
+  const lines = extractInboundSpecs([{ id: 'm', title: 'Synthetic mail', text: 'Product: Arcadia Drawstring Pouch\nQuantity: 500 pcs' },
+    { id: 'p', title: 'Synthetic drawing', page: 2, text: 'Quantity: 1000 pcs', reviewRequired: true }]);
+  assert.deepEqual(lines[0].conflicts, ['qty']);
+  assert.equal(inboundSpecsToRfq(lines)[0].qty, '');
+  assert.deepEqual(inboundSpecsToRfq(extractInboundSpecs([{ id: 'a', title: 'Attachment', text: 'Size: 200 mm' }])), []);
+  const prose = { id: 'free-text', title: 'Synthetic request', text: 'We need 150 pcs of Arcadia Drawstring Pouch in velvet.' };
+  const [grounded] = attachExactSpecEvidence([prose], [{ sourceId: prose.id, fields: [
+    { field: 'product', value: 'Arcadia Drawstring Pouch', quote: prose.text },
+    { field: 'qty', value: '50 pcs', quote: prose.text },
+    { field: 'material', value: 'velvet', quote: prose.text },
+    { field: 'color', value: 'black', quote: 'in black' },
+  ] }]);
+  assert.equal(grounded.fields.material?.value, 'velvet');
+  assert.equal(grounded.fields.qty, undefined);
+  assert.equal(grounded.fields.color, undefined);
+  console.log(JSON.stringify({ evaluation: 'fixed-three-brand-labeled-specifications', expected: 30, manual, ratio: manual / 30 }));
+});
+
+test('automatic mail intake reuses OCR and survives duplicate adoption, failure, permission change and channel alias', async () => {
+  const { runWithTenant } = await import('../src/models/tenant-context');
+  const { importMail } = await import('../src/services/mail-sync.service');
+  const { runInboundSpecificationJob } = await import('../src/services/inbox-specification-job.service');
+  const { InboundSpecification } = await import('../src/models/InboundSpecification');
+  const ocrPath = process.env.P33_OCR_FIXTURE;
+  const bytes = ocrPath ? await readFile(ocrPath) : undefined;
+  const original = [
+    'From: Fixture <p33-buyer@example.test>', 'To: fixture@example.test', 'Subject: Synthetic order specifications', 'Message-ID: <p33-fixture@example.test>',
+    ...(bytes ? ['MIME-Version: 1.0', 'Content-Type: multipart/mixed; boundary="fixture"', '', '--fixture', 'Content-Type: text/plain; charset=utf-8'] : []),
+    '', bytes ? 'Product: Arcadia Drawstring Pouch\nQuantity: 500 pcs' : brands[0],
+    ...(bytes ? ['', '--fixture', 'Content-Type: image/png; name="spec.png"', 'Content-Disposition: attachment; filename="spec.png"',
+      'Content-Transfer-Encoding: base64', '', bytes.toString('base64').match(/.{1,76}/g)!.join('\r\n'), '--fixture--', ''] : []),
+  ].join('\r\n');
+  const mail = await runWithTenant({ organizationId }, () => importMail(Buffer.from(original), 'p33-fixture', projectId,
+    { mailAccountId: String(new Types.ObjectId()), userId: ownerId, address: 'fixture@example.test' }));
+  assert.equal(String(mail.customerId), customerId);
+  const route = `/inbox/specifications/mail/${mail.id}`;
+  assert.equal((await request('GET', route, 200)).status, 'pending');
+  await request('GET', route, 404, undefined, colleagueHeaders);
+  await request('GET', route, 404, undefined, foreignHeaders);
+  const worker = await Promise.all([runInboundSpecificationJob(), runInboundSpecificationJob()]);
+  assert.deepEqual(worker.sort(), [false, true]);
+  const result = await request('GET', route, 200);
+  assert.equal(result.status, 'ready');
+  const preview = result.preview;
+  assert.equal(preview.rfqLines[0].qty, '500');
+  if (bytes) {
+    assert.ok(preview.lines[0].fields.material.evidence.some((item: { title: string; reviewRequired: boolean }) => item.title === 'spec.png' && item.reviewRequired));
+    assert.equal(preview.rfqLines[0].material, 'Velvet');
+  }
+
+  const conversation = await models.ChannelConversation.create({ organizationId, projectId, customerId, ownerId,
+    channel: 'alibaba', externalContactId: 'p33-alibaba-fixture', contactName: 'Fixture buyer', mode: 'manual_assist', status: 'open' });
+  const mirror = await models.ChannelMessage.create({ organizationId, projectId, customerId,
+    conversationId: conversation._id, sourceMailId: mail._id, channel: 'alibaba', direction: 'inbound', text: brands[0] });
+  assert.equal((await request('GET', `/inbox/specifications/channel/${mirror.id}`, 200)).preview.fingerprint, preview.fingerprint);
+  await request('POST', `${route}/adopt`, 404, { fingerprint: preview.fingerprint, dealId: new Types.ObjectId().toString() });
+
+  const save = models.CustomerRfq.prototype.save;
+  models.CustomerRfq.prototype.save = async function () { throw new Error('synthetic write failure'); };
+  try {
+    await request('POST', `${route}/adopt`, 500, { fingerprint: preview.fingerprint, dealId });
+  } finally { models.CustomerRfq.prototype.save = save; }
+  assert.equal((await InboundSpecification.findOne({ sourceId: mail._id }))?.adoptedAt, undefined);
+  assert.equal(await models.CustomerRfq.countDocuments({ customerId }), 0);
+
+  const write = (path: string) => fetch(origin + path + '/adopt', { method: 'POST', headers: ownerHeaders,
+    body: JSON.stringify({ fingerprint: preview.fingerprint, dealId }) });
+  const writes = await Promise.all(Array.from({ length: 6 }, (_, index) => write(index % 2 ? route : `/inbox/specifications/channel/${mirror.id}`)));
+  assert.deepEqual(writes.map(row => row.status).sort(), [200, 200, 200, 200, 200, 201]);
+  const stored = await models.CustomerRfq.findOne({ customerId });
+  assert.equal(stored?.lines[0].qty, '500');
+  assert.equal(stored?.lines[0].pricingStatus, 'pending');
+  assert.equal(String(stored?.dealId), dealId);
+  assert.equal(await models.CustomerRfq.countDocuments({ customerId }), 1);
+  assert.equal(await models.DevelopmentLetter.countDocuments({ customerId }), 0);
+  assert.equal(await models.Quotation.countDocuments({ customerId }), 0);
+  await request('GET', route, 404, undefined, colleagueHeaders);
+  const converted = await request('POST', `/workbench/rfqs/${stored!.id}/convert-quotation`, 201, {});
+  assert.equal(converted.quotation.status, 'draft');
+  assert.equal(converted.quotation.items[0].pricingStatus, 'pending');
+  const quotes = await request('GET', `/accounts/${customerId}/deals/${dealId}/quotations`, 200);
+  assert.ok(quotes.items.some((row: { id: string }) => row.id === converted.quotation.id));
+});

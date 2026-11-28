@@ -123,7 +123,7 @@ export function QuotationsPage(): React.JSX.Element {
   const [params] = useSearchParams();
   const preselectedCustomerId = params.get('customerId') || '';
 
-  const [tab, setTab] = React.useState<'builder' | 'rfq' | 'list'>('builder');
+  const [tab, setTab] = React.useState<'builder' | 'rfq' | 'list'>(() => params.get('view') === 'rfq' ? 'rfq' : 'builder');
   const [config, setConfig] = React.useState<WorkbenchConfigDto | null>(null);
   const [projectRate, setProjectRate] = React.useState<QuotationExchangeRate | null>(null);
   const [lockedRate, setLockedRate] = React.useState<QuotationExchangeRate>();

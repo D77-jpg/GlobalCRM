@@ -38,6 +38,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ChannelBrandIcon } from '@/components/common/channel-icon';
 import { MailCopilotPane } from '@/components/workbench/mail-copilot-pane';
+import { InboundSpecifications } from '@/components/workbench/inbound-specifications';
 import { CustomerSearchSelect } from '@/components/customers/customer-search-select';
 import { CustomerWorkbenchSidebar } from '@/components/workbench/customer-workbench-sidebar';
 import type {
@@ -840,6 +841,7 @@ export function ChannelsPage(): React.JSX.Element {
                             </div>
                             <div className="mt-1 flex items-center gap-2 px-1 text-[10px] text-muted-foreground">
                               <span className="tabular-nums">{formatDateTime(msg.sentAt).slice(5, 16)}</span>
+                              {!isOut && !readOnly && <InboundSpecifications kind="channel" id={msg.id} />}
                               {isOut ? (
                                 <span className="flex items-center gap-0.5">
                                   <CheckCheck className="h-3 w-3" />{DELIVERY_LABELS[msg.deliveryStatus]}

@@ -29,6 +29,7 @@ import { assertSalesCustomerAccess, customerRefScope, isProjectManager, projectS
 import { roundMoney } from '../models';
 import { createLogger } from '../config/logger';
 import { updateCustomer } from './customer.service';
+import { dealQuotationScope } from './account-deal.service';
 import type { QuotationExchangeRate } from '../models/quotation-exchange-rate';
 import { activeExchangeRate, getProjectExchangeRate, reportQuotationAmount } from './quotation-exchange-rate.service';
 import { canIssueQuotation, isOfficialQuotationStatus, quotationApprovalPolicy } from './quotation-approval-policy.service';
@@ -376,6 +377,7 @@ export async function createQuotation(
   customerId: string,
   input: CreateQuotationInput,
   actor?: AuthUser,
+  options?: { dealId: string },
 ): Promise<QuotationDto> {
   if (!Types.ObjectId.isValid(customerId)) {
     throw ApiError.badRequest('客户 ID 格式不正确');
@@ -388,12 +390,14 @@ export async function createQuotation(
 
   const { items, totalAmount } = computeQuotationTotals(input.items);
   const projectId = requireProjectId(actor);
+  const dealId = options?.dealId && actor ? (await dealQuotationScope(customerId, options.dealId, actor)).dealId : undefined;
   const exchangeRate = activeExchangeRate(await getProjectExchangeRate(projectId));
   assertExpectedExchangeRate(input.expectedExchangeRateVersion, exchangeRate);
   const approval = await quotationApprovalPolicy(projectId, { items, currency: input.currency, exchangeRate });
   const status = approval.required && isOfficialQuotationStatus(input.status) ? 'draft' : input.status;
   const fields: Partial<IQuotation> = {
     projectId,
+    ...(dealId ? { dealId } : {}),
     exchangeRate,
     customerId: customer._id,
     title: input.title,

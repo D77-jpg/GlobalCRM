@@ -22,6 +22,7 @@ import { syncInbox } from '../services/mail-sync.service';
 import { runWhatsAppMedia } from '../services/whatsapp-media.service';
 import { runSampleOrderJobs } from '../services/sample-order-worker.service';
 import { runTradeShipmentJobs } from '../services/trade-shipment-worker.service';
+import { runInboundSpecificationJob } from '../services/inbox-specification-job.service';
 
 const logger = createLogger('worker');
 const timers: NodeJS.Timeout[] = [];
@@ -63,6 +64,14 @@ export function startBackgroundJobs(): void {
     };
     restockTick();
     timers.push(setInterval(restockTick, 30_000));
+    let specifications: Promise<void> | undefined;
+    const specificationTick = () => {
+      specifications ??= trackBackgroundRun(async () => { await runInboundSpecificationJob(); })
+        .catch(() => logger.warn('来信规格提取本轮失败'))
+        .finally(() => { specifications = undefined; });
+    };
+    specificationTick();
+    timers.push(setInterval(specificationTick, 5_000));
     timers.push(setInterval(() => {
       void trackBackgroundRun(runWhatsAppMedia).catch(() => logger.warn('WhatsApp 媒体队列本轮失败'));
     }, 2500));

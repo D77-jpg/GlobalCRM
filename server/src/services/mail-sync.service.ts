@@ -21,6 +21,7 @@ import { getProjectMailConfig } from './project-mail-config.service';
 import { getPersonalImapConfig, listPersonalImapConfigs, type PersonalImapConfig } from './mail-account.service';
 import { suppressEmail } from './mail-compliance.service';
 import { ingestAlibabaMailToChannel } from './alibaba-mail-ingest.service';
+import { enqueueInboundSpecification } from './inbox-specification-queue';
 
 const logger = createLogger('imap-sync');
 const addresses = (value?: AddressObject | AddressObject[]) => (value ? (Array.isArray(value) ? value : [value]).flatMap(a => a.value.map(v => (v.address || '').trim().toLowerCase()).filter(Boolean)) : []);
@@ -364,6 +365,15 @@ export async function importMail(source: Buffer, account?: string, projectId?: s
   }
   const completed = await finishInboundCompliance(doc);
   await ingestAlibabaMailToChannel(completed).catch(() => undefined);
+  if (completed.customerId && !pendingCompliance) {
+    try {
+      const scope = await mailContactScope(scopedProjectId);
+      if (scope) {
+        const owner = mailbox?.userId ?? (await Customer.findOne({ _id: completed.customerId, ...scope }).select('ownerId'))?.ownerId;
+        if (owner) await enqueueInboundSpecification(scope.organizationId, scopedProjectId, 'mail', completed._id, owner);
+      }
+    } catch { logger.warn('来信规格任务登记失败，可在邮件详情重试'); }
+  }
   return completed;
 }
 

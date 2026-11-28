@@ -33,6 +33,7 @@ export interface RfqDto {
   lines: IRfqLine[];
   notes: string;
   quotationId?: string;
+  dealId?: string;
   evaluation: RfqEvaluation;
   createdAt: Date;
   updatedAt: Date;
@@ -169,6 +170,7 @@ function toRfqDto(doc: CustomerRfqDocument | (ICustomerRfq & { _id: Types.Object
     lines: doc.lines ?? [],
     notes: doc.notes ?? '',
     quotationId: doc.quotationId ? String(doc.quotationId) : undefined,
+    dealId: doc.dealId ? String(doc.dealId) : undefined,
     evaluation,
     createdAt: doc.createdAt,
     updatedAt: doc.updatedAt,
@@ -215,16 +217,18 @@ export async function createRfq(
     notes?: string;
   },
   actor: AuthUser,
+  options?: { session: import('mongoose').ClientSession; rfqNo: string; dealId?: Types.ObjectId },
 ): Promise<RfqDto> {
   if (!Types.ObjectId.isValid(input.customerId)) throw ApiError.badRequest('客户 ID 格式不正确');
   await getCustomerByIdOrThrow(input.customerId, actor);
   const projectId = requireProjectId(actor);
-  const [rfqNo, rules] = await Promise.all([generateRfqNo(projectId), findProjectTradePack(projectId)]);
+  const [rfqNo, rules] = await Promise.all([options?.rfqNo ?? generateRfqNo(projectId), findProjectTradePack(projectId)]);
   const ev = evaluateRfq(input.lines, input.destination, input.incoterm, rules);
-  const doc = await CustomerRfq.create({
+  const doc = new CustomerRfq({
     projectId,
     customerId: new Types.ObjectId(input.customerId),
     rfqNo,
+    dealId: options?.dealId,
     title: input.title.trim(),
     destination: input.destination?.trim() || undefined,
     incoterm: input.incoterm?.trim() || undefined,
@@ -235,6 +239,7 @@ export async function createRfq(
     createdBy: new Types.ObjectId(actor.id),
     updatedBy: new Types.ObjectId(actor.id),
   });
+  await doc.save({ session: options?.session });
   return toRfqDto(doc, rules);
 }
 
@@ -325,6 +330,9 @@ export async function convertRfqToQuotation(id: string, actor: AuthUser) {
   if (!doc) throw ApiError.notFound('RFQ 核价单不存在');
   await getCustomerByIdOrThrow(String(doc.customerId), actor);
   if (doc.lines.length === 0) throw ApiError.badRequest('RFQ 至少需要一行规格才能生成报价单');
+  if (doc.rfqNo.startsWith('RFQ-IN-') && doc.lines.some(line => !parseQtyList(line.qty).length)) {
+    throw ApiError.conflict('请核对并填写来信规格中缺失的数量后再生成报价草稿');
+  }
 
   const currency = doc.lines.find((l) => l.approvedCurrency)?.approvedCurrency ?? 'USD';
   const items = doc.lines.map((l) => {
@@ -363,6 +371,7 @@ export async function convertRfqToQuotation(id: string, actor: AuthUser) {
       markCustomerAsQuoting: false,
     },
     actor,
+    doc.dealId ? { dealId: String(doc.dealId) } : undefined,
   );
 
   doc.quotationId = new Types.ObjectId(created.id);

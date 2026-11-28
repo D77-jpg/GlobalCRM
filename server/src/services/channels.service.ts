@@ -16,7 +16,7 @@ import {
   type IChannelAttachment,
   type OmnichannelType,
 } from '../models';
-import { runWithTenant } from '../models/tenant-context';
+import { currentOrganizationId, runWithTenant } from '../models/tenant-context';
 import type { WhatsAppMedia } from '../models/ChannelMessage';
 import type { AuthUser } from '../types/express';
 import { ApiError } from '../utils/ApiError';
@@ -28,6 +28,7 @@ import { whatsAppObjectKey } from './whatsapp-media.service';
 import { getObject } from './storage.service';
 import { channelFollowUpContent } from '../utils/channel-followup';
 import env from '../config/env';
+import { enqueueInboundSpecification } from './inbox-specification-queue';
 
 export interface ChannelConfigPublicDto {
   projectId: string;
@@ -287,7 +288,7 @@ async function storeWhatsAppMessage(input: {
       status: 'open', mode: 'api_live', lastMessageAt: sentAt,
     }).save({ session });
   }
-  await new ChannelMessage({ projectId, conversationId: conversation._id, customerId: conversation.customerId,
+  const message = await new ChannelMessage({ projectId, conversationId: conversation._id, customerId: conversation.customerId,
     channel: 'whatsapp', direction: 'inbound', deliveryStatus: 'received', externalMessageId, text,
     attachments: input.attachments, media: input.media, senderName: conversation.contactName, sentAt,
   }).save({ session });
@@ -300,7 +301,7 @@ async function storeWhatsAppMessage(input: {
   if (conversation.customerId) {
     await Customer.updateOne({ _id: conversation.customerId, projectId }, { $max: { lastContactAt: sentAt } }, { session });
   }
-  return true;
+  return { id: message._id, ownerId: conversation.customerId ? conversation.ownerId : undefined };
 }
 
 export async function handleWhatsAppWebhookPayload(
@@ -382,7 +383,10 @@ export async function handleWhatsAppWebhookPayload(
           for (let attempt = 0; attempt < 3; attempt++) {
             try {
               const created = await (transactional ? mongoose.connection.transaction(persist) : persist());
-              if (created) processedMessages++;
+              if (created) {
+                processedMessages++;
+                if (created.ownerId) await enqueueInboundSpecification(project.organizationId!, projectOid, 'channel', created.id, created.ownerId).catch(() => undefined);
+              }
               break;
             } catch (error) {
               if ((error as { code?: number }).code !== 11000 || attempt === 2) throw error;
@@ -603,7 +607,7 @@ async function assertConversationAccess(conv: ChannelConversationDocument, actor
   if (conv.customerId) await getCustomerByIdOrThrow(String(conv.customerId), actor);
 }
 
-async function getConversationOrThrow(id: string, actor: AuthUser): Promise<ChannelConversationDocument> {
+export async function getConversationOrThrow(id: string, actor: AuthUser): Promise<ChannelConversationDocument> {
   if (!Types.ObjectId.isValid(id)) throw ApiError.badRequest('会话 ID 格式不正确');
   const projectId = requireProjectId(actor);
   const conv = await ChannelConversation.findOne({ _id: id, projectId });
@@ -911,6 +915,11 @@ export async function addChannelMessage(
     if (conv.status === 'resolved') conv.status = 'open';
   }
   await conv.save();
+
+  const organizationId = currentOrganizationId();
+  if (organizationId && conv.customerId && input.direction === 'inbound') {
+    await enqueueInboundSpecification(organizationId, projectOid, 'channel', msgDoc._id, actor.id).catch(() => undefined);
+  }
 
   // Sync to linked CRM customer timeline automatically
   if (conv.customerId && deliveryStatus !== 'failed') {
