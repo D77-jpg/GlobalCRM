@@ -30,6 +30,18 @@ export interface ProjectIndustryRule {
   priority?: number;
 }
 
+export const RFQ_TRADE_FIELDS = ['product', 'material', 'size', 'qty', 'logo', 'color', 'print', 'closure', 'insert', 'packaging'] as const;
+export type RfqTradeField = typeof RFQ_TRADE_FIELDS[number];
+export interface ProjectTradePack {
+  version: number;
+  requiredRfqFields: RfqTradeField[];
+  minimumQuantity: number;
+  sizeDimensions: number;
+  packagingChecks: boolean;
+  ownDomains: string[];
+  customsMaterials: { label: string; terms: string[] }[];
+}
+
 export interface ProjectGuardrailRedline {
   id: string;
   pattern: string;
@@ -122,6 +134,7 @@ export interface IProject {
   coverImage?: string;
   /** Brand, offer, outreach focus and signature edited in project settings. */
   brandProfile?: ProjectBrandProfile;
+  tradePack?: ProjectTradePack;
   /** Sending compliance controls (warm-up and project-level daily cap). */
   mailCompliance?: ProjectMailCompliance;
   /** Set by the first-use checklist; null/undefined means onboarding is pending. */
@@ -173,6 +186,23 @@ const ProjectSchema = new Schema<IProject>(
     logoImage: { type: String, maxlength: 600000 },
     // Compressed data URL (browser downscales to <=1280px) or an absolute https URL.
     coverImage: { type: String, maxlength: 600000 },
+    tradePack: {
+      type: new Schema<ProjectTradePack>({
+        version: { type: Number, required: true, min: 1 },
+        requiredRfqFields: { type: [String], enum: RFQ_TRADE_FIELDS, required: true },
+        minimumQuantity: { type: Number, required: true, min: 1 },
+        sizeDimensions: { type: Number, required: true, min: 0, max: 3 },
+        packagingChecks: { type: Boolean, required: true },
+        ownDomains: { type: [String], default: [] },
+        customsMaterials: {
+          type: [new Schema({
+            label: { type: String, required: true },
+            terms: { type: [String], required: true },
+          }, { _id: false, skipTenant: true } as never)],
+          default: [],
+        },
+      }, { _id: false, skipTenant: true } as never),
+    },
     brandProfile: {
       brandKey: { type: String, enum: ['genesis', 'ironhue', 'velaturo', 'general'] },
       pricingMode: { type: String, enum: ['catalog_tiered', 'costing_approved'] },

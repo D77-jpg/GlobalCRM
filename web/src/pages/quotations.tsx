@@ -27,6 +27,8 @@ import { useDebouncedValue } from '@/hooks/use-debounce';
 import { useSalesAccess } from '@/hooks/use-sales-access';
 import { useProjectStore } from '@/store/project.store';
 import { ProjectExchangeRateDialog } from '@/components/quotations/project-exchange-rate-dialog';
+import { CartonLoadingDialog } from '@/components/quotations/carton-loading-dialog';
+import { ProjectTradePackDialog } from '@/components/quotations/project-trade-pack-dialog';
 import { PageHeader } from '@/components/common/page-header';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { HealthRing, MiniSparkline } from '@/components/common/charts';
@@ -524,11 +526,12 @@ export function QuotationsPage(): React.JSX.Element {
           ? '当前项目为「非标定制 · 核算员审批核价」模式：优先在 RFQ 收集多数量档规格并导出核价表，回填批准单价后生成报价单。'
           : '当前项目为「标准目录 · 阶梯价与毛利测算」模式：左侧勾选产品自动带阶梯单价，右侧实时核验毛利率与历史报价。'}
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Badge variant="outline" className="text-xs">
               {config?.pricingMode === 'costing_approved' ? '模式：非标 RFQ 核价' : '模式：目录阶梯价'}
             </Badge>
             {canConfigure && <ProjectExchangeRateDialog rate={projectRate} onSaved={setProjectRate} />}
+            {canConfigure && projectId && <ProjectTradePackDialog key={projectId} onSaved={() => void loadAll()} />}
             <Button variant="ghost" size="sm" onClick={() => void loadAll()} loading={loading}>
               <RefreshCw className="h-3.5 w-3.5" />刷新
             </Button>
@@ -763,6 +766,8 @@ export function QuotationsPage(): React.JSX.Element {
                           <td className="space-y-1 p-1.5">
                             <Input value={r.productName} onChange={(e) => setRows((p) => p.map((x, i) => i === idx ? { ...x, productName: e.target.value } : x))} placeholder="产品名称" className="h-7 text-xs" />
                             <Input value={r.model} onChange={(e) => setRows((p) => p.map((x, i) => i === idx ? { ...x, model: e.target.value } : x))} placeholder="规格/材质/颜色（选填）" className="h-6 text-[11px]" />
+                            {r.productId && selectedProducts[r.productId]?.carton &&
+                              <CartonLoadingDialog key={r.productId} product={selectedProducts[r.productId]} initialQuantity={r.quantity} />}
                           </td>
                           <td className="p-1.5">
                             <Input type="number" min={1} value={r.quantity} onChange={(e) => updateRowQty(idx, Number(e.target.value) || 0)} className="h-7 px-2 text-xs tabular-nums" />

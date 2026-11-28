@@ -4,6 +4,15 @@ import {QUOTATION_CURRENCY,type QuotationCurrency} from '../constants';
 
 export type ProductStatus='active'|'archived';
 
+export interface ProductCarton {
+  lengthCm: number;
+  widthCm: number;
+  heightCm: number;
+  pcsPerCarton: number;
+  grossKg: number;
+  netKg: number;
+}
+
 /** A named, reusable specification value. Keep values atomic so a quote can cite them. */
 export interface ProductSpec{
   code:string;
@@ -42,6 +51,9 @@ export interface IProduct{
   unitCostCurrency?:QuotationCurrency | null;
   /** Target gross margin percentage (e.g. 20 means 20%). */
   targetMarginPct?:number;
+  hsCode?: string | null;
+  taxRebateRate?: number | null;
+  carton?: ProductCarton | null;
   /** Manually set sales floor. The amount and currency are set or cleared together. */
   floorPrice?:number|null;
   floorPriceCurrency?:QuotationCurrency|null;
@@ -75,6 +87,15 @@ const tierSchema=new Schema<ProductPriceTier>({
   notes:{type:String,trim:true,maxlength:1000},
 },{_id:false});
 
+const cartonSchema = new Schema<ProductCarton>({
+  lengthCm: { type: Number, required: true, min: 0.01, max: 2_000 },
+  widthCm: { type: Number, required: true, min: 0.01, max: 2_000 },
+  heightCm: { type: Number, required: true, min: 0.01, max: 2_000 },
+  pcsPerCarton: { type: Number, required: true, min: 1, max: 1_000_000, validate: Number.isInteger },
+  grossKg: { type: Number, required: true, min: 0.001, max: 10_000 },
+  netKg: { type: Number, required: true, min: 0.001, max: 10_000 },
+}, { _id: false, skipTenant: true } as never);
+
 const ProductSchema=new Schema<IProduct>({
   projectId:{type:Schema.Types.ObjectId,required:true,index:true},
   sku:{type:String,required:true,trim:true,uppercase:true,maxlength:80},
@@ -90,6 +111,9 @@ const ProductSchema=new Schema<IProduct>({
   unitCost:{type:Number,min:0},
   unitCostCurrency:{type:String,enum:[...QUOTATION_CURRENCY,null]},
   targetMarginPct:{type:Number,min:0,max:99},
+  hsCode: { type: String, trim: true, match: /^\d{6,10}$/ },
+  taxRebateRate: { type: Number, min: 0, max: 100 },
+  carton: { type: cartonSchema },
   floorPrice:{type:Number,min:0.000001},
   floorPriceCurrency:{type:String,enum:[...QUOTATION_CURRENCY,null]},
   notes:{type:String,trim:true,maxlength:4000},
@@ -111,6 +135,7 @@ ProductSchema.pre('validate',function(next){
     if(previous.maxQuantity===undefined||tiers[i].minQuantity<=previous.maxQuantity)this.invalidate('priceTiers','价格区间必须按数量升序且互不重叠');
   }
   if(this.effectiveUntil&&this.effectiveFrom&&this.effectiveUntil<=this.effectiveFrom)this.invalidate('effectiveUntil','失效时间必须晚于生效时间');
+  if (this.carton && this.carton.grossKg < this.carton.netKg) this.invalidate('carton.grossKg', '箱毛重不能小于箱净重');
   next();
 });
 

@@ -10,6 +10,8 @@ import { Prospect } from '../models/Prospect';
 import { encryptCredential } from './credential-crypto';
 import { resolveAgentProvider } from './agent/ai-settings.service';
 import { resolveCustomsProviderAdapter } from './customs/providers';
+import { findProjectTradePack } from './project-trade-pack.service';
+import { escapeRegExp } from '../utils/text';
 import {
   CustomsAlert,
   CustomsCompany,
@@ -638,11 +640,17 @@ export async function getCustomerCustomsEvidence(
   // 2. Imported categories & materials
   const categorySet = new Set<string>();
   const materialSet = new Set<string>();
+  const pack = await findProjectTradePack(projectId);
+  const materialPatterns: [string, RegExp][] = pack
+    ? pack.customsMaterials.map(({ label, terms }) => [
+      label, new RegExp('(?<![a-z0-9])(?:' + terms.map(escapeRegExp).join('|') + ')(?![a-z0-9])', 'i'),
+    ])
+    : CUSTOMS_MATERIAL_PATTERNS;
   for (const s of shipments) {
     const desc = String(s.productDescription ?? '').trim();
     if (desc) categorySet.add(desc.slice(0, 80));
     if (s.hsCode) categorySet.add(`HS ${s.hsCode}`);
-    for (const [label, regex] of CUSTOMS_MATERIAL_PATTERNS) {
+    for (const [label, regex] of materialPatterns) {
       if (regex.test(desc)) materialSet.add(label);
     }
   }

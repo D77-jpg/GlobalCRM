@@ -31,11 +31,11 @@ function mergeCookies(response: Response, previous: Record<string, string> = {})
   return jar;
 }
 
-async function reqAs(jarRef: 'admin' | 'sales', method: string, path: string, body?: unknown) {
+async function reqAs(jarRef: 'admin' | 'sales', method: string, path: string, body?: unknown, selectedProject = projectId) {
   const jar = jarRef === 'admin' ? adminJar : salesJar;
   const headers: Record<string, string> = {
     cookie: Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; '),
-    'x-project-id': projectId,
+    'x-project-id': selectedProject,
   };
   if (body !== undefined) headers['content-type'] = 'application/json';
   if (method !== 'GET' && jar.cdlm_csrf) headers['x-csrf-token'] = jar.cdlm_csrf;
@@ -344,4 +344,102 @@ test('project rates lock quote and margin across rotation, preserve original mon
   const after = (await (await reqAs('admin', 'GET', '/quotations/summary')).json() as any).data;
   assert.equal(after.acceptedAmount, before.acceptedAmount + 77);
   assert.equal(after.unconvertedCount, before.unconvertedCount + 1);
+});
+
+test('product loading uses scoped carton data and project industry packs apply independently', async () => {
+  const { Project } = await import('../src/models/Project');
+  const { buildMailCustomerPlan, classifyMail } = await import('../src/services/mail-customer-import.service');
+  const { MailMessage } = await import('../src/models/MailMessage');
+  const { runWithTenant } = await import('../src/models/tenant-context');
+  const home = await Project.findById(projectId).lean();
+  assert(home?.organizationId);
+  const [fitness, decor] = await Promise.all([
+    Project.create({ organizationId: home.organizationId, slug: 'fixture-fitness', code: 'FIT',
+      name: 'Fictional fitness project', companyName: 'Fictional fitness', mailProfileKey: 'default' }),
+    Project.create({ organizationId: home.organizationId, slug: 'fixture-decor', code: 'DEC',
+      name: 'Fictional decor project', companyName: 'Fictional decor', mailProfileKey: 'default' }),
+  ]);
+  const projects = [projectId, fitness.id, decor.id];
+  const route = '/workbench/trade-pack';
+  const legacy = await reqAs('admin', 'GET', route);
+  assert.equal(legacy.status, 200);
+  const { pack, presets } = (await legacy.json() as any).data;
+  assert.equal(pack.version, 0);
+  assert.deepEqual(Object.keys(presets).sort(), ['fitness', 'homeDecor', 'packaging']);
+  const definitions = [
+    { ...presets.packaging, ownDomains: ['packaging.example.invalid'] },
+    { ...presets.fitness, ownDomains: ['fitness.example.invalid'] },
+    { ...presets.homeDecor, ownDomains: ['decor.example.invalid'] },
+  ];
+  for (const [index, project] of projects.entries()) {
+    const body = { expectedVersion: 0, ...definitions[index] };
+    const saved = await reqAs('admin', 'PUT', route, body, project);
+    assert.equal(saved.status, 200);
+    const expected = { ...definitions[index], version: 1 };
+    assert.deepEqual((await saved.json() as any).data, expected);
+    assert.equal((await reqAs('admin', 'PUT', route, body, project)).status, 409);
+    const fetched = (await (await reqAs('admin', 'GET', route, undefined, project)).json() as any).data;
+    assert.deepEqual(fetched.pack, expected);
+    assert.deepEqual((await Project.findById(project).select('tradePack').lean())?.tradePack, expected);
+  }
+  assert.equal((await reqAs('sales', 'PUT', route, { expectedVersion: 1, ...definitions[0] })).status, 403);
+  const form = '/workbench/rfqs/evaluate';
+  const lines = [{ product: 'Fictional fitness rack', material: 'steel', size: '20', qty: '40' }];
+  const results = await Promise.all(projects.map(project => reqAs('admin', 'POST', form, { lines }, project)));
+  assert(results.every(result => result.status === 200));
+  const evaluations = await Promise.all(results.map(response => response.json() as Promise<any>));
+  assert(!evaluations[0].data.ready && evaluations[0].data.coreMissing.includes('Logo 工艺'));
+  assert(evaluations[1].data.ready && evaluations[1].data.issues.length === 0);
+  assert(!evaluations[2].data.ready && evaluations[2].data.coreMissing.includes('包装'));
+  assert.equal(classifyMail({ from: 'staff@sub.packaging.example.invalid' }, definitions[0].ownDomains), 'system');
+
+  const org = home.organizationId;
+  const from = 'staff@fitness.example.invalid';
+  await runWithTenant({ organizationId: org }, () => MailMessage.create(projects.slice(0, 2).map((project, index) => ({
+    projectId: project, customerId: null, from, dedupKey: 'trade-pack-self-' + index, threadId: 'fixture-fitness-' + index,
+    subject: 'Fictional order inquiry', sentAt: new Date(),
+  }))));
+  const [packingPlan, fitnessPlan] = await runWithTenant({ organizationId: org }, () =>
+    Promise.all(projects.slice(0, 2).map(project => buildMailCustomerPlan(project))));
+  assert.equal(packingPlan.items.find(row => row.email === from)?.action, 'create');
+  assert.equal(fitnessPlan.items.find(row => row.email === from)?.action, 'skip-system');
+
+  const { Customer, CustomsCompany, CustomsShipment, CustomsSource } = await import('../src/models');
+  const { getCustomerCustomsEvidence } = await import('../src/services/customs.service');
+  const materials = await runWithTenant({ organizationId: org }, () => Promise.all(
+    [home._id, fitness._id, decor._id].map(async project => {
+      const source = await CustomsSource.create({ projectId: project, name: 'Fictional trade extract', provider: 'p2-fixture' });
+      const company = await CustomsCompany.create({
+        projectId: project, canonicalName: 'Fictional importer', normalizedName: 'fictional importer', country: 'US',
+      });
+      const linked = await Customer.create({ projectId: project, name: 'Fictional trade buyer', customsCompanyId: company._id });
+      await CustomsShipment.create({
+        projectId: project, sourceId: source._id, sourceRecordId: 'fixture-250',
+        importerCompanyId: company._id, importerNameRaw: company.canonicalName, importerCountry: 'US',
+        productDescription: 'Cotton wrap, steel stand and ceramic accessories',
+        shipmentDate: new Date(), fingerprint: 'fixture-250',
+      });
+      return (await getCustomerCustomsEvidence(project, linked.id))?.signals.importedMaterials;
+    }),
+  ));
+  assert.deepEqual(materials, [['Textile packaging'], ['Fitness equipment'], ['Home decor']]);
+
+  const carton = { lengthCm: 50, widthCm: 40, heightCm: 30, pcsPerCarton: 100, grossKg: 12, netKg: 10 };
+  const product = { sku: 'FIXTURE-CTN', name: 'Fictional carton item', status: 'active',
+    hsCode: '0123456789', taxRebateRate: 0, carton };
+  assert.equal((await reqAs('admin', 'POST', '/products', { ...product, carton: { ...carton, grossKg: 9 } })).status, 422);
+  const created = await reqAs('admin', 'POST', '/products', product);
+  assert.equal(created.status, 201);
+  const item = (await created.json() as any).data;
+  assert.equal(item.hsCode, '0123456789');
+  assert.equal(item.taxRebateRate, 0);
+  const loading = '/products/' + item.id + '/loading-estimate?quantity=250';
+  const estimate = await reqAs('sales', 'GET', loading);
+  assert.equal(estimate.status, 200);
+  const values = (await estimate.json() as any).data;
+  assert.deepEqual([values.cartons, values.partialCartonPieces, values.cbm, values.grossKg, values.netKg], [3, 50, 0.18, 31, 25]);
+  assert.equal(values.containers.find((row: any) => row.code === '20GP').remainingCartons, 463);
+  assert.equal((await reqAs('admin', 'GET', loading, undefined, fitness.id)).status, 404);
+  assert.equal((await reqAs('admin', 'PUT', '/products/' + item.id, { notes: 'Legacy-compatible edit' })).status, 200);
+  assert.deepEqual((await (await reqAs('admin', 'GET', loading)).json() as any).data, values);
 });

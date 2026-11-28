@@ -35,6 +35,8 @@ import {
   listRfqs,
   updateRfq,
 } from '../services/workbench-rfq.service';
+import { RFQ_TRADE_FIELDS } from '../models/Project';
+import { findProjectTradePack, getProjectTradePack, updateProjectTradePack } from '../services/project-trade-pack.service';
 import {
   composeDeterministicKbReply,
   runDeterministicGuard,
@@ -366,6 +368,32 @@ const rfqLineSchema = z.object({
   pricingStatus: z.enum(['pending', 'approved']).optional(),
 });
 
+const tradePackInput = z.object({
+  expectedVersion: z.number().int().min(0).max(1_000_000_000),
+  requiredRfqFields: z.array(z.enum(RFQ_TRADE_FIELDS)).min(2).max(RFQ_TRADE_FIELDS.length)
+    .refine(fields => fields.includes('product') && fields.includes('qty') && new Set(fields).size === fields.length),
+  minimumQuantity: z.number().int().min(1).max(1_000_000_000),
+  sizeDimensions: z.number().int().min(0).max(3),
+  packagingChecks: z.boolean(),
+  ownDomains: z.array(z.string().trim().toLowerCase().max(253)
+    .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/)).max(25),
+  customsMaterials: z.array(z.object({
+    label: z.string().trim().min(1).max(80),
+    terms: z.array(z.string().trim().min(1).max(60)).min(1).max(25),
+  }).strict()).max(20),
+}).strict().refine(value => value.sizeDimensions === 0 || value.requiredRfqFields.includes('size'), {
+  path: ['sizeDimensions'], message: '设置尺寸项数时必须将尺寸列为必填',
+});
+
+router.get('/trade-pack', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  sendSuccess(res, await getProjectTradePack(req.user!));
+}));
+router.put('/trade-pack', validate({ body: tradePackInput }), asyncHandler(async (req, res) => {
+  const { expectedVersion, ...fields } = tradePackInput.parse(req.body);
+  sendSuccess(res, await updateProjectTradePack(req.user!, expectedVersion, fields));
+}));
+
 router.get('/rfqs', asyncHandler(async (req, res) => {
   sendSuccess(res, await listRfqs(req.user!, typeof req.query.customerId === 'string' ? req.query.customerId : undefined));
 }));
@@ -377,7 +405,8 @@ router.post('/rfqs/evaluate', validate({
     incoterm: z.string().max(40).optional(),
   }),
 }), asyncHandler(async (req, res) => {
-  sendSuccess(res, evaluateRfq(req.body.lines, req.body.destination, req.body.incoterm));
+  const rules = await findProjectTradePack(requireProjectId(req.user!));
+  sendSuccess(res, evaluateRfq(req.body.lines, req.body.destination, req.body.incoterm, rules));
 }));
 
 router.post('/rfqs', validate({

@@ -5,17 +5,20 @@ import {buildPaginated,parsePagination,type Paginated} from '../utils/pagination
 import {isProjectManager,requireProjectId} from '../utils/access';
 import type {AuthUser} from '../types/express';
 import type {CreateProductInput,ImportProductsInput,ListProductsQuery,UpdateProductInput} from '../validators/product.validator';
+import { estimateCartonLoading } from './carton-loading';
 
 export interface ProductDto{
   id:string;sku:string;name:string;category?:string;description?:string;status:IProduct['status'];
   specs:ProductSpec[];priceTiers:ProductPriceTier[];moq?:string;leadTime?:string;imageUrl?:string;unitCost?:number;unitCostCurrency?:NonNullable<IProduct['unitCostCurrency']>;targetMarginPct?:number;notes?:string;source?:string;
   floorPrice?:number;floorPriceCurrency?:NonNullable<IProduct['floorPriceCurrency']>;
+  hsCode?: string; taxRebateRate?: number; carton?: NonNullable<IProduct['carton']>;
   effectiveFrom?:Date;effectiveUntil?:Date;createdAt:Date;updatedAt:Date;
 }
 
 const PRODUCT_SORTS=new Set(['updatedAt','createdAt','name','sku','category']);
 
 function toDto(row:IProduct & {_id:Types.ObjectId},actor:AuthUser):ProductDto{
+  const carton = row.carton;
   const canSeeCost = isProjectManager(actor);
   return {
     id:String(row._id),sku:row.sku,name:row.name,category:row.category,description:row.description,status:row.status,
@@ -24,6 +27,12 @@ function toDto(row:IProduct & {_id:Types.ObjectId},actor:AuthUser):ProductDto{
     ...(canSeeCost && typeof row.unitCost==='number'?{unitCost:row.unitCost}:{}),
     ...(canSeeCost && typeof row.unitCost==='number' && row.unitCostCurrency?{unitCostCurrency:row.unitCostCurrency}:{}),
     ...(canSeeCost && row.targetMarginPct!==undefined?{targetMarginPct:row.targetMarginPct}:{}),
+    ...(row.hsCode ? { hsCode: row.hsCode } : {}),
+    ...(typeof row.taxRebateRate === 'number' ? { taxRebateRate: row.taxRebateRate } : {}),
+    ...(carton ? { carton: {
+      lengthCm: carton.lengthCm, widthCm: carton.widthCm, heightCm: carton.heightCm,
+      pcsPerCarton: carton.pcsPerCarton, grossKg: carton.grossKg, netKg: carton.netKg,
+    } } : {}),
     ...(actor.role !== 'viewer' && typeof row.floorPrice === 'number' && row.floorPriceCurrency
       ? { floorPrice: row.floorPrice, floorPriceCurrency: row.floorPriceCurrency } : {}),
     notes:row.notes,source:row.source,
@@ -56,6 +65,12 @@ export async function getProduct(id:string,actor:AuthUser):Promise<ProductDto>{
   const row=await Product.findOne({_id:new Types.ObjectId(id),projectId:new Types.ObjectId(projectId)}).lean();
   if(!row)throw ApiError.notFound('产品不存在');
   return toDto(row,actor);
+}
+
+export async function getProductLoadingEstimate(id: string, quantity: number, actor: AuthUser) {
+  const product = await getProduct(id, actor);
+  if (product.status !== 'active' || !product.carton) throw ApiError.conflict('请先为启用的产品填写完整外箱规格');
+  return estimateCartonLoading(product.carton, quantity);
 }
 
 export async function createProduct(input:CreateProductInput,actor:AuthUser):Promise<ProductDto>{

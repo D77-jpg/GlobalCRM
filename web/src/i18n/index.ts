@@ -6,6 +6,7 @@ import { workbenchZh, workbenchEn } from './workbench';
 import { accountDealsZh, accountDealsEn } from './account-deals';
 import { salesZh, salesEn } from './sales-governance';
 import { inboxZh, inboxEn } from './inbox';
+import { tradeZh, tradeEn } from './trade';
 /**
  * Lightweight i18n for the CRM shell.
  *
@@ -62,6 +63,7 @@ const zh = {
   ...accountDealsZh,
   ...salesZh,
   ...inboxZh,
+  ...tradeZh,
   'products.unitCost': '工厂单位成本',
   'products.unitCostCurrency': '工厂成本币种',
   'products.unitCostCurrencyUnknown': '待确认',
@@ -414,6 +416,7 @@ const en: Record<TranslationKey, string> = {
   ...accountDealsEn,
   ...salesEn,
   ...inboxEn,
+  ...tradeEn,
   'products.unitCost': 'Factory unit cost',
   'products.unitCostCurrency': 'Factory cost currency',
   'products.unitCostCurrencyUnknown': 'Unconfirmed',

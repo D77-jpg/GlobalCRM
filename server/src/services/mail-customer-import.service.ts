@@ -15,11 +15,10 @@ import { findCustomerDuplicates } from './customer-duplicate';
 import { createCustomer } from './customer.service';
 import { createCustomerSchema } from '../validators/customer.validator';
 import type { AuthUser } from '../types/express';
+import { findProjectTradePack, legacyOwnDomains } from './project-trade-pack.service';
 
 /** 平台/系统通知：阿里、Google、Apple、企业微信、建站工具等，永远不会是客户 */
 const PLATFORM_DOMAIN = /(?:^|\.)(?:alibaba|alicdn|taobao|tmall|1688|aliexpress|google|googleapis|googlemail|apple|microsoft|office365|weixin|wechat|facebookmail|facebook|instagram|linkedin|amazonses|amazonaws|amazon|sendgrid|mailchimp|shopify|cloudflare|wordpress|godaddy|wix|squarespace|exmail)\.[a-z.]+$/i;
-/** 我们自己人 */
-const OWN_DOMAIN = /(?:^|\.)(?:genesisbags\.com|genesisgroup\.cn)$/i;
 /** 免费邮箱：不能按域名合并，只能按人（邮箱地址）单独建 */
 const FREE_DOMAIN = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.jp', 'hotmail.com', 'outlook.com',
   'qq.com', '163.com', '126.com', 'foxmail.com', 'aol.com', 'icloud.com', 'me.com', 'live.com', 'msn.com',
@@ -44,11 +43,12 @@ export type SenderKind = 'customer' | 'supplier' | 'system' | 'auto';
 const stripPrefix = (subject: string) => subject.replace(/^\s*(?:(?:re|fw|fwd|aw|sv|vs|答复|回复|转发)\s*[:：]\s*)+/i, '').trim();
 
 /** 单封信的性质：平台通知 / 账务（供应商）/ 业务往来 */
-export function classifyMail(input: { from: string; subject?: string }): SenderKind {
+export function classifyMail(input: { from: string; subject?: string }, ownDomains: readonly string[] = legacyOwnDomains): SenderKind {
   const address = (input.from || '').trim().toLowerCase();
   const domain = address.split('@')[1] || '';
   if (!domain) return 'system';
-  if (PLATFORM_DOMAIN.test(domain) || OWN_DOMAIN.test(domain) || KNOWN_NON_CUSTOMER_DOMAIN.test(domain)) return 'system';
+  const internal = ownDomains.some(own => domain === own || domain.endsWith('.' + own));
+  if (PLATFORM_DOMAIN.test(domain) || internal || KNOWN_NON_CUSTOMER_DOMAIN.test(domain)) return 'system';
   if (SYSTEM_LOCAL.test(address)) return 'system';
   const subject = stripPrefix(input.subject || '');
   if (SYSTEM_SUBJECT.test(subject)) return 'system';
@@ -99,15 +99,18 @@ export interface MailCustomerPlan {
 /** 只算「未关联客户」的来信，按公司（域名）或个人（免费邮箱）分组 */
 export async function buildMailCustomerPlan(projectId: string, options: { limit?: number } = {}): Promise<MailCustomerPlan> {
   const limit = Math.min(Math.max(options.limit ?? 5000, 1), 20000);
-  const rows = await MailMessage.find({ projectId, deleted: { $ne: true }, customerId: null })
-    .select('_id from fromName subject sentAt mailboxUserId').sort({ sentAt: -1 }).limit(limit).lean();
+  const [rows, pack] = await Promise.all([
+    MailMessage.find({ projectId, deleted: { $ne: true }, customerId: null })
+      .select('_id from fromName subject sentAt mailboxUserId').sort({ sentAt: -1 }).limit(limit).lean(),
+    findProjectTradePack(projectId),
+  ]);
 
   const groups = new Map<string, GroupMail[]>();
   for (const row of rows as unknown as GroupMail[]) {
     const address = String(row.from || '').trim().toLowerCase();
     const domain = address.split('@')[1] || '';
     const key = FREE_DOMAIN.has(domain) || !domain ? `e:${address}` : `d:${domain}`;
-    const kind = classifyMail({ from: address, subject: row.subject });
+    const kind = classifyMail({ from: address, subject: row.subject }, pack?.ownDomains);
     groups.set(key, [...(groups.get(key) || []), { ...row, from: address, kind }]);
   }
 

@@ -1,6 +1,24 @@
 import type { QuotationCurrency } from './models';
 
 export type ProductStatus = 'active' | 'archived';
+export interface ProductCarton {
+  lengthCm: number;
+  widthCm: number;
+  heightCm: number;
+  pcsPerCarton: number;
+  grossKg: number;
+  netKg: number;
+}
+
+export interface CartonLoadingEstimate {
+  quantity: number;
+  cartons: number;
+  partialCartonPieces: number;
+  cbm: number;
+  grossKg: number;
+  netKg: number;
+  containers: { code: '20GP' | '40GP' | '40HQ'; usableCbm: number; remainingCartons: number; excessCartons: number }[];
+}
 
 export interface ProductSpec {
   code: string;
@@ -35,6 +53,9 @@ export interface Product {
   unitCost?: number;
   unitCostCurrency?: QuotationCurrency;
   targetMarginPct?: number;
+  hsCode?: string;
+  taxRebateRate?: number;
+  carton?: ProductCarton;
   floorPrice?: number;
   floorPriceCurrency?: ProductPriceTier['currency'];
   notes?: string;
