@@ -29,6 +29,7 @@ interface OpenAIResponse {
 
 interface OpenAIChatResponse {
   choices?: Array<{
+    finish_reason?: string;
     message?: {
       content?: string | Array<{ type?: string; text?: string }>;
       tool_calls?: Array<{ id?: string; type?: string; function?: { name?: string; arguments?: string } }>;
@@ -131,7 +132,7 @@ function normalizeChatResponse(body: OpenAIChatResponse): OpenAIResponse {
   }
   const usage = body.usage ?? {};
   return {
-    status: 'completed',
+    status: ['length', 'content_filter'].includes(body.choices?.[0]?.finish_reason ?? '') ? 'incomplete' : 'completed',
     output_text: text,
     output,
     usage: {
@@ -508,18 +509,23 @@ export class OpenAIResponsesProvider implements AgentProvider {
   private async postModel(
     responsesBody: Record<string, unknown>,
     chatBody: Record<string, unknown>,
+    stream?: AgentProviderRequest['stream'],
   ): Promise<{ body: OpenAIResponse; status: number }> {
     const key = this.endpointKey();
     if (OpenAIResponsesProvider.chatFallbackEndpoints.has(key)) this.chatMode = true;
+    const requestSignal = () => {
+      const timeout = AbortSignal.timeout(this.config.timeoutMs);
+      return stream ? AbortSignal.any([timeout, stream.signal]) : timeout;
+    };
     try {
       if (!this.chatMode) {
         const response = await guardedModelFetch(`${this.config.baseUrl.replace(/\/$/, '')}/responses`, {
           method: 'POST',
           redirect: 'error',
           headers: { Authorization: `Bearer ${this.config.apiKey}`, 'Content-Type': 'application/json' },
-          signal: AbortSignal.timeout(this.config.timeoutMs),
-          body: JSON.stringify(responsesBody),
-        });
+          signal: requestSignal(),
+          body: JSON.stringify(stream ? { ...responsesBody, stream: true } : responsesBody),
+        }, stream && { mode: 'responses', onText: stream.onText });
         if (response.status !== 404 && response.status !== 405) {
           return { body: await this.jsonBody(response), status: response.status };
         }
@@ -530,9 +536,9 @@ export class OpenAIResponsesProvider implements AgentProvider {
         method: 'POST',
         redirect: 'error',
         headers: { Authorization: `Bearer ${this.config.apiKey}`, 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(this.config.timeoutMs),
-        body: JSON.stringify(chatBody),
-      });
+        signal: requestSignal(),
+        body: JSON.stringify(stream ? { ...chatBody, stream: true, stream_options: { include_usage: true } } : chatBody),
+      }, stream && { mode: 'chat', onText: stream.onText });
       let raw: OpenAIChatResponse;
       try { raw = await response.json() as OpenAIChatResponse; } catch { throw new AgentProviderError('OPENAI_INVALID_RESPONSE'); }
       return { body: normalizeChatResponse(raw), status: response.status };
@@ -563,7 +569,7 @@ export class OpenAIResponsesProvider implements AgentProvider {
       include: ['reasoning.encrypted_content'],
       max_output_tokens: env.AI_MAX_OUTPUT_TOKENS,
       safety_identifier: request.safetyIdentifier,
-    }, this.chatBody(request.instructions, request.input, { tools: request.tools, outputFormat: request.outputFormat }));
+    }, this.chatBody(request.instructions, request.input, { tools: request.tools, outputFormat: request.outputFormat }), request.stream);
     if (status < 200 || status >= 300 || body.status === 'failed') {
       throw new AgentProviderError(`OPENAI_HTTP_${status}`);
     }

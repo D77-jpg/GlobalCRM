@@ -1,4 +1,5 @@
 import { getWritingReleaseStatus, updateWritingRelease } from '../services/agent/writing-release.service';
+import { acceptsAiEvents, sendAiEvents } from '../utils/ai-event-stream';
 import {governanceOverview,versionDiff,previewDisable,commitDisable,bulkInput,draftEvidence} from '../services/agent/knowledge-governance';
 import {agreementInput,listCustomerAgreements,saveCustomerAgreement,disableCustomerAgreement} from '../services/agent/customer-agreement.service';
 import {regenerateKnowledgeDraft,recheckKnowledgeDraft} from '../services/agent/knowledge-draft.service';
@@ -147,6 +148,7 @@ router.get('/sessions/:id/messages', validate({ params: agentSessionParamsSchema
   sendSuccess(res, await listAgentMessages(req.params.id, req.user!));
 }));
 router.post('/sessions/:id/messages', messageLimiter, validate({ params: agentSessionParamsSchema, body: sendAgentMessageSchema }), asyncHandler(async (req, res) => {
+  if (acceptsAiEvents(req)) return sendAiEvents(res, progress => sendAgentMessage(req.params.id, req.body.content, req.user!, req.body.idempotencyKey, undefined, progress));
   sendSuccess(res, await sendAgentMessage(req.params.id, req.body.content, req.user!, req.body.idempotencyKey), 201);
 }));
 router.get('/usage', asyncHandler(async (req, res) => sendSuccess(res, await getAgentUsage(req.user!))));

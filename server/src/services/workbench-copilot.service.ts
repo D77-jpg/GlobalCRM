@@ -13,6 +13,7 @@ import {
 } from '../models';
 import type { AuthUser } from '../types/express';
 import { ApiError } from '../utils/ApiError';
+import type { AiProgress } from '../utils/ai-event-stream';
 import { customerRefScope, requireProjectId } from '../utils/access';
 import { getCustomerByIdOrThrow } from './customer.service';
 import { activeProducts, type ProductDto } from './product.service';
@@ -563,7 +564,9 @@ export async function draftMultiChannelInquiry(
     destination?: string;
   },
   actor: AuthUser,
+  progress?: AiProgress,
 ): Promise<MultiChannelDraftResult> {
+  progress?.signal.throwIfAborted();
   const scenario: WorkbenchReplyScenario = input.scenario ?? 'auto';
   const cleanedInbound = cleanInboundText(input.inboundText);
   const latestInbound = stripQuotedReplyHistory(cleanedInbound);
@@ -648,6 +651,8 @@ export async function draftMultiChannelInquiry(
 
   const scamSignals = detectScamSignals(latestInbound);
   const kbDraft = composeDeterministicKbReply(ctx);
+  progress?.signal.throwIfAborted();
+  progress?.stage('generating');
 
   let fullSubject = kbDraft.subject;
   let fullBody = kbDraft.body;
@@ -677,6 +682,8 @@ export async function draftMultiChannelInquiry(
     aiFallbackReason = 'AI_NOT_CONFIGURED';
   } else {
     try {
+      let raw = '';
+      let lastPreview = '';
       const attSummary = (input.inboundAttachments ?? []).length > 0
         ? (input.inboundAttachments ?? []).map((a) => `- ${a.name}｜状态：${a.status}｜${a.note || ''}`).join('\n')
         : '（无附件）';
@@ -716,6 +723,23 @@ export async function draftMultiChannelInquiry(
         context: input.customerId ? { type: 'customer', resourceId: input.customerId } : { type: 'global' },
         userPrompt: '生成双版本回复与内审分析 JSON',
         safetyIdentifier: 'workbench-multichannel-draft',
+        stream: progress ? {
+          signal: progress.signal,
+          onText(delta) {
+            if (raw.length >= 24_000) return;
+            raw = (raw + delta).slice(0, 24_000);
+            // Only the user-facing reply field may enter a provisional preview.
+            const value = /(?:^|[,{])\s*"reply"\s*:\s*"((?:[^"\\]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*)/.exec(raw)?.[1];
+            if (!value) return;
+            const prefix = (JSON.parse('"' + value + '"') as string).slice(0, 3000);
+            const boundary = Math.max(prefix.lastIndexOf('\n') + 1, ...Array.from(prefix.matchAll(/[.!?。！？](?=\s|$)/g), match => match.index + 1));
+            if (boundary <= lastPreview.length) return;
+            const candidate = prefix.slice(0, boundary);
+            if (runDeterministicGuard('', candidate, ctx).some(check => check.severity === 'bad')) return;
+            lastPreview = candidate;
+            progress.preview(candidate);
+          },
+        } : undefined,
       });
       const parsed = parseJsonObjectFromText<{
         subject?: string;
@@ -764,6 +788,7 @@ export async function draftMultiChannelInquiry(
         aiFallbackReason = 'AI_INVALID_JSON';
       }
 
+      progress?.stage('verifying');
       // Auto-revise once if deterministic guardrail catches any `bad` violations
       if (usedAi) {
         const gFull = runDeterministicGuard(fullSubject, fullBody, ctx).filter((c) => c.severity === 'bad').map((c) => c.message);
@@ -792,6 +817,7 @@ export async function draftMultiChannelInquiry(
             context: { type: 'global' },
             userPrompt: '修正护栏红线问题',
             safetyIdentifier: 'workbench-auto-revise',
+            stream: progress ? { signal: progress.signal } : undefined,
           });
           const rp = parseJsonObjectFromText<{ subject?: string; reply?: string; reply_short?: string; changes_zh?: string[] }>(reviseTurn.text);
           if (rp?.reply?.trim()) {
@@ -820,6 +846,8 @@ export async function draftMultiChannelInquiry(
       shortBody = kbDraft.body;
     }
   }
+
+  progress?.stage('verifying');
 
   if ([fullBody, shortBody].some(body => runDeterministicGuard(fullSubject, body, ctx).some(check => check.code === 'unapproved_amount'))) {
     fullSubject = kbDraft.subject;

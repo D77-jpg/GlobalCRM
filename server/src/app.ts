@@ -130,7 +130,7 @@ export function createApp(): Application {
       ? next()
       : crmCors(req, res, next);
   });
-  app.use(compression());
+  app.use(compression({ filter: (req, res) => !String(res.getHeader('Content-Type') ?? '').startsWith('text/event-stream') && compression.filter(req, res) }));
 
   /* ---------- 请求体解析（按路由分层额度） ----------
    * 普通 API 默认上限 2MB，防止全局 25MB 放大内存/DoS 风险；

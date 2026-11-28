@@ -1,4 +1,5 @@
 import {customerBrief,isCustomerBriefRequest} from './customer-brief';
+import type { AiProgress } from '../../utils/ai-event-stream';
 import {knowledgeForModel,mergeKnowledgeBundles,type KnowledgeBundle} from './knowledge-types';
 import {verifyGroundedEmail,providerFactVerifier,verifyLanguageTransform} from './fact-verifier';
 import {buildKnowledgeBundle,needsKnowledge,isBusinessMailCommand,languageOnly} from './knowledge-grounding';
@@ -298,6 +299,7 @@ export async function sendAgentMessage(
   actor: AuthUser,
   idempotencyKey?: string,
   providerOverride?: AgentProvider,
+  progress?: AiProgress,
 ) {
   const session = await getSessionOrThrow(sessionId, actor);
   const identifiers = scope(actor);
@@ -313,6 +315,7 @@ export async function sendAgentMessage(
   const activeProvider = providerOverride ?? await resolveAgentProvider();
   let userMessage: InstanceType<typeof AgentMessage>;
   try {
+    progress?.signal.throwIfAborted();
     userMessage = await AgentMessage.create({
       ...identifiers, sessionId: session._id, role: 'user', content, status: 'completed', requestKey: idempotencyKey,
     });
@@ -386,8 +389,12 @@ export async function sendAgentMessage(
     let outputTokens = 0;
     let totalTokens = 0;
     const toolResults = new Map<string, unknown>();
+    let preview = '';
+    const allowPreview = session.context.type === 'global' && !initialKnowledge && !languageOnly(content) && !promptInjectionDetected;
+    progress?.stage('generating');
 
     for (let round = 0; round <= env.AI_MAX_TOOL_CALLS; round += 1) {
+      progress?.signal.throwIfAborted();
       // eslint-disable-next-line no-await-in-loop
       const finalAnswerOnly=toolCallCount>=env.AI_MAX_TOOL_CALLS||round===env.AI_MAX_TOOL_CALLS;
       const turn = await activeProvider.createTurn({
@@ -397,6 +404,14 @@ export async function sendAgentMessage(
         context: session.context,
         userPrompt: content,
         safetyIdentifier,
+        stream: progress ? {
+          signal: progress.signal,
+          onText: allowPreview && round === 0 ? delta => {
+            if (preview.length >= 3000) return;
+            preview = (preview + delta).slice(0, 3000);
+            if (preview.trim()) progress.preview(preview);
+          } : undefined,
+        } : undefined,
       });
       inputTokens += turn.usage.inputTokens;
       outputTokens += turn.usage.outputTokens;
@@ -407,7 +422,9 @@ export async function sendAgentMessage(
         break;
       }
       if(finalAnswerOnly)throw new AgentProviderError('AGENT_TOOL_LIMIT');
+      if (preview) progress?.preview('');
       for (const call of turn.toolCalls) {
+        progress?.signal.throwIfAborted();
         const args = safeToolArguments(call.arguments);
         const callKey = canonicalToolCallKey(call.name, args);
         if (toolResults.has(callKey)) {
@@ -453,13 +470,17 @@ export async function sendAgentMessage(
       }
     }
 
-    if(languageOnly(content))text=await verifyLanguageTransform(text,content,providerFactVerifier(activeProvider,actor));
+    progress?.signal.throwIfAborted();
+    progress?.stage('verifying');
+    const verifier = providerFactVerifier(activeProvider, actor, undefined, progress ? async () => progress.signal.throwIfAborted() : undefined);
+    if(languageOnly(content))text=await verifyLanguageTransform(text,content,verifier);
     const verificationKnowledge=mergeKnowledgeBundles(knowledgeBundles);
     if(verificationKnowledge){
-      const checked=await verifyGroundedEmail(text,verificationKnowledge,{taskType:'business_answer',customerId:session.context.type==='customer'?session.context.resourceId:undefined,request:content},providerFactVerifier(activeProvider,actor),actor);
+      const checked=await verifyGroundedEmail(text,verificationKnowledge,{taskType:'business_answer',customerId:session.context.type==='customer'?session.context.resourceId:undefined,request:content},verifier,actor);
       text=checked.bodyText+'\n\n'+(checked.review.completeness==='partial'?'【资料待确认】':'【已核对项目知识】')+'\n'+checked.review.sources.map(source=>source.title+' · v'+source.version).join('\n');
       if(checked.review.issues.length)text+='\n'+checked.review.issues.map(issue=>issue.message).join('\n');
     }
+    progress?.signal.throwIfAborted();
     if (!text) text = '本次分析未生成可展示的内容，请换一种问法后重试。';
     const assistantMessage = await AgentMessage.create({
       ...identifiers, sessionId: session._id, role: 'assistant', content: text, status: 'completed', replyToMessageId: userMessage._id,

@@ -44,6 +44,7 @@ import {
   scoreWorkbenchReply,
 } from '../services/agent/deterministic-guard.service';
 import { ProjectPolicy } from '../models';
+import { acceptsAiEvents, sendAiEvents } from '../utils/ai-event-stream';
 import { requireProjectId } from '../utils/access';
 import { QUOTATION_CURRENCY } from '../constants';
 
@@ -301,6 +302,7 @@ router.post('/draft-inquiry', validate({
     destination: z.string().max(160).optional(),
   }),
 }), asyncHandler(async (req, res) => {
+  if (acceptsAiEvents(req)) return sendAiEvents(res, progress => draftMultiChannelInquiry(req.body, req.user!, progress));
   sendSuccess(res, await draftMultiChannelInquiry(req.body, req.user!));
 }));
 

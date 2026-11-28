@@ -46,6 +46,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useEscapeKey, useIsMobile } from '@/hooks/use-ui';
 import { apiGet, apiPost, apiPut, toErrorMessage } from '@/lib/api';
+import { aiStageLabel, postAiEvents, type AiStage } from '@/lib/ai-events';
 import { formatDateTime, formatRelative } from '@/lib/format';
 import { CUSTOMER_STATUS_LABEL } from '@/constants';
 import { useAuthStore } from '@/store/auth.store';
@@ -167,6 +168,10 @@ export function AgentPanel(): React.JSX.Element | null {
   const [draft, setDraft] = React.useState('');
   const [loading, setLoading] = React.useState(false);
   const [sending, setSending] = React.useState(false);
+  const [streamStage, setStreamStage] = React.useState<AiStage>('retrieving');
+  const [streamText, setStreamText] = React.useState('');
+  const activeStream = React.useRef<AbortController | null>(null);
+  const retryMessage = React.useRef<{ sessionId: string; content: string; key: string } | null>(null);
   const analyzing=sending;
   const [error, setError] = React.useState('');
   const [tab, setTab] = React.useState('chat');
@@ -201,6 +206,7 @@ export function AgentPanel(): React.JSX.Element | null {
   const [tasksLoaded, setTasksLoaded] = React.useState(false);
   const [tasksError, setTasksError] = React.useState('');
   const contextKey = project?.id + ':' + (activeContext.type === 'customer' ? activeContext.resourceId : '');
+  React.useEffect(() => () => { activeStream.current?.abort(); }, [contextKey]);
   const currentCustomer = customerInfo?.key === contextKey ? customerInfo.customer : null;
   const pendingDrafts=usePendingDrafts(context.type==='customer'?context.resourceId:undefined,open);
   const contextualTasks = workflowTasks.filter(task => activeContext.type === 'customer'
@@ -429,19 +435,30 @@ export function AgentPanel(): React.JSX.Element | null {
     const content = value.trim();
     if (!content || sending) return;
     setSending(true);
+    setStreamStage('retrieving');
+    setStreamText('');
+    const controller = new AbortController();
+    activeStream.current = controller;
     setError('');
     setDraft('');
     try {
       const session = activeSessionId ? sessions.find((item) => item.id === activeSessionId) : await createSession();
       if (!session) throw new Error('请选择或新建会话');
+      controller.signal.throwIfAborted();
       const optimistic: AgentMessage = {
         id: `pending-${Date.now()}`, sessionId: session.id, role: 'user', content, status: 'completed', createdAt: new Date().toISOString(),
       };
       setMessages((current) => [...current, optimistic]);
-      const result = await apiPost<SendResult>(`/agent/sessions/${session.id}/messages`, {
-        content,
-        idempotencyKey: globalThis.crypto?.randomUUID?.() ?? `agent-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      }, { timeout: 180_000 });
+      const previous = retryMessage.current;
+      const key = previous?.sessionId === session.id && previous.content === content
+        ? previous.key : globalThis.crypto?.randomUUID?.() ?? `agent-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      retryMessage.current = { sessionId: session.id, content, key };
+      const result = await postAiEvents<SendResult>(`/agent/sessions/${session.id}/messages`, { content, idempotencyKey: key }, update => {
+        if (update.type === 'stage') setStreamStage(update.stage);
+        else setStreamText(update.text);
+      }, controller.signal);
+      controller.signal.throwIfAborted();
+      retryMessage.current = null;
       setMessages((current) => [
         ...current.filter((item) => item.id !== optimistic.id && item.id !== result.userMessage.id && item.id !== result.assistantMessage.id),
         result.userMessage,
@@ -453,11 +470,14 @@ export function AgentPanel(): React.JSX.Element | null {
       if (result.degraded) toast.warning('当前为降级回复，请核对关键信息后再使用');
       await Promise.all([loadRecords(), loadSessions()]);
     } catch (reason) {
+      if (controller.signal.aborted) return;
       setMessages((current) => current.filter((item) => !item.id.startsWith('pending-')));
       setDraft(content);
       const message = toErrorMessage(reason, '消息发送失败');
       setError(message.includes('请求超时') ? '助手处理时间较长，本次请求已超时，请稍后重试。' : message);
     } finally {
+      if (activeStream.current === controller) activeStream.current = null;
+      setStreamText('');
       setSending(false);
       window.requestAnimationFrame(() => textareaRef.current?.focus());
     }
@@ -769,9 +789,9 @@ export function AgentPanel(): React.JSX.Element | null {
               </article>
             ))}
             {sending && (
-              <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
-                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-500" />
-                正在读取资料并分析…
+              <div className="space-y-1 py-2 text-xs text-muted-foreground">
+                <p className="flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-500" />{aiStageLabel[streamStage]}</p>
+                {streamText && <p className="whitespace-pre-wrap break-words rounded-md border border-border p-2">{streamText}</p>}
               </div>
             )}
           </div>

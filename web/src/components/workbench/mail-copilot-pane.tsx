@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiPost, toErrorMessage } from '@/lib/api';
+import { aiStageLabel, postAiEvents, type AiStage } from '@/lib/ai-events';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
@@ -76,6 +77,9 @@ export function MailCopilotPane({
   const [attachments, setAttachments] = React.useState<{ name: string; status: 'read' | 'partial' | 'binary' | 'unread'; text?: string; note?: string }[]>([]);
 
   const [loading, setLoading] = React.useState(false);
+  const [streamStage, setStreamStage] = React.useState<AiStage>('retrieving');
+  const [streamText, setStreamText] = React.useState('');
+  const activeStream = React.useRef<AbortController | null>(null);
   const [rewriting, setRewriting] = React.useState(false);
   const [learning, setLearning] = React.useState(false);
   const [savingItems, setSavingItems] = React.useState(false);
@@ -98,6 +102,7 @@ export function MailCopilotPane({
       setLearned([]);
     }
   }, [mode, initialSubject, initialInbound, sourceMailId]);
+  React.useEffect(() => () => { activeStream.current?.abort(); }, [customerId, mode, sourceMailId, initialInbound]);
 
   const effectiveInbound = mode === 'mail' ? initialInbound : pasteText;
   const effectiveSubject = mode === 'mail' ? initialSubject : pasteSubject;
@@ -126,14 +131,19 @@ export function MailCopilotPane({
   }, [result, switchVersion]);
 
   const generateDrafts = async () => {
+    if (activeStream.current) return;
     const body = effectiveInbound.trim();
     if (!body) {
       toast.error('请先选择一封邮件或粘贴买家来信内容');
       return;
     }
     setLoading(true);
+    setStreamStage('retrieving');
+    setStreamText('');
+    const controller = new AbortController();
+    activeStream.current = controller;
     try {
-      const res = await apiPost<MultiChannelDraftResult>('/workbench/draft-inquiry', {
+      const res = await postAiEvents<MultiChannelDraftResult>('/workbench/draft-inquiry', {
         customerId,
         channel: activeChannel,
         scenario,
@@ -143,13 +153,19 @@ export function MailCopilotPane({
         contactName: contactName?.slice(0, 180),
         inboundAttachments: attachments.length > 0 ? attachments : undefined,
         instruction: instruction.trim().slice(0, 950) || undefined,
-      });
+      }, update => {
+        if (update.type === 'stage') setStreamStage(update.stage);
+        else setStreamText(update.text);
+      }, controller.signal);
+      controller.signal.throwIfAborted();
       setResult(res);
       switchVersion(res.duelWinner, res);
       toast.success(res.usedAi ? '已生成 3 版回复建议并完成风险检查' : '已按公司对外口径生成标准回复草稿');
     } catch (e) {
-      toast.error(toErrorMessage(e, '起草失败'));
+      if (!controller.signal.aborted) toast.error(toErrorMessage(e, '起草失败'));
     } finally {
+      activeStream.current = null;
+      setStreamText('');
       setLoading(false);
     }
   };
@@ -370,14 +386,21 @@ export function MailCopilotPane({
           />
         </div>
 
-        {!result ? (
+        {loading && (
+          <div className="space-y-1 rounded-md border border-border p-2 text-xs" aria-busy="true">
+            <p role="status" className="font-medium text-muted-foreground">{aiStageLabel[streamStage]}{streamText && ' · 预览待审核'}</p>
+            {streamText && <p className="whitespace-pre-wrap break-words">{streamText}</p>}
+          </div>
+        )}
+
+        {!result && !loading ? (
           <div className="rounded-lg border border-dashed border-border p-4 text-center text-muted-foreground">
             <p className="font-medium text-foreground">支持询盘首回、多轮跟进、打样工艺、大货物流与客诉处理</p>
             <p className="mt-1 text-[11px] leading-relaxed">
               一键生成 AI 完整版 · AI 简洁版 · 知识库秒回（Alt+1/2/3 切换），自动结合历史往来并对照对外口径与红线打分。
             </p>
           </div>
-        ) : (
+        ) : result ? (
           <>
             {result.scamSignals.length > 0 ? (
               <div className="rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-destructive">
@@ -579,7 +602,7 @@ export function MailCopilotPane({
               </div>
             ) : null}
           </>
-        )}
+        ) : null}
       </div>
 
       {/* Bottom Action Bar */}
