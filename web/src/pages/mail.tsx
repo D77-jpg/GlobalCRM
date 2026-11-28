@@ -32,7 +32,8 @@ import { Badge } from '@/components/ui/badge';
 import { PageHeader } from '@/components/common/page-header';
 import { EmptyState, ErrorState } from '@/components/common/empty-state';
 import { SendLetterDialog } from '@/components/letters/send-letter-dialog';
-import { useAuthStore, selectIsAdmin } from '@/store/auth.store';
+import { useAuthStore, selectIsAdmin, selectIsReadOnly } from '@/store/auth.store';
+import { useI18n } from '@/i18n';
 import { LETTER_STATUS_LABEL } from '@/constants';
 import type { Customer, DevelopmentLetter, LetterStatus, Paginated } from '@/types';
 import { usePageTitle } from '@/hooks/use-ui';
@@ -144,6 +145,8 @@ function StatusChip({ status, needsReview }: { status?: LetterStatus; needsRevie
 export function MailPage(): React.JSX.Element {
   usePageTitle('邮件中心');
   const admin = useAuthStore(selectIsAdmin);
+  const readOnly = useAuthStore(selectIsReadOnly);
+  const { t } = useI18n();
   const currentUserId = useAuthStore((state) => state.user?.id);
   const setAgentOpen = useUiStore((state) => state.setAgentOpen);
   const [params, setParams] = useSearchParams();
@@ -165,6 +168,7 @@ export function MailPage(): React.JSX.Element {
   const [resend, setResend] = React.useState<DevelopmentLetter | null>(null);
   const [resolve, setResolve] = React.useState<'sent' | 'not_sent' | null>(null);
   const [cancelConfirmOpen, setCancelConfirmOpen] = React.useState(false);
+  const [claim, setClaim] = React.useState<{ id: string; sender: string } | null>(null);
   const [compose, setCompose] = React.useState(false);
   const [search, setSearch] = React.useState('');
   const [followups, setFollowups] = React.useState<OutreachFollowUpList | null>(null);
@@ -184,6 +188,9 @@ export function MailPage(): React.JSX.Element {
   const [translatingId, setTranslatingId] = React.useState<string | null>(null);
   const selectedId = params.get('id');
   const direction = params.get('direction') === 'outbound' ? 'outbound' : 'inbound';
+  const ownsMailbox = Boolean(currentUserId && detail?.mail.mailboxUserId === currentUserId);
+  const unlinkedInbound = detail?.mail.direction === 'inbound' && !detail.customer;
+  const canLink = unlinkedInbound && !readOnly && (admin || ownsMailbox);
   const detailRequest = React.useRef(0);
   const listRequest = React.useRef(0);
 
@@ -218,7 +225,7 @@ export function MailPage(): React.JSX.Element {
   }, [selectedId, direction]);
   React.useEffect(() => { setDetail(null); void loadDetail(); }, [loadDetail]);
   React.useEffect(() => {
-    if (!compose && !(admin && detail && !detail.customer)) return;
+    if (!compose && !canLink) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       void apiGet<Paginated<Customer>>('/customers', { params: { search, limit: 20 } })
@@ -226,7 +233,7 @@ export function MailPage(): React.JSX.Element {
         .catch(e => { if (!cancelled) setError(toErrorMessage(e)); });
     }, 250);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [search, compose, admin, detail]);
+  }, [search, compose, canLink]);
 
   async function action(fn: () => Promise<unknown>, successMessage?: string) {
     setBusy(true);
@@ -540,7 +547,12 @@ export function MailPage(): React.JSX.Element {
               {detail.mail.direction === 'inbound' && <Button variant="outline" size="sm" disabled={busy} onClick={() => void action(() => apiPost(`/mail/${detail.mail.id}/read`, { read: !detail.mail.read }), detail.mail.read ? '已标记为未读' : '已标记为已读')}>{detail.mail.read ? '标记未读' : '标记已读'}</Button>}
               {detail.customer && detail.mail.direction === 'inbound' && (!detail.mail.mailboxUserId || detail.mail.mailboxUserId === currentUserId)
                 ? <Button size="sm" onClick={() => setReply(true)}><Mail className="mr-1.5 h-3.5 w-3.5" aria-hidden />回复客户</Button>
-                : detail.mail.direction === 'inbound' && detail.mail.mailboxUserId ? <Badge variant="warning">请由邮箱所属业务员回复</Badge> : null}
+                : detail.mail.direction === 'inbound' && detail.mail.mailboxUserId && !ownsMailbox ? <Badge variant="warning">请由邮箱所属业务员回复</Badge> : null}
+              {unlinkedInbound && ownsMailbox && !readOnly && (
+                <Button size="sm" disabled={busy} onClick={() => setClaim({ id: detail.mail.id, sender: detail.mail.from })}>
+                  <UserPlus className="mr-1.5 h-3.5 w-3.5" aria-hidden />{t('mail.claimCustomer')}
+                </Button>
+              )}
               <Button variant="outline" size="sm" onClick={() => setAgentOpen(true)}><MailSearch className="mr-1.5 h-3.5 w-3.5" aria-hidden />邮件会话助理</Button>
               {detail.mail.status && ['scheduled', 'queued', 'retrying'].includes(detail.mail.status) && <Button variant="outline" size="sm" disabled={busy} onClick={() => setCancelConfirmOpen(true)}>取消发送</Button>}
               {detail.customer && ((detail.mail.status === 'failed' && !detail.mail.needsReview) || detail.mail.status === 'cancelled') && <Button size="sm" disabled={busy} onClick={() => void action(async () => { setResend(await apiGet<DevelopmentLetter>(`/letters/${detail.mail.id}`)); })}>{detail.mail.status === 'cancelled' ? '重新编辑发送' : '编辑并重新发送'}</Button>}
@@ -558,7 +570,7 @@ export function MailPage(): React.JSX.Element {
               </div>
             ) : null}
 
-            {!detail.customer && admin && customerPicker}
+            {canLink && customerPicker}
 
             {detail.thread.map(mail => (
               <article key={mail.id} className="space-y-3 border-b border-border py-4 first:pt-0 last:border-0">
@@ -676,6 +688,21 @@ export function MailPage(): React.JSX.Element {
       reply={detail ? { id: detail.mail.id, subject: detail.mail.subject, from: detail.mail.from } : undefined}
       initialDraft={replySeed ? { analysisId: '', subject: replySeed.subject, content: replySeed.content } : null}
       onSent={() => { void refresh(); void loadDetail(); }}
+    />
+    <ConfirmDialog
+      open={Boolean(claim)}
+      onOpenChange={open => { if (!open) setClaim(null); }}
+      title={t('mail.claimCustomer')}
+      description={claim ? t('mail.claimConfirm', { sender: claim.sender }) : undefined}
+      confirmText={t('mail.claimCustomer')}
+      loading={busy}
+      onConfirm={async () => {
+        if (!claim) return;
+        await action(async () => {
+          await apiPost(`/mail/${claim.id}/claim-customer`);
+          setClaim(null);
+        }, t('mail.claimDone'));
+      }}
     />
     <Dialog open={quickPasteOpen} onOpenChange={setQuickPasteOpen}>
       <DialogContent className="max-w-3xl">

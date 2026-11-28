@@ -4,7 +4,7 @@ import { prepareMailDeletion, purgeCustomerMail } from './mail-cleanup.service';
  * ------------------------------------------------------------------
  * 所有数据库访问都收敛在这里，controller 只做「参数 → 调用 → 响应」。
  */
-import { Types, type AnyKeys, type FilterQuery } from 'mongoose';
+import { Types, type AnyKeys, type ClientSession, type FilterQuery } from 'mongoose';
 import { AgentCustomerAnalysis, AgentMailThreadAnalysis, Customer, CustomerEvent, DevelopmentLetter, FollowUp, KnowledgeFeedback, Project, Quotation, User, type CustomerDocument, type ICustomer } from '../models';
 import { MailMessage } from '../models/MailMessage';
 import { CUSTOMER_STATUS, type CustomerStatus, type CustomerSource } from '../constants';
@@ -202,11 +202,12 @@ export async function getCustomerByIdOrThrow(id: string, actor?: AuthUser): Prom
   return customer as CustomerDocument;
 }
 
-export async function getCustomer(id: string, actor?: AuthUser): Promise<CustomerDto> {
+export async function getCustomer(id: string, actor?: AuthUser, session?: ClientSession): Promise<CustomerDto> {
   if (!Types.ObjectId.isValid(id)) {
     throw ApiError.badRequest('客户 ID 格式不正确');
   }
-  const raw = await Customer.findOne({ _id: id, ...projectScope(actor) }).populate('ownerId', 'displayName username').lean();
+  const raw = await Customer.findOne({ _id: id, ...projectScope(actor) }).session(session ?? null)
+    .populate('ownerId', 'displayName username').lean();
   if (!raw) {
     throw ApiError.notFound(`客户不存在或已被删除（id=${id}）`);
   }
@@ -223,7 +224,7 @@ export async function getCustomer(id: string, actor?: AuthUser): Promise<Custome
 export async function createCustomer(
   input: CreateCustomerInput,
   actor?: AuthUser,
-  options?: { agentCreationKey?: string; source?: CustomerSource; ownerId?: string; lastContactAt?: Date; status?: CustomerStatus },
+  options?: { agentCreationKey?: string; source?: CustomerSource; ownerId?: string; lastContactAt?: Date; status?: CustomerStatus; session?: ClientSession },
 ): Promise<CustomerDto> {
   // 查重：邮箱撞库直接拒绝（DB 唯一索引兜底，这里提前拦并说清撞的是哪一位客户）。
   // 同网站 / 同公司名只提示不拦——同一家公司的第二个联系人也是正常业务。
@@ -250,10 +251,10 @@ export async function createCustomer(
   } else if (options?.ownerId) {
     payload.ownerId = new Types.ObjectId(options.ownerId);
   }
-  const customer = await Customer.create(payload as AnyKeys<ICustomer>);
-  logger.info(`新建客户: ${customer.name} (${customer.id})`);
+  const customer = await new Customer(payload as AnyKeys<ICustomer>).save({ session: options?.session });
+  if (!options?.session) logger.info(`新建客户: ${customer.name} (${customer.id})`);
   // 重新读取以带出负责人摘要，保持与列表 / 详情一致的响应结构
-  return getCustomer(customer.id, actor);
+  return getCustomer(customer.id, actor, options?.session);
 }
 
 export async function updateCustomer(

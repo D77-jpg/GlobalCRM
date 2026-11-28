@@ -18,6 +18,9 @@ import { AUTO_PHRASES, AUTO_TRANSLATIONS } from './auto-translations';
 export type Language = 'zh' | 'en';
 
 const zh = {
+  'mail.claimCustomer': '从来信建立客户',
+  'mail.claimConfirm': '以 {sender} 建立并关联客户。确认后可以在此会话回复。',
+  'mail.claimDone': '客户已建立并关联',
   ...oauthZh,
   ...webhookZh,
   ...integrationsZh,
@@ -326,6 +329,9 @@ const zh = {
 export type TranslationKey = keyof typeof zh;
 
 const en: Record<TranslationKey, string> = {
+  'mail.claimCustomer': 'Create customer from email',
+  'mail.claimConfirm': 'Create and link a customer for {sender}. You can reply from this thread after confirming.',
+  'mail.claimDone': 'Customer created and linked',
   ...oauthEn,
   ...webhookEn,
   ...integrationsEn,

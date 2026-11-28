@@ -1365,3 +1365,42 @@ test('P0-3 mail threads enforce mailbox privacy for each message', async () => {
   await request('POST', `/mail/${mine.id}/read`, salesToken, { read: true });
   assert.equal((await request('GET', `/mail/${mine.id}`, salesToken)).mail.read, true);
 });
+
+test('P0-3 own unassigned mail is readable and linkable to an owned customer only', async () => {
+  const mailbox = { mailAccountId: personalMailAccountId, userId: salesId, address: personalMailbox };
+  const mail = await sync.importMail(mime(`personal-unassigned-${suffix}`, `unassigned-${suffix}@example.test`),
+    'p0-personal-unassigned', projectId, mailbox);
+  assert.equal(mail.customerId, null);
+  const inbox = await request('GET', '/mail?limit=100', salesToken);
+  assert.ok(inbox.items.some((item: { id: string }) => item.id === mail.id));
+  assert.equal((await request('GET', `/mail/${mail.id}`, salesToken)).customer, null);
+  await request('POST', `/mail/${mail.id}/read`, salesToken, { read: true });
+  assert.equal((await request('GET', `/mail/${mail.id}`, salesToken)).mail.read, true);
+  for (const token of [adminToken, otherToken]) {
+    await request('GET', `/mail/${mail.id}`, token, undefined, 404);
+    await request('POST', `/mail/${mail.id}/claim-customer`, token, {}, 404);
+  }
+  await request('GET', `/mail/${mail.id}`, ironSalesToken, undefined, 404, ironhueProjectId);
+  await request('POST', `/mail/${mail.id}/link`, salesToken, { customerId: otherCustomerId }, 404);
+  assert.equal((await request('POST', `/mail/${mail.id}/link`, salesToken, { customerId })).customerId, customerId);
+  assert.equal((await request('GET', `/mail/${mail.id}`, salesToken)).customer.id, customerId);
+});
+
+test('P0-3 alternate email association is consistent for new and historical personal mail', async () => {
+  const alternate = `alternate-${suffix}@example.test`;
+  const contacts = [{ email: alternate, source: 'fixture', roleCategory: 'procurement' }];
+  await models.Customer.updateOne({ _id: customerId }, { $set: { alternateContacts: contacts } });
+  await models.Customer.updateOne({ _id: otherCustomerId }, { $set: { alternateContacts: contacts } });
+  const mailbox = { mailAccountId: personalMailAccountId, userId: salesId, address: personalMailbox };
+  const mail = await sync.importMail(mime(`alternate-new-${suffix}`, alternate), 'p0-alt', projectId, mailbox);
+  assert.equal(String(mail.customerId), customerId);
+  const historical = await mailModels.MailMessage.create({
+    projectId, from: alternate, threadId: `alternate-historical-${suffix}`, dedupKey: `alternate-historical-${suffix}`,
+    mailboxUserId: salesId, mailAccountId: personalMailAccountId, sentAt: new Date(),
+  });
+  const shared = await sync.importMail(mime(`alternate-shared-${suffix}`, alternate), 'p0-alt-shared', projectId);
+  assert.equal(shared.customerId, null);
+  await sync.relinkMailCustomers({ projectId });
+  assert.equal(String((await mailModels.MailMessage.findById(historical.id))?.customerId), customerId);
+  assert.equal((await mailModels.MailMessage.findById(shared.id))?.customerId, null);
+});

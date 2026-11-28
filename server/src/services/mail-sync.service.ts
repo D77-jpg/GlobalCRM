@@ -91,20 +91,22 @@ async function matchMailOwner(projectId: string, from: string, mailboxUserId?: s
   if (!sender) return { customerId: null, prospectId: null };
   const admin = mailboxUserId ? await isMailboxOwnerAdmin(mailboxUserId) : false;
   const ownerScope = mailboxUserId && !admin ? { ownerId: new Types.ObjectId(mailboxUserId) } : {};
-  const customerHits = await Customer.find({ projectId, email: sender, ...ownerScope }).limit(2).select('_id').lean();
+  const customerHits = await Customer.find({
+    projectId, ...ownerScope, $or: [{ email: sender }, { 'alternateContacts.email': sender }],
+  }).limit(2).select('_id').lean();
   if (customerHits.length === 1) return { customerId: customerHits[0]._id as Types.ObjectId, prospectId: null };
   if (customerHits.length > 1) return { customerId: null, prospectId: null };
   const domain = sender.split('@')[1] || '';
   const or: Record<string, unknown>[] = [{ emails: sender }];
   if (domain && !FREE_MAIL_DOMAINS.has(domain)) or.push({ domain });
-  const prospectHits = await Prospect.find({ projectId, $or: or }).limit(2)
+  const prospectHits = await Prospect.find({ projectId, ...ownerScope, $or: or }).limit(2)
     .select('_id customerId').lean();
   if (prospectHits.length !== 1) return { customerId: null, prospectId: null };
   const prospect = prospectHits[0] as { _id: Types.ObjectId; customerId?: Types.ObjectId };
   if (!prospect.customerId) return { customerId: null, prospectId: prospect._id };
   // 线索已经转成客户：挂到客户上，但业务员只能挂到自己名下的客户
   const owned = await Customer.findOne({
-    _id: prospect.customerId, projectId, ...(admin ? {} : { ownerId: new Types.ObjectId(String(mailboxUserId)) }),
+    _id: prospect.customerId, projectId, ...ownerScope,
   }).select('_id').lean();
   return { customerId: owned ? prospect.customerId : null, prospectId: prospect._id };
 }
@@ -117,7 +119,7 @@ async function isMailboxOwnerAdmin(userId: string): Promise<boolean> {
 
 /**
  * 把「未关联客户」的历史邮件按发件人邮箱批量补上客户关联（消除逐条 N+1 查写）。
- * 只处理发件人邮箱唯一命中一个客户的情况，模糊情况留给人工。
+ * 主邮箱和备用联系人均参与精确匹配，多个可见客户命中时留给人工。
  */
 export async function relinkMailCustomers(input: { projectId: string; limit?: number }): Promise<{
   scanned: number; linked: number; prospects: number; unmatched: number;
@@ -134,7 +136,9 @@ export async function relinkMailCustomers(input: { projectId: string; limit?: nu
   const uniqueEmails = [...new Set(rows.map((r) => String(r.from || '').trim().toLowerCase()).filter(Boolean))];
   const [customers, prospectsList] = await Promise.all([
     uniqueEmails.length
-      ? Customer.find({ projectId: input.projectId, email: { $in: uniqueEmails } }).select('_id email ownerId').lean()
+      ? Customer.find({ projectId: input.projectId, $or: [
+        { email: { $in: uniqueEmails } }, { 'alternateContacts.email': { $in: uniqueEmails } },
+      ] }).select('_id email ownerId alternateContacts.email').lean()
       : [],
     uniqueEmails.length
       ? Prospect.find({ projectId: input.projectId, emails: { $in: uniqueEmails } }).select('_id emails customerId ownerId').lean()
@@ -143,11 +147,13 @@ export async function relinkMailCustomers(input: { projectId: string; limit?: nu
 
   const customersByEmail = new Map<string, { _id: Types.ObjectId; ownerId?: Types.ObjectId }[]>();
   for (const c of customers) {
-    const email = String(c.email ?? '').toLowerCase();
-    if (!email) continue;
-    const list = customersByEmail.get(email) ?? [];
-    list.push({ _id: c._id, ownerId: c.ownerId });
-    customersByEmail.set(email, list);
+    const emails = new Set([c.email, ...(c.alternateContacts ?? []).map(contact => contact.email)]
+      .map(email => String(email ?? '').trim().toLowerCase()).filter(Boolean));
+    for (const email of emails) {
+      const list = customersByEmail.get(email) ?? [];
+      list.push({ _id: c._id, ownerId: c.ownerId });
+      customersByEmail.set(email, list);
+    }
   }
   const prospectsByEmail = new Map<string, { _id: Types.ObjectId; customerId?: Types.ObjectId; ownerId?: Types.ObjectId }[]>();
   for (const p of prospectsList) {
@@ -163,6 +169,10 @@ export async function relinkMailCustomers(input: { projectId: string; limit?: nu
   let prospects = 0;
   let unmatched = 0;
   const bulkOps: Array<{ updateOne: { filter: Record<string, unknown>; update: Record<string, unknown> } }> = [];
+  const prospectCustomerIds = prospectsList.flatMap(prospect => prospect.customerId ? [prospect.customerId] : []);
+  const prospectCustomers = await Customer.find({ projectId: input.projectId, _id: { $in: prospectCustomerIds } })
+    .select('_id ownerId').lean();
+  const prospectOwners = new Map(prospectCustomers.map(customer => [String(customer._id), String(customer.ownerId ?? '')]));
 
   for (const row of rows) {
     const email = String(row.from || '').trim().toLowerCase();
@@ -180,14 +190,16 @@ export async function relinkMailCustomers(input: { projectId: string; limit?: nu
       const matchedProspects = (prospectsByEmail.get(email) ?? []).filter((p) => !restricted || String(p.ownerId ?? '') === mUserId);
       if (matchedProspects.length === 1) {
         prospectId = matchedProspects[0]._id;
-        if (matchedProspects[0].customerId) customerId = matchedProspects[0].customerId;
+        const converted = matchedProspects[0].customerId;
+        const owner = converted ? prospectOwners.get(String(converted)) : undefined;
+        if (converted && owner !== undefined && (!restricted || owner === mUserId)) customerId = converted;
       }
     }
 
     if (!customerId && !prospectId) { unmatched += 1; continue; }
     bulkOps.push({
       updateOne: {
-        filter: { _id: row._id, projectId: input.projectId },
+        filter: { _id: row._id, projectId: input.projectId, customerId: null, deleted: { $ne: true }, mailboxUserId: row.mailboxUserId ?? null },
         update: { $set: { customerId, prospectId } },
       },
     });
