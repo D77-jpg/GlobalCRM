@@ -8,11 +8,13 @@
  *   status_changed（状态变化）/ followup_scheduled（跟进计划变更）。
  */
 import * as React from 'react';
+import { Link } from 'react-router-dom';
 import {
   ArrowRightLeft,
   CalendarClock,
   Flag,
   Mail,
+  MessageSquare,
   Eye,
   Link2,
   NotebookPen,
@@ -34,6 +36,7 @@ import {
 } from '@/constants';
 import { formatDate, formatDateTime, formatMoney, getFollowUpState } from '@/lib/format';
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/i18n';
 import type { TimelineEvent, TimelineEventType } from '@/types';
 
 export interface CustomerTimelineProps {
@@ -46,6 +49,7 @@ export interface CustomerTimelineProps {
 
 /** 每种事件的图标 + 主色，做「明显但简洁」的区分 */
 const EVENT_VISUAL: Record<TimelineEventType, { icon: React.ReactNode; dotClass: string }> = {
+  channel_message: { icon: <MessageSquare className="h-3.5 w-3.5" aria-hidden />, dotClass: 'bg-primary text-primary-foreground' },
   mail_received: { icon: <Mail className="h-3.5 w-3.5" aria-hidden />, dotClass: 'bg-primary text-primary-foreground' },
   mail_opened: { icon: <Eye className="h-3.5 w-3.5" aria-hidden />, dotClass: 'bg-blue-500 text-white' },
   mail_clicked: { icon: <Link2 className="h-3.5 w-3.5" aria-hidden />, dotClass: 'bg-cyan-600 text-white' },
@@ -78,7 +82,18 @@ function EventBody({
   customerId: string;
   onViewLetter?: (letterId: string) => void;
 }): React.JSX.Element | null {
+  const { t } = useI18n();
   switch (event.type) {
+    case 'channel_message': {
+      const message = event.channelMessage;
+      if (!message) return null;
+      return <div className="space-y-1 text-sm">
+        <p className="break-words">{message.text}</p>
+        <Link className="text-xs text-primary underline" to={`/channels?conversation=${message.conversationId}`}>
+          {t('channels.openConversation')}{message.attachmentCount > 0 && ` · ${t('channels.attachmentCount', { count: message.attachmentCount })}`}
+        </Link>
+      </div>;
+    }
     case 'mail_received': {
       const mail = event.mail;
       if (!mail) return null;

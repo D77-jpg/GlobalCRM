@@ -17,6 +17,7 @@ import { startOutreachFollowUpWorker, stopOutreachFollowUpWorker } from '../serv
 import { startWebsiteResearchWorker, stopWebsiteResearchWorker } from '../services/website/research.service';
 import { runMailQueue } from '../services/mail-queue.service';
 import { syncInbox } from '../services/mail-sync.service';
+import { runWhatsAppMedia } from '../services/whatsapp-media.service';
 
 const logger = createLogger('worker');
 const timers: NodeJS.Timeout[] = [];
@@ -34,6 +35,7 @@ export function startBackgroundJobs(): void {
     void syncInbox().catch((error) => logger.warn('收件箱同步启动失败', error instanceof Error ? error.message : String(error)));
     timers.push(setInterval(() => void runMailQueue(), env.MAIL_WORKER_INTERVAL_MS));
     timers.push(setInterval(() => void syncInbox(), env.IMAP_SYNC_INTERVAL_MS));
+    timers.push(setInterval(() => void runWhatsAppMedia().catch(() => logger.warn('WhatsApp 媒体队列本轮失败')), 2500));
     startProspectingScheduler();
     startOutreachFollowUpWorker();
     startOutreachAutomationWorker();

@@ -281,6 +281,7 @@ export interface ChannelConversationDto {
   id: string;
   customerId?: string;
   ownerId?: string;
+  claimable?: boolean;
   channel: OmnichannelType;
   externalContactId: string;
   contactName: string;
@@ -309,7 +310,8 @@ export interface ChannelMessageDto {
   text: string;
   zhTranslation?: string;
   detectedLang?: string;
-  attachments: { name: string; mimeType?: string; size?: number; quotationId?: string; quotationNo?: string }[];
+  attachments: { name: string; mimeType?: string; size?: number; quotationId?: string; quotationNo?: string;
+    downloadReady?: boolean; mediaStatus?: 'pending' | 'stored' | 'failed' }[];
   senderName?: string;
   errorMessage?: string;
   sentAt: string;

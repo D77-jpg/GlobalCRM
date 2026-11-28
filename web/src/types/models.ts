@@ -825,9 +825,10 @@ export interface DeleteQuotationResult {
 /* ---------------------------- 客户时间线 ---------------------------- */
 
 /** 时间线事件类型：客户创建 / 开发信 / 跟进 / 报价 / 状态变化 / 下一次跟进时间变化 */
-export type TimelineEventType = 'created' | 'letter' | 'mail_received' | 'mail_opened' | 'mail_clicked' | 'followup' | 'quotation' | 'status_changed' | 'followup_scheduled' | 'owner_changed';
+export type TimelineEventType = 'created' | 'letter' | 'mail_received' | 'mail_opened' | 'mail_clicked' | 'followup' | 'quotation' | 'status_changed' | 'followup_scheduled' | 'owner_changed' | 'channel_message';
 
 export interface TimelineEvent {
+  channelMessage?: { conversationId: string; channel: string; direction: 'inbound' | 'outbound'; text: string; attachmentCount: number };
   /** 渲染用的稳定 key */
   id: string;
   type: TimelineEventType;

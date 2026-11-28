@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import {
   CheckCheck,
   Copy,
@@ -22,11 +22,12 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { apiGet, apiPatch, apiPost, apiPut, toErrorMessage } from '@/lib/api';
-import { downloadFile } from '@/lib/download';
+import { apiDownload, apiGet, apiPatch, apiPost, apiPut, toErrorMessage } from '@/lib/api';
+import { downloadBlob, downloadFile } from '@/lib/download';
 import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import { selectCanManageProjects, useAuthStore } from '@/store/auth.store';
+import { selectCanManageProjects, selectIsReadOnly, useAuthStore } from '@/store/auth.store';
+import { useI18n } from '@/i18n';
 import { useProjectStore } from '@/store/project.store';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -89,7 +90,11 @@ function toCopilotChannel(ch?: OmnichannelType): 'whatsapp' | 'alibaba' | 'trade
 }
 
 export function ChannelsPage(): React.JSX.Element {
+  const { t } = useI18n();
   const canManage = useAuthStore(selectCanManageProjects);
+  const readOnly = useAuthStore(selectIsReadOnly);
+  const [params] = useSearchParams();
+  const linkedConversation = params.get('conversation') || '';
   const activeProjectId = useProjectStore((s) => s.activeProject?.id);
 
   const [items, setItems] = React.useState<ChannelConversationDto[]>([]);
@@ -105,12 +110,30 @@ export function ChannelsPage(): React.JSX.Element {
   const [syncingAlibaba, setSyncingAlibaba] = React.useState(false);
 
   const [channelFilter, setChannelFilter] = React.useState<'all' | OmnichannelType>('all');
-  const [tab, setTab] = React.useState<'all' | 'unread' | 'followup' | 'starred'>('all');
+  const [tab, setTab] = React.useState<'all' | 'unread' | 'followup' | 'starred' | 'unassigned'>('all');
   const [search, setSearch] = React.useState('');
 
   const [selectedId, setSelectedId] = React.useState<string>('');
   const [detail, setDetail] = React.useState<ChannelConversationDetailDto | null>(null);
   const [detailLoading, setDetailLoading] = React.useState(false);
+  const [claiming, setClaiming] = React.useState(false);
+  const [mediaPreview, setMediaPreview] = React.useState<{ url: string; name: string; blob: Blob }>();
+  const [loadingMedia, setLoadingMedia] = React.useState(false);
+  const detailRequest = React.useRef(0);
+  const selectedUnassigned = items.some(item => item.id === selectedId && item.claimable);
+  const pendingMedia = Boolean(detail?.messages.some(message => message.attachments.some(attachment => attachment.mediaStatus === 'pending')));
+  React.useEffect(() => () => { if (mediaPreview) URL.revokeObjectURL(mediaPreview.url); }, [mediaPreview]);
+
+  async function previewMedia(messageId: string, name: string) {
+    setLoadingMedia(true);
+    const generation = detailRequest.current;
+    try {
+      const { blob, filename } = await apiDownload(`/channels/messages/${messageId}/media`);
+      if (generation === detailRequest.current) setMediaPreview({ url: URL.createObjectURL(blob), name: filename ?? name, blob });
+    } catch (error) {
+      toast.error(toErrorMessage(error));
+    } finally { setLoadingMedia(false); }
+  }
   const [centerTab, setCenterTab] = React.useState<'chat' | 'customer' | 'quotations' | 'items'>('chat');
   const [copilotOpen, setCopilotOpen] = React.useState(() => (typeof window === 'undefined' ? true : window.innerWidth >= 1440));
   const [rightTab, setRightTab] = React.useState<'copilot' | 'profile'>('copilot');
@@ -161,15 +184,20 @@ export function ChannelsPage(): React.JSX.Element {
       }>(`/channels/conversations?${qs.toString()}`);
       setItems(res.items);
       setStats(res.stats);
-      setSelectedId((prev) => (prev && res.items.some((x) => x.id === prev) ? prev : res.items[0]?.id || ''));
+      setSelectedId(prev => {
+        if (prev && res.items.some(item => item.id === prev)) return prev;
+        if (/^[a-f0-9]{24}$/.test(linkedConversation) && tab === 'all' && !search) return linkedConversation;
+        return res.items[0]?.id || '';
+      });
     } catch (e) {
       toast.error(toErrorMessage(e, '加载会话列表失败'));
     } finally {
       setListLoading(false);
     }
-  }, [channelFilter, tab, search]);
+  }, [channelFilter, tab, search, linkedConversation]);
 
   const loadDetail = React.useCallback(async (id: string) => {
+    const generation = ++detailRequest.current;
     if (!id) {
       setDetail(null);
       return;
@@ -177,11 +205,11 @@ export function ChannelsPage(): React.JSX.Element {
     setDetailLoading(true);
     try {
       const res = await apiGet<ChannelConversationDetailDto>(`/channels/conversations/${id}`);
-      setDetail(res);
+      if (generation === detailRequest.current) setDetail(res);
     } catch (e) {
-      toast.error(toErrorMessage(e, '加载会话详情失败'));
+      if (generation === detailRequest.current) toast.error(toErrorMessage(e, '加载会话详情失败'));
     } finally {
-      setDetailLoading(false);
+      if (generation === detailRequest.current) setDetailLoading(false);
     }
   }, []);
 
@@ -209,9 +237,34 @@ export function ChannelsPage(): React.JSX.Element {
   }, [activeProjectId, loadList, loadConfig]);
 
   React.useEffect(() => {
-    if (selectedId) void loadDetail(selectedId);
-    else setDetail(null);
-  }, [selectedId, loadDetail]);
+    setMediaPreview(undefined);
+    setDetail(null);
+    if (selectedId && (canManage || !selectedUnassigned)) void loadDetail(selectedId);
+    else { detailRequest.current++; setDetailLoading(false); }
+  }, [selectedId, selectedUnassigned, canManage, loadDetail]);
+
+  React.useEffect(() => {
+    if (!selectedId || !pendingMedia) return;
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') void loadDetail(selectedId); }, 4000);
+    return () => window.clearInterval(timer);
+  }, [selectedId, pendingMedia, loadDetail]);
+
+  async function claimConversation() {
+    if (!selectedId || claiming || readOnly) return;
+    setClaiming(true);
+    const id = selectedId;
+    try {
+      const claimed = await apiPost<ChannelConversationDto>(`/channels/conversations/${id}/claim`, {});
+      setItems(current => current.map(item => item.id === id ? claimed : item));
+      if (tab === 'unassigned') setTab('all');
+      toast.success(t('channels.claimed'));
+    } catch (error) {
+      toast.error(toErrorMessage(error));
+      void loadList();
+    } finally {
+      setClaiming(false);
+    }
+  }
 
   React.useEffect(() => {
     if (centerTab === 'chat') {
@@ -543,19 +596,20 @@ export function ChannelsPage(): React.JSX.Element {
               ))}
             </div>
 
-            <div className="grid grid-cols-4 gap-1 rounded-md bg-muted/40 p-0.5 text-[11px]">
+            <div className="flex flex-wrap gap-1 rounded-md bg-muted/40 p-0.5 text-[11px]">
               {([
                 ['all', `全部 ${stats.activeConversations}`],
                 ['unread', `未读 ${stats.unreadTotal}`],
                 ['followup', `待跟进 ${stats.pendingFollowup}`],
                 ['starred', `重点 ${stats.starredCount}`],
+                ['unassigned', t('channels.unassigned')],
               ] as const).map(([key, label]) => (
                 <button
                   key={key}
                   type="button"
-                  onClick={() => setTab(key)}
+                  onClick={() => { if (key === 'unassigned') setSearch(''); setTab(key); }}
                   className={cn(
-                    'rounded py-1 text-center transition-colors',
+                    'flex-1 whitespace-nowrap rounded px-1 py-1 text-center transition-colors',
                     tab === key ? 'bg-background font-semibold text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground',
                   )}
                 >
@@ -604,7 +658,7 @@ export function ChannelsPage(): React.JSX.Element {
                     </div>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center justify-between gap-1">
-                        <span className="truncate text-xs font-semibold text-foreground">{conv.contactName}</span>
+                        <span className="truncate text-xs font-semibold text-foreground">{conv.contactName || t('channels.unassigned')}</span>
                         <span className="shrink-0 text-[10px] text-muted-foreground tabular-nums">
                           {formatDateTime(conv.lastMessageAt).slice(5, 16)}
                         </span>
@@ -637,7 +691,12 @@ export function ChannelsPage(): React.JSX.Element {
 
         {/* CENTER PANE: Bilingual Chat + Customer / Quotes / Open Items Tabs */}
         <section className="flex min-h-0 flex-col overflow-hidden xl:border-r xl:border-border">
-          {!detail ? (
+          {!detail && selectedUnassigned && !canManage ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+              <p className="text-sm font-medium">{t('channels.unassigned')}</p>
+              {!readOnly && <Button type="button" loading={claiming} onClick={() => void claimConversation()}>{t('channels.claim')}</Button>}
+            </div>
+          ) : !detail ? (
             <div className="flex flex-1 flex-col items-center justify-center p-8 text-center text-muted-foreground">
               <MessageSquare className="h-10 w-10 opacity-30" />
               <p className="mt-3 text-sm font-medium text-foreground">选择一个会话开始回复</p>
@@ -656,6 +715,8 @@ export function ChannelsPage(): React.JSX.Element {
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <h2 className="truncate text-sm font-semibold">{detail.conversation.contactName}</h2>
+                      {detail.conversation.claimable && !readOnly && <Button variant="outline" size="sm" loading={claiming}
+                        onClick={() => void claimConversation()}>{t('channels.claim')}</Button>}
                       <button
                         type="button"
                         onClick={() => void patchConv({ starred: !detail.conversation.starred })}
@@ -775,6 +836,11 @@ export function ChannelsPage(): React.JSX.Element {
                                     )}>
                                       <FileText className="h-3.5 w-3.5 shrink-0" />
                                       <span className="truncate">{att.name}</span>
+                                      {att.downloadReady ? (
+                                        <Button type="button" size="sm" variant="ghost" className="ml-auto" disabled={loadingMedia}
+                                          aria-label={`${t('channels.previewMedia')} ${att.name}`}
+                                          onClick={() => void previewMedia(msg.id, att.name)}>{t('channels.previewMedia')}</Button>
+                                      ) : att.mediaStatus && <span className="ml-auto text-muted-foreground">{t(att.mediaStatus === 'failed' ? 'channels.mediaFailed' : 'channels.mediaPending')}</span>}
                                     </div>
                                   ))}
                                 </div>
@@ -1229,6 +1295,18 @@ export function ChannelsPage(): React.JSX.Element {
             <Button variant="outline" size="sm" onClick={() => setNewOpen(false)}>取消</Button>
             <Button size="sm" loading={creating} onClick={() => void submitNewConversation()}>创建会话</Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={Boolean(mediaPreview)} onOpenChange={open => { if (!open) setMediaPreview(undefined); }}>
+        <DialogContent className="max-w-3xl">
+          <DialogHeader><DialogTitle>{mediaPreview?.name}</DialogTitle></DialogHeader>
+          {mediaPreview && <DialogBody>
+            {mediaPreview.blob.type.startsWith('audio/') ? <audio className="w-full" src={mediaPreview.url} controls />
+              : mediaPreview.blob.type.startsWith('image/') ? <img className="mx-auto max-h-[65vh] max-w-full object-contain" src={mediaPreview.url} alt={mediaPreview.name} />
+                : <iframe className="h-[62vh] w-full" src={mediaPreview.url} title={mediaPreview.name} sandbox="" />}
+            <Button type="button" variant="outline" className="mt-2" onClick={() => downloadBlob(mediaPreview.blob, mediaPreview.name)}>{t('channels.downloadMedia')}</Button>
+          </DialogBody>}
         </DialogContent>
       </Dialog>
 

@@ -17,7 +17,7 @@ import env from '../config/env';
 import { getObject } from './storage.service';
 import {privateMailScope} from './agent/mail-access';
 import { Types } from 'mongoose';
-import { Customer, CustomerEvent, DevelopmentLetter, FollowUp, Quotation } from '../models';
+import { ChannelConversation, ChannelMessage, Customer, CustomerEvent, DevelopmentLetter, FollowUp, Quotation, type OmnichannelType } from '../models';
 import type {
   CustomerEventType,
   CustomerStatus,
@@ -31,13 +31,14 @@ import type {
 import { ApiError } from '../utils/ApiError';
 import { projectScope, customerScope, isProjectManager } from '../utils/access';
 import { createLogger } from '../config/logger';
+import { channelFollowUpContent } from '../utils/channel-followup';
 import type { AuthUser } from '../types/express';
 
 import { MailMessage } from '../models/MailMessage';
 const logger = createLogger('timeline-service');
 
 /** 时间线事件类型（含从其它集合派生的 created / letter / followup / quotation） */
-export type TimelineEventType = 'created' | 'letter' | 'mail_received' | 'mail_opened' | 'mail_clicked' | 'followup' | 'quotation' | 'status_changed' | 'followup_scheduled' | 'owner_changed';
+export type TimelineEventType = 'created' | 'letter' | 'mail_received' | 'mail_opened' | 'mail_clicked' | 'followup' | 'quotation' | 'status_changed' | 'followup_scheduled' | 'owner_changed' | 'channel_message';
 
 export interface TimelineEvent {
   /** 前端渲染用的稳定 key */
@@ -48,6 +49,7 @@ export interface TimelineEvent {
   /** type=letter 时的开发信摘要 */
   letter?: { id: string; subject: string; status: LetterStatus; channel: MailChannel };
   mail?: { id: string; subject: string; from: string; attachmentCount?: number };
+  channelMessage?: { conversationId: string; channel: OmnichannelType; direction: 'inbound' | 'outbound'; text: string; attachmentCount: number };
   interaction?: { letterId: string; subject: string; count: number; lastAt?: Date; url?: string };
   /** type=followup 时的跟进记录摘要 */
   followUp?: {
@@ -126,6 +128,8 @@ interface FollowUpRow {
   content: string;
   followUpAt: Date;
   nextFollowUpAt?: Date | null;
+  channelMessageId?: Types.ObjectId;
+  createdBy?: Types.ObjectId;
 }
 interface ReceivedMailRow {
   _id: Types.ObjectId;
@@ -401,13 +405,25 @@ export async function getCustomerTimeline(customerId: string, limit = 200, actor
     throw ApiError.notFound(`客户不存在或已被删除（id=${customerId}）`);
   }
 
-  const [letters, followUps, events, quotations] = await Promise.all([
+  const [letters, followUps, events, quotations, channelIds] = await Promise.all([
     DevelopmentLetter.find({ customerId: oid, ...projectScope(actor) }).sort({ createdAt: -1 }).limit(limit).lean(),
-    FollowUp.find({ customerId: oid, ...projectScope(actor) }).sort({ followUpAt: -1 }).limit(limit).lean(),
+    FollowUp.find({ customerId: oid, ...projectScope(actor) }).select('+channelMessageId').sort({ followUpAt: -1 }).limit(limit).lean(),
     CustomerEvent.find({ customerId: oid, ...projectScope(actor) }).sort({ at: -1 }).limit(limit).lean(),
     // 报价单追加在末尾（index 3），不影响上面既有的解构位置
     Quotation.find({ customerId: oid, ...projectScope(actor) }).sort({ updatedAt: -1 }).limit(limit).lean(),
+    actor ? ChannelConversation.distinct('_id', { customerId: oid, ...projectScope(actor),
+      ...(isProjectManager(actor) ? {} : { ownerId: actor.id }),
+    }) : [],
   ]);
+
+  const channelMessages = channelIds.length ? await ChannelMessage.find({ ...projectScope(actor), conversationId: { $in: channelIds },
+    deliveryStatus: { $ne: 'failed' },
+  }).select('conversationId channel direction text sentAt sourceMailId attachments.name createdBy').sort({ sentAt: -1 }).limit(limit).lean() : [];
+  const visibleMessageIds = new Set(channelMessages.map(message => String(message._id)));
+  const relatedMailIds = new Set(channelMessages.filter(message => message.sourceMailId).map(message => String(message.sourceMailId)));
+  const historicalFollowUps = new Set(channelMessages.filter(message => message.createdBy).map(message =>
+    JSON.stringify([message.createdBy, message.sentAt, channelFollowUpContent(message.channel, message.direction, message.text)]),
+  ));
 
   const letterRows = letters as unknown as LetterRow[];
   const followUpRows = followUps as unknown as FollowUpRow[];
@@ -434,6 +450,7 @@ export async function getCustomerTimeline(customerId: string, limit = 200, actor
   // Keep the timeline and the status-change reply action on one copy only.
   const seenReceivedKeys = new Set<string>();
   const received = rawReceived.filter((mail) => {
+    if (relatedMailIds.has(String(mail._id))) return false;
     const key = mail.messageId
       ? String(mail.messageId)
       : `${String(mail.threadId || '')}|${mail.subject || ''}|${new Date(mail.sentAt).getTime()}`;
@@ -505,6 +522,8 @@ export async function getCustomerTimeline(customerId: string, limit = 200, actor
   }
 
   for (const followUp of followUpRows) {
+    if (followUp.channelMessageId && visibleMessageIds.has(String(followUp.channelMessageId))) continue;
+    if (!followUp.channelMessageId && followUp.createdBy && historicalFollowUps.has(JSON.stringify([followUp.createdBy, followUp.followUpAt, followUp.content]))) continue;
     items.push({
       id: `followup-${String(followUp._id)}`,
       type: 'followup',
@@ -518,6 +537,12 @@ export async function getCustomerTimeline(customerId: string, limit = 200, actor
       },
     });
   }
+
+  for (const message of channelMessages) items.push({
+    id: `channel-${message._id}`, type: 'channel_message', at: message.sentAt,
+    channelMessage: { conversationId: String(message.conversationId), channel: message.channel, direction: message.direction,
+      text: message.text.slice(0, 400), attachmentCount: message.attachments.length },
+  });
 
   // 报价单：从集合派生（不重复落库），锚定 updatedAt 以反映「创建 / 发送 / 状态变化」等最近一次关键动作
   for (const quotation of quotationRows) {
@@ -627,6 +652,7 @@ export async function getCustomerTimeline(customerId: string, limit = 200, actor
     const at = new Date(followUp.followUpAt);
     if (!lastContactAt || at.getTime() > lastContactAt.getTime()) lastContactAt = at;
   }
+  for (const message of channelMessages) if (!lastContactAt || message.sentAt > lastContactAt) lastContactAt = message.sentAt;
 
   return { items: items.slice(0, limit), lastContactAt };
 }

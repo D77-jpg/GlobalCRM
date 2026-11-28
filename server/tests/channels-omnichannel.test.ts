@@ -1,9 +1,9 @@
-import { createHmac } from 'node:crypto';
+import { createHash, createHmac, randomUUID } from 'node:crypto';
 import { createServer, type Server } from 'node:http';
-import { after, before, test } from 'node:test';
+import { after, before, mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 
 process.env.NODE_ENV = 'test';
 process.env.JWT_SECRET = 'channels-test-secret-0123456789abcdef0123456789';
@@ -11,7 +11,7 @@ process.env.ADMIN_PASSWORD = 'Channels-Admin-Str0ng!99';
 process.env.CORS_ORIGINS = 'http://127.0.0.1:5173';
 process.env.AI_PROVIDER = 'mock';
 
-let memory: MongoMemoryServer | undefined;
+let memory: MongoMemoryReplSet | undefined;
 let server: Server | undefined;
 let base = '';
 let cookieJar = '';
@@ -39,12 +39,12 @@ function csrfFromJar(jar: string): string {
   return m ? decodeURIComponent(m[1]) : '';
 }
 
-async function request(method: string, path: string, body?: unknown, projectId = projectIdA) {
+async function request(method: string, path: string, body?: unknown, projectId = projectIdA, jar = cookieJar) {
   const headers: Record<string, string> = {
-    cookie: cookieJar,
+    cookie: jar,
     'x-project-id': projectId,
   };
-  if (method !== 'GET') headers['x-csrf-token'] = csrfFromJar(cookieJar);
+  if (method !== 'GET') headers['x-csrf-token'] = csrfFromJar(jar);
   if (body !== undefined) headers['content-type'] = 'application/json';
   const res = await fetch(`${base}${path}`, {
     method,
@@ -58,7 +58,7 @@ async function request(method: string, path: string, body?: unknown, projectId =
 }
 
 before(async () => {
-  memory = await MongoMemoryServer.create();
+  memory = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   process.env.MONGODB_URI = memory.getUri();
   await mongoose.connect(process.env.MONGODB_URI);
   const { createApp } = await import('../src/app');
@@ -269,6 +269,13 @@ test('manual multi-channel conversation logs bilingual bubbles, syncs FollowUp t
   assert.equal(followUpRes.status, 200);
   const followUps = followUpRes.json.data.items ?? followUpRes.json.data ?? [];
   assert.ok(Array.isArray(followUps) && followUps.some((f: any) => String(f.content).includes('[Alibaba 我方回复]')));
+  const { FollowUp } = await import('../src/models');
+  // Rows from previous versions lack the channel message reference.
+  await FollowUp.updateOne({ customerId: newCustomerId, channelMessageId: replied.json.data.message.id }, { $unset: { channelMessageId: 1 } });
+  const timeline = await request('GET', `/customers/${newCustomerId}/timeline`);
+  assert.equal(timeline.status, 200);
+  assert.equal(timeline.json.data.items.filter((row: { type: string }) => row.type === 'channel_message').length, 2);
+  assert.equal(timeline.json.data.items.filter((row: { type: string }) => row.type === 'followup').length, 0);
 });
 
 test('Alibaba inquiry mail parser cleans boilerplate, skips Trade Assurance/promo notices, and syncs idempotently via HTTP', async () => {
@@ -418,4 +425,132 @@ test('Alibaba inquiry mail parser cleans boilerplate, skips Trade Assurance/prom
   const listB = await request('GET', '/channels/conversations?channel=alibaba&search=Elena', undefined, projectIdB);
   assert.equal(listB.status, 200);
   assert.equal(listB.json.data.items.length, 0);
+});
+
+test('P0-5 WhatsApp media is stored once, claimed atomically and visible on the authorized timeline', async () => {
+  const { Project, User, Customer, ChannelMessage, ChannelConversation, hashPassword } = await import('../src/models');
+  const { whatsAppMediaTransport, tickWhatsAppMedia } = await import('../src/services/whatsapp-media.service');
+  const project = await Project.findById(projectIdA);
+  assert.ok(project?.organizationId);
+  const users = await Promise.all(['one', 'two'].map(async part => User.create({
+    username: `omni-fixture-${part}`, role: 'user', passwordHash: await hashPassword('Fictional-Only-Login-99!'),
+    organizationId: project.organizationId, projectIds: [project._id], defaultProjectId: project._id,
+  })));
+  const jars = await Promise.all(users.map(async user => {
+    const login = await fetch(`${base}/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ username: user.username, password: 'Fictional-Only-Login-99!' }) });
+    assert.equal(login.status, 200);
+    return mergeCookies(login);
+  }));
+  const pdf = Buffer.from('%PDF-1.4\n% Fictional buyer drawing\n%%EOF');
+  const voice = Buffer.from('OggS fictional voice media evidence');
+  const fixtures = {
+    '470001': { bytes: pdf, mime: 'application/pdf' },
+    '470002': { bytes: voice, mime: 'audio/ogg' },
+  };
+  const mediaHash = (value: Buffer) => createHash('sha256').update(value).digest('hex');
+  const transport = mock.method(whatsAppMediaTransport, 'request', async (url: URL, options: RequestInit) => {
+    assert.equal(options.redirect, 'error');
+    assert.ok(new Headers(options.headers).get('authorization')?.startsWith('Bearer '));
+    const id = url.pathname.split('/').at(-1) as keyof typeof fixtures;
+    const media = fixtures[id];
+    assert.ok(media);
+    if (url.hostname === 'graph.facebook.com') {
+      assert.equal(url.searchParams.get('phone_number_id'), '104298374651234');
+      return Response.json({ url: `https://lookaside.fbsbx.com/fixture/${id}`, sha256: mediaHash(media.bytes),
+        mime_type: media.mime, file_size: media.bytes.length });
+    }
+    assert.equal(url.hostname, 'lookaside.fbsbx.com');
+    return new Response(new Uint8Array(media.bytes), { headers: { 'content-type': media.mime } });
+  });
+  try {
+    const phone = '44155558890'; // Same last eight digits as an unrelated Project A customer.
+    const messageId = 'wamid.' + randomUUID();
+    const payload = JSON.stringify({ entry: [{ changes: [{ field: 'messages', value: {
+      metadata: { phone_number_id: '104298374651234' },
+      messages: [
+        { id: `${messageId}.drawing`, from: phone, type: 'document', document: { id: '470001', sha256: mediaHash(pdf), filename: 'drawing.pdf' } },
+        { id: `${messageId}.voice`, from: phone, type: 'audio', audio: { id: '470002', sha256: mediaHash(voice) } },
+      ],
+    } }] }] });
+    const hmac = createHmac('sha256', 'meta-app-secret-test-9999').update(payload).digest('hex');
+    const send = () => fetch(`${base}/channels/whatsapp/webhook/${projectIdA}`, { method: 'POST', body: payload,
+      headers: { 'content-type': 'application/json', 'x-hub-signature-256': `sha256=${hmac}` } });
+    const replies = await Promise.all([send(), send(), send()]);
+    assert.ok(replies.every(reply => reply.status === 200));
+    const counts = await Promise.all(replies.map(async reply => (await reply.json() as any).data.processedMessages));
+    assert.equal(counts.reduce((a, b) => a + b, 0), 2);
+    const conv = await ChannelConversation.findOne({ projectId: projectIdA, externalContactId: phone });
+    assert.ok(conv);
+    assert.equal(conv.customerId, undefined);
+    assert.equal(conv.unreadCount, 2);
+    assert.equal(await ChannelMessage.countDocuments({ conversationId: conv._id }), 2);
+    await tickWhatsAppMedia();
+    await tickWhatsAppMedia();
+
+    const list = await request('GET', '/channels/conversations?tab=unassigned', undefined, projectIdA, jars[0]);
+    const entry = list.json.data.items.find((item: { id: string }) => item.id === conv.id);
+    assert.equal(entry.claimable, true);
+    assert.equal(entry.externalContactId, '');
+    assert.equal(entry.lastMessagePreview, '');
+    const root = `/channels/conversations/${conv.id}`;
+    assert.equal((await request('GET', root, undefined, projectIdA, jars[0])).status, 404);
+    const claims = await Promise.all(jars.map(jar => request('POST', `${root}/claim`, {}, projectIdA, jar)));
+    assert.equal(claims.filter(result => result.status === 200).length, 1);
+    const winner = claims.findIndex(result => result.status === 200);
+    const owner = jars[winner];
+    const other = jars[1 - winner];
+    assert.equal((await request('POST', '/channels/conversations', { channel: 'whatsapp', contactName: 'Other',
+      externalContactId: `+${phone}` }, projectIdA, other)).status, 404);
+    const c = await Customer.create({ projectId: projectIdA, ownerId: users[winner]._id, name: 'Fictional linked buyer', phone: `+${phone}` });
+    assert.equal((await request('PATCH', root, { customerId: c.id }, projectIdA, owner)).status, 200);
+    const story = await request('GET', `/customers/${c.id}/timeline`, undefined, projectIdA, owner);
+    assert.equal(story.json.data.items.filter((row: { type: string }) => row.type === 'channel_message').length, 2);
+    assert.ok((await Customer.findById(c._id))?.lastContactAt);
+    const detail = await request('GET', root, undefined, projectIdA, owner);
+    const rows = detail.json.data.messages;
+    assert.ok(rows.every((row: { attachments: { downloadReady?: boolean }[] }) => row.attachments[0].downloadReady));
+    assert.doesNotMatch(detail.text, /47000[12]|lookaside|lease/);
+    for (const row of rows) {
+      const route = `/channels/messages/${row.id}/media`;
+      assert.equal((await request('GET', route, undefined, projectIdA, other)).status, 404);
+      assert.equal((await request('GET', route, undefined, projectIdB)).status, 404);
+      const download = await fetch(base + route, { headers: { cookie: owner, 'x-project-id': projectIdA } });
+      assert.equal(download.status, 200);
+      const bytes = row.externalMessageId.endsWith('.drawing') ? pdf : voice;
+      assert.deepEqual(Buffer.from(await download.arrayBuffer()), bytes);
+    }
+  } finally { transport.mock.restore(); }
+});
+
+test('P0-5 same-name Alibaba buyers use distinct stable IDs and exact customer links', async () => {
+  const { Customer, ChannelConversation, ChannelMessage, User } = await import('../src/models');
+  const { MailMessage } = await import('../src/models/MailMessage');
+  const { ingestAlibabaMailToChannel } = await import('../src/services/alibaba-mail-ingest.service');
+  const admin = await User.findOne({ username: 'omni-admin' });
+  assert.ok(admin);
+  const group = await Promise.all(['buyer-a@example.test', 'buyer-b@example.test'].map((email, index) => Customer.create({
+    projectId: projectIdA, name: 'Fictional Same Name', email, ownerId: admin._id, company: `Fictional ${index}`,
+  })));
+  const messages = await Promise.all(group.map((customer, index) => MailMessage.create({ projectId: projectIdA,
+    dedupKey: randomUUID(), threadId: randomUUID(), messageId: `<${randomUUID()}@fixture.test>`,
+    visibility: 'project_shared', from: 'feedback@email.alibaba.com',
+    subject: '【Alibaba Inquiry Notification】Fictional Same Name from Canada',
+    text: `Buyer Email: ${customer.email}\nReply Now\nUnique inbound question ${index}\n=={"feedbackid":"ALIBABA-REF-${index}"}==`,
+    sentAt: new Date(),
+  })));
+  const receipts = await Promise.all(messages.map(message => ingestAlibabaMailToChannel(message)));
+  assert.ok(receipts.every(row => row.status === 'imported'));
+  assert.notEqual(receipts[0].conversationId, receipts[1].conversationId);
+  for (const [index, receipt] of receipts.entries()) {
+    const conversation = await ChannelConversation.findById(receipt.conversationId);
+    assert.equal(String(conversation?.customerId), group[index].id);
+    assert.equal(conversation?.externalContactId, `alibaba:fb:ALIBABA-REF-${index}`);
+    assert.equal(await ChannelMessage.countDocuments({ conversationId: conversation?._id }), 1);
+    const timeline = await request('GET', `/customers/${group[index].id}/timeline`);
+    assert.equal(timeline.status, 200);
+    assert.ok(timeline.json.data.items.some((item: { channelMessage?: { text: string } }) => item.channelMessage?.text === `Unique inbound question ${index}`));
+    assert.ok((await Customer.findById(group[index]._id))?.lastContactAt);
+    assert.equal((await ingestAlibabaMailToChannel(messages[index])).status, 'skipped');
+  }
 });

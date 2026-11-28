@@ -33,6 +33,7 @@ export interface IFollowUp {
   createdBy?: Types.ObjectId;
   /** Agent 确认写入的幂等标识，不对普通跟进记录设置。 */
   agentActionKey?: string;
+  channelMessageId?: Types.ObjectId;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -75,6 +76,7 @@ const FollowUpSchema = new Schema<IFollowUp>(
     nextFollowUpAt: { type: Date },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
     agentActionKey: { type: String, select: false },
+    channelMessageId: { type: Schema.Types.ObjectId, ref: 'ChannelMessage', select: false },
   },
   {
     timestamps: true,

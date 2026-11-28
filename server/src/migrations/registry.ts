@@ -9,6 +9,7 @@ import { omnichannelInboxIndexesMigration } from './018-omnichannel-inbox-indexe
 import { personalSentMailMigration } from './019-personal-sent-mail';
 import { groupReplyMigration } from './020-group-mail-reply';
 import { customerRecycleMigration } from './021-customer-recycle-bin';
+import { channelMediaMigration } from './022-channel-media';
 import {globalSiteWebhookMigration} from './010-globalsite-webhooks';
 import {globalSiteInquiryMigration} from './009-globalsite-inquiries';
 import { defaultOrganizationMigration } from './001-default-organization';
@@ -44,4 +45,5 @@ export const migrations: Migration[] = [
   personalSentMailMigration,
   groupReplyMigration,
   customerRecycleMigration,
+  channelMediaMigration,
 ];

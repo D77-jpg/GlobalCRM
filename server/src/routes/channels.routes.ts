@@ -6,12 +6,14 @@ import { validate } from '../middleware/validate.middleware';
 import { CONVERSATION_STATUSES, OMNICHANNEL_TYPES } from '../models';
 import {
   addChannelMessage,
+  claimChannelConversation,
   createChannelConversation,
   createCustomerFromConversation,
   getChannelConfig,
   getChannelConversationDetail,
   handleWhatsAppWebhookPayload,
   listChannelConversations,
+  loadWhatsAppAttachment,
   translateChannelMessage,
   updateChannelConfig,
   updateChannelConversation,
@@ -71,8 +73,8 @@ channelsRoutes.get('/conversations', asyncHandler(async (req, res) => {
     ? rawChannel as (typeof OMNICHANNEL_TYPES)[number]
     : undefined;
   const rawTab = typeof req.query.tab === 'string' ? req.query.tab : undefined;
-  const tab = rawTab && ['all', 'unread', 'followup', 'starred'].includes(rawTab)
-    ? rawTab as 'all' | 'unread' | 'followup' | 'starred'
+  const tab = rawTab && ['all', 'unread', 'followup', 'starred', 'unassigned'].includes(rawTab)
+    ? rawTab as 'all' | 'unread' | 'followup' | 'starred' | 'unassigned'
     : 'all';
   const search = typeof req.query.search === 'string' ? req.query.search : undefined;
   sendSuccess(res, await listChannelConversations(req.user!, { channel, tab, search }));
@@ -97,6 +99,10 @@ channelsRoutes.post('/conversations', validate({
 
 channelsRoutes.get('/conversations/:id', validate({ params: idParams }), asyncHandler(async (req, res) => {
   sendSuccess(res, await getChannelConversationDetail(req.params.id, req.user!));
+}));
+
+channelsRoutes.post('/conversations/:id/claim', validate({ params: idParams }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await claimChannelConversation(req.params.id, req.user!));
 }));
 
 channelsRoutes.patch('/conversations/:id', validate({
@@ -142,6 +148,14 @@ channelsRoutes.post('/conversations/:id/create-customer', validate({ params: idP
 
 channelsRoutes.post('/messages/:id/translate', validate({ params: idParams }), asyncHandler(async (req, res) => {
   sendSuccess(res, await translateChannelMessage(req.params.id, req.user!));
+}));
+
+channelsRoutes.get('/messages/:id/media', validate({ params: idParams }), asyncHandler(async (req, res) => {
+  const media = await loadWhatsAppAttachment(req.params.id, req.user!);
+  res.set({ 'Content-Type': media.mime, 'Content-Length': String(media.bytes.length), 'Cache-Control': 'private, no-store',
+    'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(media.name)}`,
+    'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "sandbox; default-src 'none'",
+  }).send(media.bytes);
 }));
 
 channelsRoutes.post('/alibaba/sync-from-mail', validate({

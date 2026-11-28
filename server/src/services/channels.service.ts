@@ -1,5 +1,6 @@
-import { createHmac, timingSafeEqual } from 'node:crypto';
-import { Types } from 'mongoose';
+import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
+import mongoose, { Types, type ClientSession } from 'mongoose';
+import path from 'node:path';
 import {
   ChannelConfig,
   ChannelConversation,
@@ -16,12 +17,17 @@ import {
   type OmnichannelType,
 } from '../models';
 import { runWithTenant } from '../models/tenant-context';
+import type { WhatsAppMedia } from '../models/ChannelMessage';
 import type { AuthUser } from '../types/express';
 import { ApiError } from '../utils/ApiError';
-import { archivedCustomerIds, requireProjectId } from '../utils/access';
+import { archivedCustomerIds, isProjectManager, isReadOnly, requireProjectId } from '../utils/access';
 import { getCustomerByIdOrThrow } from './customer.service';
 import { decryptChannelCredential, encryptChannelCredential } from './credential-crypto';
 import { translateLetter } from './agent/translation.service';
+import { whatsAppObjectKey } from './whatsapp-media.service';
+import { getObject } from './storage.service';
+import { channelFollowUpContent } from '../utils/channel-followup';
+import env from '../config/env';
 
 export interface ChannelConfigPublicDto {
   projectId: string;
@@ -41,6 +47,7 @@ export interface ChannelConversationDto {
   id: string;
   customerId?: string;
   ownerId?: string;
+  claimable?: boolean;
   channel: OmnichannelType;
   externalContactId: string;
   contactName: string;
@@ -69,7 +76,7 @@ export interface ChannelMessageDto {
   text: string;
   zhTranslation?: string;
   detectedLang?: string;
-  attachments: IChannelAttachment[];
+  attachments: (IChannelAttachment & { downloadReady?: boolean; mediaStatus?: 'pending' | 'stored' | 'failed' })[];
   senderName?: string;
   errorMessage?: string;
   sentAt: string;
@@ -86,25 +93,28 @@ function safeEqual(a: string, b: string): boolean {
   return timingSafeEqual(bufA, bufB);
 }
 
-function toConversationDto(doc: ChannelConversationDocument | (Record<string, unknown> & { _id: unknown })): ChannelConversationDto {
+function toConversationDto(doc: ChannelConversationDocument | (Record<string, unknown> & { _id: unknown }), hideUnassigned = false): ChannelConversationDto {
   const c = doc as unknown as ChannelConversationDocument;
+  const claimable = !c.ownerId;
+  const privatePreview = hideUnassigned && claimable;
   return {
     id: String(c._id),
-    customerId: c.customerId ? String(c.customerId) : undefined,
+    customerId: !privatePreview && c.customerId ? String(c.customerId) : undefined,
     ownerId: c.ownerId ? String(c.ownerId) : undefined,
+    ...(claimable ? { claimable } : {}),
     channel: c.channel,
-    externalContactId: c.externalContactId,
-    contactName: c.contactName,
-    contactCompany: c.contactCompany,
-    contactCountry: c.contactCountry,
-    contactPhone: c.contactPhone,
-    contactEmail: c.contactEmail,
+    externalContactId: privatePreview ? '' : c.externalContactId,
+    contactName: privatePreview ? '' : c.contactName,
+    contactCompany: privatePreview ? undefined : c.contactCompany,
+    contactCountry: privatePreview ? undefined : c.contactCountry,
+    contactPhone: privatePreview ? undefined : c.contactPhone,
+    contactEmail: privatePreview ? undefined : c.contactEmail,
     status: c.status,
     starred: Boolean(c.starred),
-    tags: Array.isArray(c.tags) ? c.tags : [],
+    tags: !privatePreview && Array.isArray(c.tags) ? c.tags : [],
     unreadCount: Number(c.unreadCount || 0),
     mode: c.mode || 'manual_assist',
-    lastMessagePreview: c.lastMessagePreview || '',
+    lastMessagePreview: privatePreview ? '' : c.lastMessagePreview || '',
     lastMessageDirection: c.lastMessageDirection || 'inbound',
     lastMessageAt: new Date(c.lastMessageAt).toISOString(),
     createdAt: new Date(c.createdAt).toISOString(),
@@ -123,7 +133,13 @@ function toMessageDto(doc: ChannelMessageDocument | (Record<string, unknown> & {
     text: m.text,
     zhTranslation: m.zhTranslation,
     detectedLang: m.detectedLang,
-    attachments: Array.isArray(m.attachments) ? m.attachments : [],
+    attachments: (m.attachments ?? []).map((a, index) => ({
+      name: a.name, mimeType: a.mimeType, size: a.size, quotationId: a.quotationId, quotationNo: a.quotationNo,
+      ...(index === 0 && m.media ? {
+        mediaStatus: m.media.status === 'running' ? 'pending' : m.media.status,
+        ...(m.media.status === 'stored' ? { downloadReady: true, mimeType: m.media.mimeType, size: m.media.size } : {}),
+      } : {}),
+    })),
     senderName: m.senderName,
     errorMessage: m.errorMessage,
     sentAt: new Date(m.sentAt).toISOString(),
@@ -228,6 +244,7 @@ interface MetaWebhookBody {
     changes?: {
       field?: string;
       value?: {
+        metadata?: { phone_number_id?: string };
         contacts?: { wa_id?: string; profile?: { name?: string } }[];
         messages?: {
           id?: string;
@@ -236,8 +253,9 @@ interface MetaWebhookBody {
           type?: string;
           text?: { body?: string };
           caption?: string;
-          image?: { caption?: string; mime_type?: string };
-          document?: { filename?: string; caption?: string; mime_type?: string };
+          image?: { id?: string; sha256?: string; caption?: string; mime_type?: string };
+          document?: { id?: string; sha256?: string; filename?: string; caption?: string; mime_type?: string };
+          audio?: { id?: string; sha256?: string; mime_type?: string };
         }[];
         statuses?: {
           id?: string;
@@ -247,6 +265,42 @@ interface MetaWebhookBody {
       };
     }[];
   }[];
+}
+
+async function storeWhatsAppMessage(input: {
+  projectId: Types.ObjectId; waId: string; externalMessageId: string; contactName: string;
+  sentAt: Date; text: string; attachments: IChannelAttachment[];
+  media?: WhatsAppMedia;
+}, session?: ClientSession) {
+  const { projectId, waId, externalMessageId, sentAt, text } = input;
+  if (await ChannelMessage.exists({ projectId, externalMessageId }).session(session ?? null)) return false;
+  const key = { projectId, channel: 'whatsapp' as const, externalContactId: waId };
+  let conversation = await ChannelConversation.findOne(key).session(session ?? null);
+  if (!conversation) {
+    const phonePattern = new RegExp(`^\\D*(?:0\\D*0\\D*)?${[...waId].join('\\D*')}\\D*$`);
+    const matches = await Customer.find({ projectId, phone: phonePattern }).select('name company country email ownerId')
+      .limit(2).session(session ?? null).lean();
+    const customer = matches.length === 1 ? matches[0] : undefined;
+    conversation = await new ChannelConversation({ ...key, customerId: customer?._id, ownerId: customer?.ownerId,
+      contactName: (customer?.name || input.contactName).slice(0, 160), contactCompany: customer?.company,
+      contactCountry: customer?.country, contactPhone: `+${waId}`, contactEmail: customer?.email,
+      status: 'open', mode: 'api_live', lastMessageAt: sentAt,
+    }).save({ session });
+  }
+  await new ChannelMessage({ projectId, conversationId: conversation._id, customerId: conversation.customerId,
+    channel: 'whatsapp', direction: 'inbound', deliveryStatus: 'received', externalMessageId, text,
+    attachments: input.attachments, media: input.media, senderName: conversation.contactName, sentAt,
+  }).save({ session });
+  const conversationScope = { _id: conversation._id, projectId };
+  await ChannelConversation.updateOne(conversationScope, { $inc: { unreadCount: 1 }, $set: { mode: 'api_live' } }, { session });
+  await ChannelConversation.updateOne({ ...conversationScope, lastMessageAt: { $lte: sentAt } }, {
+    $set: { lastMessageAt: sentAt, lastMessagePreview: text.slice(0, 200), lastMessageDirection: 'inbound' },
+  }, { session });
+  await ChannelConversation.updateOne({ ...conversationScope, status: { $in: ['resolved', 'archived'] } }, { $set: { status: 'open' } }, { session });
+  if (conversation.customerId) {
+    await Customer.updateOne({ _id: conversation.customerId, projectId }, { $max: { lastContactAt: sentAt } }, { session });
+  }
+  return true;
 }
 
 export async function handleWhatsAppWebhookPayload(
@@ -259,7 +313,7 @@ export async function handleWhatsAppWebhookPayload(
   const project = await runWithTenant({ bypass: true, source: 'wa-webhook-post' }, () =>
     Project.findById(projectId).select('_id organizationId').lean(),
   );
-  if (!project) throw ApiError.notFound('项目不存在');
+  if (!project?.organizationId) throw ApiError.notFound('项目不存在');
 
   return runWithTenant({ organizationId: String(project.organizationId), source: 'wa-webhook-post' }, async () => {
     const cfg = await ChannelConfig.findOne({ projectId });
@@ -278,11 +332,16 @@ export async function handleWhatsAppWebhookPayload(
     let processedMessages = 0;
     let processedStatuses = 0;
     const projectOid = new Types.ObjectId(projectId);
+    const topology = await mongoose.connection.db?.admin().command({ hello: 1 });
+    const transactional = Boolean(topology?.setName || topology?.msg === 'isdbgrid');
 
     for (const entry of parsedBody.entry ?? []) {
       for (const change of entry.changes ?? []) {
         const value = change.value;
         if (!value) continue;
+        if (value.metadata?.phone_number_id && value.metadata.phone_number_id !== cfg.phoneNumberId) {
+          throw ApiError.forbidden('WhatsApp 号码与当前项目不匹配');
+        }
 
         const contactMap = new Map<string, string>();
         for (const ct of value.contacts ?? []) {
@@ -292,85 +351,44 @@ export async function handleWhatsAppWebhookPayload(
         // Inbound messages
         for (const msg of value.messages ?? []) {
           const waId = normalizePhoneDigits(msg.from);
-          const externalMessageId = msg.id ? String(msg.id) : undefined;
-          if (!waId) continue;
-
-          if (externalMessageId) {
-            const exists = await ChannelMessage.exists({ projectId: projectOid, externalMessageId });
-            if (exists) continue;
-          }
+          const externalMessageId = msg.id;
+          if (!/^\d{7,15}$/.test(waId) || typeof externalMessageId !== 'string' || !externalMessageId || externalMessageId.length > 200) continue;
 
           let text = msg.text?.body?.trim() || '';
           const attachments: IChannelAttachment[] = [];
+          const source = msg.type === 'image' ? msg.image : msg.type === 'document' ? msg.document : msg.type === 'audio' ? msg.audio : undefined;
+          const phoneNumberId = value.metadata?.phone_number_id ?? cfg.phoneNumberId;
+          const media: WhatsAppMedia | undefined = source?.id && /^\d{4,32}$/.test(source.id) && phoneNumberId
+            ? { id: source.id, phoneNumberId, sha256: source.sha256, status: 'pending', attempts: 0, nextAttemptAt: new Date() } : undefined;
           if (msg.type === 'image') {
             text = text || msg.image?.caption || '[图片消息]';
             attachments.push({ name: 'WhatsApp Image', mimeType: msg.image?.mime_type || 'image/jpeg' });
           } else if (msg.type === 'document') {
             text = text || msg.document?.caption || `[文件：${msg.document?.filename || 'Document'}]`;
-            attachments.push({ name: msg.document?.filename || 'document', mimeType: msg.document?.mime_type });
+            const name = path.basename((msg.document?.filename || 'document').replace(/\\/g, '/')).replace(/[\x00-\x1f\x7f]/g, '').slice(0, 180);
+            attachments.push({ name: name || 'document', mimeType: msg.document?.mime_type });
+          } else if (msg.type === 'audio') {
+            text = text || '[语音消息]';
+            attachments.push({ name: 'WhatsApp Voice', mimeType: msg.audio?.mime_type });
           } else if (!text) {
             text = `[${msg.type || 'message'} 消息]`;
           }
 
-          const sentAt = msg.timestamp && /^\d+$/.test(msg.timestamp) ? new Date(Number(msg.timestamp) * 1000) : new Date();
+          const parsedTimestamp = msg.timestamp && /^\d{1,12}$/.test(msg.timestamp) ? Number(msg.timestamp) * 1000 : 0;
+          const sentAt = parsedTimestamp ? new Date(parsedTimestamp) : new Date();
           const contactName = contactMap.get(waId) || `+${waId}`;
-
-          let conv = await ChannelConversation.findOne({ projectId: projectOid, channel: 'whatsapp', externalContactId: waId });
-          if (!conv) {
-            // Try matching an existing CRM customer by phone suffix digits
-            const tail = waId.slice(-8);
-            const candidates = tail.length >= 7
-              ? await Customer.find({ projectId: projectOid, phone: { $exists: true, $ne: '' } }).select('_id name company country phone email ownerId').limit(300).lean()
-              : [];
-            const matchedCustomer = candidates.find((c) => normalizePhoneDigits(c.phone).endsWith(tail));
-
-            conv = await ChannelConversation.create({
-              projectId: projectOid,
-              customerId: matchedCustomer?._id,
-              ownerId: matchedCustomer?.ownerId,
-              channel: 'whatsapp',
-              externalContactId: waId,
-              contactName: matchedCustomer?.name || contactName,
-              contactCompany: matchedCustomer?.company,
-              contactCountry: matchedCustomer?.country,
-              contactPhone: `+${waId}`,
-              contactEmail: matchedCustomer?.email,
-              status: 'open',
-              mode: 'api_live',
-              unreadCount: 1,
-              lastMessagePreview: text.slice(0, 200),
-              lastMessageDirection: 'inbound',
-              lastMessageAt: sentAt,
-            });
-          } else {
-            conv.mode = 'api_live';
-            conv.unreadCount = (conv.unreadCount || 0) + 1;
-            conv.lastMessagePreview = text.slice(0, 200);
-            conv.lastMessageDirection = 'inbound';
-            conv.lastMessageAt = sentAt;
-            if (conv.status === 'resolved' || conv.status === 'archived') conv.status = 'open';
-            await conv.save();
+          const persist = (session?: ClientSession) => storeWhatsAppMessage({ projectId: projectOid, waId, externalMessageId,
+            contactName, sentAt, text: text.slice(0, 20000), attachments, media }, session);
+          for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+              const created = await (transactional ? mongoose.connection.transaction(persist) : persist());
+              if (created) processedMessages++;
+              break;
+            } catch (error) {
+              if ((error as { code?: number }).code !== 11000 || attempt === 2) throw error;
+              if (await ChannelMessage.exists({ projectId: projectOid, externalMessageId })) break;
+            }
           }
-
-          await ChannelMessage.create({
-            projectId: projectOid,
-            conversationId: conv._id,
-            customerId: conv.customerId,
-            channel: 'whatsapp',
-            direction: 'inbound',
-            deliveryStatus: 'received',
-            externalMessageId,
-            text,
-            attachments,
-            senderName: conv.contactName,
-            sentAt,
-          });
-
-          if (conv.customerId) {
-            await Customer.updateOne({ _id: conv.customerId, projectId: projectOid }, { $set: { lastContactDate: sentAt } });
-          }
-
-          processedMessages += 1;
         }
 
         // Delivery status updates
@@ -405,7 +423,7 @@ export async function listChannelConversations(
   actor: AuthUser,
   filters: {
     channel?: OmnichannelType;
-    tab?: 'all' | 'unread' | 'followup' | 'starred';
+    tab?: 'all' | 'unread' | 'followup' | 'starred' | 'unassigned';
     search?: string;
   },
 ): Promise<{
@@ -424,8 +442,11 @@ export async function listChannelConversations(
   const baseFilter: Record<string, unknown> = { projectId: projectOid };
   const hiddenCustomers = await archivedCustomerIds(actor);
   if (hiddenCustomers.length) baseFilter.customerId = { $nin: hiddenCustomers };
-  if (actor.role !== 'admin' && actor.role !== 'project_admin') {
-    baseFilter.$or = [{ ownerId: new Types.ObjectId(actor.id) }, { ownerId: { $exists: false } }, { ownerId: null }];
+  const manager = isProjectManager(actor);
+  if (!manager) {
+    const ownerId = new Types.ObjectId(actor.id);
+    const customerIds = await Customer.distinct('_id', { projectId: projectOid, ownerId });
+    baseFilter.$and = [{ $or: [{ ownerId }, { ownerId: null }] }, { $or: [{ customerId: null }, { customerId: { $in: customerIds } }] }];
   }
 
   const queryFilter: Record<string, unknown> = { ...baseFilter };
@@ -434,10 +455,13 @@ export async function listChannelConversations(
   else if (filters.tab === 'followup') queryFilter.status = 'pending_followup';
   else if (filters.tab === 'starred') queryFilter.starred = true;
   else queryFilter.status = { $ne: 'archived' };
+  if (filters.tab === 'unassigned') queryFilter.ownerId = null;
 
   if (filters.search?.trim()) {
     const rx = new RegExp(filters.search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
     queryFilter.$and = [
+      ...(Array.isArray(baseFilter.$and) ? baseFilter.$and : []),
+      ...(!manager ? [{ ownerId: new Types.ObjectId(actor.id) }] : []),
       {
         $or: [
           { contactName: rx },
@@ -472,7 +496,7 @@ export async function listChannelConversations(
   }
 
   return {
-    items: docs.map((d) => toConversationDto(d)),
+    items: docs.map((d) => toConversationDto(d, !manager)),
     stats: {
       todayMessages,
       activeConversations: allStatsDocs.length,
@@ -503,11 +527,8 @@ export async function createChannelConversation(
   const projectOid = new Types.ObjectId(projectId);
 
   let customer: { _id: Types.ObjectId; name: string; company?: string; country?: string; phone?: string; email?: string; ownerId?: Types.ObjectId } | null = null;
-  if (input.customerId && Types.ObjectId.isValid(input.customerId)) {
-    await getCustomerByIdOrThrow(input.customerId, actor);
-    customer = await Customer.findOne({ _id: input.customerId, projectId: projectOid })
-      .select('_id name company country phone email ownerId')
-      .lean();
+  if (input.customerId) {
+    customer = await getCustomerByIdOrThrow(input.customerId, actor);
   }
 
   const contactName = (input.contactName?.trim() || customer?.name || '').trim();
@@ -545,9 +566,17 @@ export async function createChannelConversation(
       lastMessageAt: new Date(),
       createdBy: new Types.ObjectId(actor.id),
     });
-  } else if (customer && !conv.customerId) {
-    conv.customerId = customer._id;
-    await conv.save();
+  } else {
+    await assertConversationAccess(conv, actor);
+    if (customer && conv.customerId && !conv.customerId.equals(customer._id)) {
+      throw ApiError.conflict('该渠道联系人已关联客户，请先核对原会话');
+    }
+    if (customer && !conv.customerId) {
+      const linked = await ChannelConversation.findOneAndUpdate({ _id: conv._id, projectId: projectOid,
+        customerId: null, ownerId: conv.ownerId ?? null }, { $set: { customerId: customer._id } }, { new: true });
+      if (!linked) throw ApiError.conflict('会话归属已变化，请刷新后重试');
+      conv = linked;
+    }
   }
 
   let initialMessage: ChannelMessageDto | undefined;
@@ -564,18 +593,45 @@ export async function createChannelConversation(
   return { conversation: toConversationDto(conv), initialMessage };
 }
 
+async function assertConversationAccess(conv: ChannelConversationDocument, actor: AuthUser): Promise<void> {
+  if (!isProjectManager(actor) && String(conv.ownerId ?? '') !== actor.id) throw ApiError.notFound('会话不存在或无权访问');
+  if (conv.customerId) await getCustomerByIdOrThrow(String(conv.customerId), actor);
+}
+
 async function getConversationOrThrow(id: string, actor: AuthUser): Promise<ChannelConversationDocument> {
   if (!Types.ObjectId.isValid(id)) throw ApiError.badRequest('会话 ID 格式不正确');
   const projectId = requireProjectId(actor);
   const conv = await ChannelConversation.findOne({ _id: id, projectId });
   if (!conv) throw ApiError.notFound('会话不存在');
-  if (conv.customerId && await Customer.exists({ _id: conv.customerId, projectId, archivedAt: { $type: 'date' } })) {
-    throw ApiError.notFound('会话不存在');
-  }
-  if (actor.role !== 'admin' && actor.role !== 'project_admin' && conv.ownerId && String(conv.ownerId) !== actor.id) {
-    throw ApiError.forbidden('无权访问该会话');
-  }
+  await assertConversationAccess(conv, actor);
   return conv;
+}
+
+export async function loadWhatsAppAttachment(messageId: string, actor: AuthUser) {
+  const projectId = requireProjectId(actor);
+  const message = await ChannelMessage.findOne({ _id: messageId, projectId, channel: 'whatsapp', 'media.status': 'stored' });
+  if (!message?.media?.mimeType || !message.media.size || !message.media.sha256) throw ApiError.notFound('附件尚未就绪');
+  await getConversationOrThrow(String(message.conversationId), actor);
+  const bytes = await getObject(whatsAppObjectKey(String(projectId), message.id, message.media.sha256), env.MAX_ATTACHMENT_SIZE);
+  if (bytes.length !== message.media.size || createHash('sha256').update(bytes).digest('hex') !== message.media.sha256) {
+    throw ApiError.notFound('附件校验失败');
+  }
+  return { bytes, mime: message.media.mimeType, name: message.attachments[0]?.name ?? 'media' };
+}
+
+export async function claimChannelConversation(id: string, actor: AuthUser): Promise<ChannelConversationDto> {
+  if (isReadOnly(actor)) throw ApiError.forbidden();
+  const projectId = requireProjectId(actor);
+  const scope = { _id: id, projectId };
+  const current = await ChannelConversation.findOne(scope);
+  if (!current || (current.ownerId && String(current.ownerId) !== actor.id)) throw ApiError.notFound('会话不存在或无权访问');
+  if (current.customerId) await getCustomerByIdOrThrow(String(current.customerId), actor);
+  if (current.ownerId) return toConversationDto(current);
+  const assigned = await ChannelConversation.findOneAndUpdate({ ...scope, ownerId: null, customerId: current.customerId ?? null }, {
+    $set: { ownerId: actor.id },
+  }, { new: true });
+  if (!assigned) throw ApiError.conflict('会话已被认领，请刷新列表');
+  return toConversationDto(assigned);
 }
 
 export async function getChannelConversationDetail(
@@ -726,13 +782,22 @@ export async function updateChannelConversation(
     if (patch.customerId === null || patch.customerId === '') {
       conv.customerId = undefined;
     } else if (Types.ObjectId.isValid(patch.customerId)) {
-      await getCustomerByIdOrThrow(patch.customerId, actor);
-      conv.customerId = new Types.ObjectId(patch.customerId);
+      const customer = await getCustomerByIdOrThrow(patch.customerId, actor);
+      conv.customerId = customer._id;
+      if (isProjectManager(actor) && customer.ownerId) conv.ownerId = customer.ownerId;
     } else {
       throw ApiError.badRequest('客户 ID 格式不正确');
     }
   }
   await conv.save();
+  if (patch.customerId !== undefined) {
+    const scope = { projectId: conv.projectId, conversationId: conv._id };
+    await ChannelMessage.updateMany(scope, conv.customerId ? { $set: { customerId: conv.customerId } } : { $unset: { customerId: 1 } });
+    if (conv.customerId) {
+      const last = await ChannelMessage.findOne({ ...scope, deliveryStatus: { $ne: 'failed' } }).select('sentAt').sort({ sentAt: -1 });
+      if (last) await Customer.updateOne({ _id: conv.customerId, projectId: conv.projectId }, { $max: { lastContactAt: last.sentAt } });
+    }
+  }
   return toConversationDto(conv);
 }
 
@@ -844,24 +909,14 @@ export async function addChannelMessage(
 
   // Sync to linked CRM customer timeline automatically
   if (conv.customerId && deliveryStatus !== 'failed') {
-    const labelMap: Record<OmnichannelType, string> = {
-      whatsapp: 'WhatsApp',
-      alibaba: 'Alibaba',
-      instagram: 'Instagram',
-      trademanager: 'TradeManager',
-      wechat: '微信',
-      web_chat: '在线客服',
-    };
-    const prefix = input.direction === 'inbound'
-      ? `[${labelMap[conv.channel]} 客户来信]`
-      : `[${labelMap[conv.channel]} 我方回复]`;
     await Promise.all([
-      Customer.updateOne({ _id: conv.customerId, projectId: projectOid }, { $set: { lastContactDate: now } }),
+      Customer.updateOne({ _id: conv.customerId, projectId: projectOid }, { $max: { lastContactAt: now } }),
       FollowUp.create({
         projectId: projectOid,
         customerId: conv.customerId,
+        channelMessageId: msgDoc._id,
         method: conv.channel === 'whatsapp' ? 'whatsapp' : 'chat',
-        content: `${prefix} ${text.slice(0, 380)}`,
+        content: channelFollowUpContent(conv.channel, input.direction, text),
         result: input.direction === 'inbound' ? 'replied' : 'other',
         followUpAt: now,
         createdBy: new Types.ObjectId(actor.id),
@@ -908,7 +963,7 @@ export async function createCustomerFromConversation(
     status: 'replied',
     leadSource: conv.channel === 'whatsapp' ? 'WhatsApp' : conv.channel,
     ownerId: conv.ownerId || new Types.ObjectId(actor.id),
-    lastContactDate: conv.lastMessageAt,
+    lastContactAt: conv.lastMessageAt,
     requirementNotes: conv.lastMessagePreview ? `来自 ${conv.channel} 会话：${conv.lastMessagePreview}` : undefined,
   });
 
