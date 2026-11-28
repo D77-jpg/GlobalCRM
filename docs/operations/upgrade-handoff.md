@@ -14,6 +14,8 @@ RC3 长稳运行号 `cc8dce2c-009c-4458-8bc5-f9700b024aa5`，北京时间 11 月
 
 ## 工作入口
 
+RC3 应用交付提交为 `15c5df5`。独立裸仓已恢复同一提交和树，备份回执为 `tmp/upgrade-rehearsal/code-backups/15c5df53d394-W47Xyd/receipt.json`，bundle SHA-256 为 `76e55ffc98b046bf1bf2da8596e2824525117905198d1daec60aa7ffef6f743e`。后续扩展 SMTP 回写中断用例，按接收回执完成同一任务的人工确认；该次修改只涉及测试及记录。21 组的去重计数仍为 400。
+
 - 发布准备提交 `984b5f3`，仓库基线 `b511798`，P0-1 提交 `6de6139`，P0-2 提交 `169872b`，P0-3 提交 `c1fb65c`，P0-4 提交 `70e47de`，P0-5 提交 `05230ae`。P0-6 提交 `3394735`。P0-7 提交 `6ec51a2`。P0-8 提交 `9bce3ac`。P0 联合技术验收记录保存在 `feat/globalsite-upgrade-p0-8`。
 - 本机开发和预发布端口为 18081 和 18082。标准操作见 [发布手册](upgrade-release.md)。正式生产的流量、配置、任务和数据操作均需项目所有者当次明确授权。
 - [路线图](upgrade-roadmap.md) 保留完整批次顺序与验收口径。[首轮准备证据](upgrade-prep-evidence.md) 记录基线制品与 Mongo 恢复。

@@ -364,6 +364,18 @@ test('39 real Nodemailer SMTP protocol preserves headers and classifies 450/550'
     assert.equal(recovered?.needsReview, true);
     assert.equal(recovered?.attempts, 1);
     await request('POST', `/letters/${interruptedId}/resend`, salesToken, {}, 409);
+    // The receiver already holds this exact Message-ID. Resolve the pending job using that receipt.
+    assert.ok(recovered?.messageId && data.includes(recovered.messageId));
+    const countBeforeResolution = (await models.Customer.findById(customerId))!.letterCount;
+    await request('POST', `/mail/${interruptedId}/resolve`, adminToken, { outcome: 'sent' });
+    await queue.runMailQueue();
+    const resolved = await models.DevelopmentLetter.findById(interruptedId);
+    assert.equal(resolved?.messageId, recovered.messageId);
+    assert.equal(resolved?.status, 'sent');
+    assert.equal(resolved?.needsReview, false);
+    assert.equal(resolved?.attempts, 1);
+    assert.equal((await models.Customer.findById(customerId))!.letterCount, countBeforeResolution + 1);
+    await request('POST', `/mail/${interruptedId}/resolve`, adminToken, { outcome: 'sent' }, 409);
     assert.equal(deliveries, 2);
 
     data = ''; envelope.length = 0;
