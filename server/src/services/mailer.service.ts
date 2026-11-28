@@ -44,6 +44,7 @@ export interface SendMailPayload {
   references?: string[];
   /** RFC 2369 / RFC 8058 compliance headers, set server-side only. */
   headers?: Record<string, string>;
+  requireUnsubscribe?: boolean;
   /** 可选随信发送的附件（已由服务端校验归属与大小，或服务端内嵌的品牌签名 CID 图片） */
   attachments?: SendMailAttachment[];
 }
@@ -181,6 +182,9 @@ export async function sendMail(payload: SendMailPayload): Promise<SendMailResult
   const config = await getProjectMailConfig(payload.projectId);
   if (!payload.to) {
     return { accepted: false, channel: config.transport, error: '收件人邮箱为空', durationMs: 0 };
+  }
+  if (config.transport === 'smtp' && payload.requireUnsubscribe && !payload.headers?.['List-Unsubscribe']) {
+    return { accepted: false, channel: 'smtp', error: '请先配置买家可访问的 HTTPS 退订地址，再发送开发信', durationMs: 0 };
   }
   if (payload.mailAccountId) {
     if (config.transport !== 'smtp') {

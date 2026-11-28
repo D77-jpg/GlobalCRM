@@ -38,6 +38,7 @@ import type {
 } from '../validators/quotation.validator';
 
 const logger = createLogger('quotation-service');
+const MAX_AUTO_NUMBER_ATTEMPTS = 16;
 
 /**
  * Phase 4 引入内容版本前创建的报价没有 version 字段。启动时一次性补齐，
@@ -228,7 +229,7 @@ function mapWriteError(err: unknown): never {
 
 /**
  * 生成报价编号：QT-YYYYMMDD-NNN（NNN 为当天序号，从 001 起）。
- * 用「当天已有数量」作为起点并逐个探测是否被占用，配合唯一索引兜底，简单可靠、无需额外依赖。
+ * 用「当天已有数量」作为起点并逐个探测是否被占用。并发时由创建操作及唯一索引分配最终编号。
  */
 async function generateQuotationNo(actor?: AuthUser): Promise<string> {
   const now = new Date();
@@ -373,41 +374,50 @@ export async function createQuotation(
   }
   assertCustomerAccess(actor, customer.ownerId, customer.projectId);
 
-  const quotationNo = await resolveQuotationNo(input.quotationNo, undefined, actor);
   const { items, totalAmount } = computeQuotationTotals(input.items);
-
-  let doc: QuotationDocument;
-  try {
-    doc = await Quotation.create({
-      projectId: requireProjectId(actor),
-      quotationNo,
-      customerId: customer._id,
-      title: input.title,
-      items: items.map((it) => ({
-        ...it,
-        ...(it.productId ? { productId: new Types.ObjectId(it.productId) } : {}),
-      })),
-      currency: input.currency,
-      totalAmount,
-      ...(input.incoterm ? { incoterm: input.incoterm } : {}),
-      ...(input.shippingMethod ? { shippingMethod: input.shippingMethod } : {}),
-      ...(input.destinationPort ? { destinationPort: input.destinationPort } : {}),
-      ...(input.estimatedFreight !== undefined ? {
-        estimatedFreight: roundMoney(input.estimatedFreight),
-        grandTotal: roundMoney(totalAmount + input.estimatedFreight),
-      } : {}),
-      validityDate: input.validityDate,
-      paymentTerms: input.paymentTerms,
-      leadTime: input.leadTime,
-      moq: input.moq,
-      notes: input.notes,
-      status: input.status,
-      ...(input.status === "sent" ? {globalSiteSentAt:new Date()} : {}),
-      createdBy: actor ? new Types.ObjectId(actor.id) : undefined,
-    } as Partial<IQuotation>);
-  } catch (error) {
-    mapWriteError(error);
+  const fields: Partial<IQuotation> = {
+    projectId: requireProjectId(actor),
+    customerId: customer._id,
+    title: input.title,
+    items: items.map(({ productId, ...item }) => ({
+      ...item,
+      ...(productId ? { productId: new Types.ObjectId(productId) } : {}),
+    })),
+    currency: input.currency,
+    totalAmount,
+    ...(input.incoterm ? { incoterm: input.incoterm } : {}),
+    ...(input.shippingMethod ? { shippingMethod: input.shippingMethod } : {}),
+    ...(input.destinationPort ? { destinationPort: input.destinationPort } : {}),
+    ...(input.estimatedFreight !== undefined ? {
+      estimatedFreight: roundMoney(input.estimatedFreight),
+      grandTotal: roundMoney(totalAmount + input.estimatedFreight),
+    } : {}),
+    validityDate: input.validityDate,
+    paymentTerms: input.paymentTerms,
+    leadTime: input.leadTime,
+    moq: input.moq,
+    notes: input.notes,
+    status: input.status,
+    ...(input.status === 'sent' ? { globalSiteSentAt: new Date() } : {}),
+    createdBy: actor ? new Types.ObjectId(actor.id) : undefined,
+  };
+  const provided = input.quotationNo
+    ? await resolveQuotationNo(input.quotationNo, undefined, actor)
+    : undefined;
+  let doc: QuotationDocument | undefined;
+  for (let attempt = 0; attempt < MAX_AUTO_NUMBER_ATTEMPTS; attempt++) {
+    const quotationNo = provided ?? await generateQuotationNo(actor);
+    try {
+      doc = await Quotation.create({ ...fields, quotationNo });
+      break;
+    } catch (error) {
+      const keyPattern = (error as { keyPattern?: Record<string, number> })?.keyPattern;
+      if (provided || !isDuplicateKeyError(error) || keyPattern?.quotationNo !== 1 || keyPattern.projectId !== 1) {
+        mapWriteError(error);
+      }
+    }
   }
+  if (!doc) throw ApiError.conflict('自动报价编号并发冲突，请重试');
 
   if (input.status !== 'draft' || input.markCustomerAsQuoting) {
     await linkCustomerToQuotationStage(String(customer._id), customer.status, 'quoting', actor);

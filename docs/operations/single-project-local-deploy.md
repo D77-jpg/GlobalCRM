@@ -94,6 +94,8 @@ bash "/path/to/genesis/import-project-bundle.sh" --bundle-dir "/path/to/genesis"
 
 > **关于 Velaturo 等新启业务电脑**：若初始尚未分配销售子账号，管理员登录后可在「用户管理」中创建该业务线的专属销售账号，并在「个人邮箱设置 / 工作台设置」中绑定该业务的 SMTP/IMAP 邮箱。
 
+启用真实开发信外发前，为当前实例配置买家可达的 HTTPS 退订入口，并通过目标项目实际验证退订。退订优先使用 `PUBLIC_BASE_URL`，其次使用可用的 `TRACKING_BASE_URL`。仅有本机或内网地址时，CRM 跳过追踪，SMTP 开发信提示补全退订配置。来信回复沿用当前邮箱流程。
+
 ---
 
 ## 第三步：后续版本迭代升级流程

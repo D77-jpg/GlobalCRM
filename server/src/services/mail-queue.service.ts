@@ -16,6 +16,7 @@ import {
   scheduleOutreachFollowUp,
 } from './outreach-followup.service';
 import { appendUnsubscribeFooter, isEmailSuppressed, suppressEmail, unsubscribeHeaders } from './mail-compliance.service';
+import { queuedTrackingHtml } from './mail-tracking.service';
 import { getAttachmentForDownload } from './attachment.service';
 import { stripReplySubjectPrefix } from '../utils/text';
 import { automatedReviewIssue, repeatedOutreachIssue } from './agent/knowledge-send-gate';
@@ -195,6 +196,7 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
     }
   }
   let result: SendMailResult;
+  let deliveredTracking = false;
   const accountId = job.mailAccountId ? String(job.mailAccountId) : undefined;
   const senderUserId = job.sentBy ? String(job.sentBy) : undefined;
   if (job.channel === 'smtp' && (!accountId || !senderUserId)) {
@@ -203,7 +205,9 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
     try {
       if (accountId && senderUserId) await reserveMailAttempt(accountId, String(job.projectId), senderUserId);
       const isInboundReply = job.mailKind === 'inbound_reply';
-      const html = job.deliveryContent || job.content;
+      const trackedHtml = job.tracking?.prepared ? queuedTrackingHtml(job.deliveryContent) : undefined;
+      const html = trackedHtml ?? job.content;
+      deliveredTracking = Boolean(trackedHtml);
       const withUnsubscribe = isInboundReply
         ? { html, text: job.contentText }
         : appendUnsubscribeFooter(
@@ -239,7 +243,7 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
         html: inlined.html, text: withUnsubscribe.text, messageId: job.messageId,
         inReplyTo: job.inReplyTo, references: job.references,
         ...(deliveryAttachments.length ? { attachments: deliveryAttachments } : {}),
-        ...(isInboundReply ? {} : { headers: unsubscribeHeaders(String(job.projectId), job.recipientEmail) }) });
+        ...(isInboundReply ? {} : { requireUnsubscribe: true, headers: unsubscribeHeaders(String(job.projectId), job.recipientEmail) }) });
     } catch (error) {
       result = error instanceof Error && error.name === 'ApiError'
         ? { accepted: false, channel: job.channel, error: error.message, durationMs: 0 }
@@ -269,7 +273,7 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
       ...(result.hardBounce ? { hardBouncedAt: at } : {}),
       error: result.accepted ? '' : result.error || 'SMTP 发送失败',
       needsReview: Boolean(result.uncertain), effectsPending: result.accepted,
-      'tracking.enabled': Boolean(result.accepted && job.tracking?.prepared),
+      'tracking.enabled': result.accepted && deliveredTracking,
       nextAttemptAt: new Date(at.getTime() + env.MAIL_RETRY_DELAY_MS * 2 ** (job.attempts - 1)) },
     $push: { history: { $each: [{ at, status, error: result.accepted ? undefined : result.error }], $slice: -50 } },
   });

@@ -287,6 +287,8 @@ test('37 deleting a customer removes email content and prevents reimport', async
 test('38 oversized message and missing sender fail independently', async () => { await assert.rejects(sync.importMail(Buffer.from('Subject: Broken\r\n\r\nNo sender'), 'fixture')); const prior = config.IMAP_MAX_MESSAGE_SIZE; config.IMAP_MAX_MESSAGE_SIZE = 4; await assert.rejects(sync.importMail(Buffer.alloc(5), 'fixture')); config.IMAP_MAX_MESSAGE_SIZE = prior; const d = await sync.importMail(mime(`valid-after-broken-${suffix}`), 'fixture'); assert.ok(d._id); });
 
 test('39 real Nodemailer SMTP protocol preserves headers and classifies 450/550', async () => {
+  const interruptedId = await scheduled();
+  await due(interruptedId);
   let rejection = 0; let data = ''; let deliveries = 0;
   const sockets = new Set<net.Socket>();
   const smtpServer = net.createServer(socket => {
@@ -311,9 +313,38 @@ test('39 real Nodemailer SMTP protocol preserves headers and classifies 450/550'
   Object.assign(config, { MAIL_TRANSPORT: 'smtp', smtpConfigured: true, SMTP_HOST: '127.0.0.1', SMTP_PORT: (smtpServer.address() as net.AddressInfo).port, SMTP_SECURE: false, SMTP_REQUIRE_TLS: false, SMTP_USER: 'fixture', SMTP_PASS: 'fixture-only' });
   try {
     const payload = { to: 'fixture@example.com', subject: 'Protocol check', html: '<p>Fixture</p>', messageId: '<protocol@fixture>', inReplyTo: '<original@fixture>', references: ['<original@fixture>'] };
+    const blocked = await mailer.sendMail({ ...payload, requireUnsubscribe: true });
+    assert.equal(blocked.accepted, false);
+    assert.equal(deliveries, 0);
     const ok = await mailer.sendMail(payload); assert.equal(ok.accepted, true); assert.equal(deliveries, 1); assert.match(data, /Message-ID: <protocol@fixture>/i); assert.match(data, /In-Reply-To: <original@fixture>/i); assert.match(data, /References: <original@fixture>/i);
     rejection = 450; const temporary = await mailer.sendMail(payload); assert.equal(temporary.retryable, true); assert.equal(temporary.uncertain, false);
     rejection = 550; const permanent = await mailer.sendMail(payload); assert.equal(permanent.retryable, false); assert.equal(permanent.uncertain, false); assert.equal(deliveries, 1);
+
+    rejection = 0;
+    let writeFailure: { mock: { restore(): void } } | undefined;
+    try {
+      await assert.rejects(queue.processMailJob(interruptedId, async queued => {
+        const result = await mailer.sendMail(queued);
+        assert.equal(result.accepted, true);
+        assert.ok(queued.messageId && data.includes(queued.messageId));
+        assert.match(data, /List-Unsubscribe-Post: List-Unsubscribe=One-Click/i);
+        writeFailure = mock.method(models.DevelopmentLetter, 'updateOne', () => {
+          throw new Error('synthetic terminal write failure');
+        });
+        return result;
+      }), /synthetic terminal write failure/);
+    } finally {
+      writeFailure?.mock.restore();
+    }
+    assert.equal(deliveries, 2);
+    assert.equal((await models.DevelopmentLetter.findById(interruptedId))?.status, 'sending');
+    await models.DevelopmentLetter.updateOne({ _id: interruptedId }, { $set: { claimedAt: new Date(0) } });
+    await queue.runMailQueue();
+    const recovered = await models.DevelopmentLetter.findById(interruptedId);
+    assert.equal(recovered?.needsReview, true);
+    assert.equal(recovered?.attempts, 1);
+    await request('POST', `/letters/${interruptedId}/resend`, salesToken, {}, 409);
+    assert.equal(deliveries, 2);
   } finally {
     mailer.closeMailer(); for (const socket of sockets) socket.destroy();
     await new Promise<void>(r => smtpServer.close(() => r()));
@@ -329,6 +360,56 @@ test('40 new worker process resumes persisted scheduled task', async () => {
   let output = ''; child.stdout.on('data', d => { output += d; }); child.stderr.on('data', d => { output += d; });
   const code = await new Promise<number | null>(r => child.on('exit', r));
   assert.equal(code, 0, output); const job = await models.DevelopmentLetter.findById(id); assert.equal(job?.status, 'sent'); assert.equal(job?.attempts, 1);
+});
+
+test('previously queued generated links use the current origin and retain the original tokens', async () => {
+  const oldOrigin = 'http://localhost:5173';
+  const key = tracking.generateTrackingToken();
+  const click = tracking.generateTrackingToken();
+  const id = await scheduled();
+  const original = await models.DevelopmentLetter.findById(id);
+  assert.ok(original);
+  const oldFooter = original.content.match(/<div data-compliance="unsubscribe"[\s\S]*?<\/div>/)?.[0];
+  assert.ok(oldFooter);
+  await models.DevelopmentLetter.updateOne({ _id: id }, { $set: {
+    content: original.content.replaceAll('https://crm.fixture.test', oldOrigin),
+    contentText: original.contentText.replaceAll('https://crm.fixture.test', oldOrigin),
+    deliveryContent: `<a href="${oldOrigin}/api/tracking/c/${click}">Catalog</a><img src="${oldOrigin}/api/tracking/o/${key}.gif">` + oldFooter.replaceAll('https://crm.fixture.test', oldOrigin),
+    tracking: { prepared: true, enabled: false, openTokenHash: tracking.hashTrackingToken(key), links: [{ tokenHash: tracking.hashTrackingToken(click), originalUrl: 'https://catalog.fixture.test/item' }] },
+  } });
+  await due(id);
+  await queue.processMailJob(id, async payload => {
+    assert.ok(!payload.html.includes(oldOrigin) && !payload.text?.includes(oldOrigin));
+    assert.ok(payload.html.includes(`https://crm.fixture.test/api/tracking/o/${key}.gif`));
+    assert.ok(payload.html.includes(`https://crm.fixture.test/api/tracking/c/${click}`));
+    assert.equal((payload.html.match(/data-compliance=/g) ?? []).length, 1);
+    assert.match(payload.headers?.['List-Unsubscribe'] ?? '', /^<https:\/\/crm\.fixture\.test\/api\/unsubscribe\//);
+    return accepted();
+  });
+  assert.equal((await models.DevelopmentLetter.findById(id))?.status, 'sent');
+  assert.equal((await models.DevelopmentLetter.findById(id))?.tracking?.enabled, true);
+});
+
+test('generated one-click opt-out cancels the intended buyer’s queued outreach through HTTP', async () => {
+  const recipient = `opt-out-${suffix}@example.test`;
+  const created = await request('POST', '/customers', salesToken, { name: 'Fictional opt-out buyer', email: recipient }, 201);
+  const id = await scheduled({ customerId: created.id });
+  const unrelated = await scheduled();
+  const queued = await models.DevelopmentLetter.findById(id);
+  const link = queued?.contentText.match(/Unsubscribe: (https:\/\/\S+)/)?.[1];
+  assert.ok(link);
+  const url = new URL(link);
+  assert.equal(url.origin, 'https://crm.fixture.test');
+  const localPath = base + url.pathname.slice('/api'.length);
+  assert.equal((await fetch(localPath)).status, 200);
+  assert.equal((await models.DevelopmentLetter.findById(id))?.status, 'scheduled');
+  const oneClick = await fetch(localPath, {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click',
+  });
+  assert.equal(oneClick.status, 200);
+  assert.equal((await models.DevelopmentLetter.findById(id))?.status, 'cancelled');
+  assert.equal((await models.DevelopmentLetter.findById(unrelated))?.status, 'scheduled');
+  assert.equal(await models.EmailSuppression.countDocuments({ email: recipient, reason: 'unsubscribe' }), 1);
 });
 
 test('41 sent jobs cannot be cancelled or delivered twice', async () => { await request('POST', `/mail/${sentId}/cancel`, salesToken, {}, 409); let sends = 0; await queue.processMailJob(sentId, async () => { sends++; return accepted(); }); assert.equal(sends, 0); });

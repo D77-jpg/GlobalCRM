@@ -190,3 +190,19 @@ test('login → import customer → send → receive reply → quote', async () 
   assert.ok(types.includes('mail_received'), 'timeline contains inbound reply');
   assert.ok(types.includes('quotation'), 'timeline contains quotation');
 });
+
+test('concurrent HTTP requests get distinct automatic quote numbers while explicit duplicates still conflict', async () => {
+  const customer = await request('POST', '/customers', {
+    name: 'Fictional concurrent quotation buyer', email: 'concurrent-quotation@example.test',
+  });
+  assert.equal(customer.status, 201);
+  const id = customer.json.data.id;
+  const path = `/customers/${id}/quotations`;
+  const body = { title: 'Concurrent quote', currency: 'USD', items: [{ productName: 'Fixture SKU', quantity: 2, unitPrice: 1.25 }] };
+  const responses = await Promise.all(Array.from({ length: 8 }, () => request('POST', path, body)));
+  assert.ok(responses.every(response => response.status === 201));
+  const numbers = responses.map(response => response.json.data.quotationNo);
+  assert.equal(new Set(numbers).size, responses.length);
+  assert.ok(numbers.every(number => /^QT-\d{8}-\d{3,}$/.test(number)));
+  assert.equal((await request('POST', path, { ...body, quotationNo: numbers[0] })).status, 409);
+});

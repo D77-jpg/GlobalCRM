@@ -823,12 +823,14 @@ export function isWithinSendWindow(
 ): boolean {
   const { minutes, weekday } = localClock(config.timezone, now);
   const workdays = config.workdays ?? [1, 2, 3, 4, 5];
-  if (!workdays.includes(weekday)) return false;
   const [startHour, startMinute] = config.windowStart.split(':').map(Number);
   const [endHour, endMinute] = config.windowEnd.split(':').map(Number);
   const start = startHour * 60 + startMinute;
   const end = endHour * 60 + endMinute;
-  return start <= end ? minutes >= start && minutes <= end : minutes >= start || minutes <= end;
+  if (start <= end) return workdays.includes(weekday) && minutes >= start && minutes <= end;
+  // A shift starting before midnight belongs to its opening weekday.
+  return (minutes >= start && workdays.includes(weekday))
+    || (minutes <= end && workdays.includes((weekday + 6) % 7));
 }
 
 /** 下一个实际可发送的时间；周末/非当地工作日和夜间会顺延到下一个工作日时段（自动兼容夏令时）。 */
@@ -2401,7 +2403,7 @@ export async function saveOutreachAutomationConfig(
   const target = await resolveTargetUser(actor, targetUserId);
   const config = await getConfig(actor, target.id);
   if (config.version !== input.expectedVersion) throw ApiError.conflict('自动开发设置已变化，请刷新后重试');
-  if (input.windowStart >= input.windowEnd) throw ApiError.badRequest('发送开始时间必须早于结束时间');
+  if (input.windowStart === input.windowEnd) throw ApiError.badRequest('发送开始时间与结束时间不能相同');
   const saved = await OutreachAutomationConfig.findOneAndUpdate(
     { _id: config._id, version: input.expectedVersion },
     {

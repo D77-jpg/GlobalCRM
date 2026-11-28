@@ -31,6 +31,20 @@ test('automatic outreach computes the local calendar day and clock', () => {
   assert.equal(dayIn('America/New_York', now), '2026-11-01');
 });
 
+test('night windows belong to the local weekday when the shift opens', () => {
+  const shanghai = { windowStart: '22:30', windowEnd: '01:00', timezone: 'Asia/Shanghai', workdays: [5] };
+  assert.equal(isWithinSendWindow(shanghai, new Date('2026-11-06T14:30:00Z')), true);
+  assert.equal(isWithinSendWindow(shanghai, new Date('2026-11-06T16:45:00Z')), true);
+  assert.equal(isWithinSendWindow(shanghai, new Date('2026-11-05T16:45:00Z')), false);
+  assert.equal(isWithinSendWindow(shanghai, new Date('2026-11-06T17:01:00Z')), false);
+  assert.equal(nextSendWindow(shanghai, new Date('2026-11-06T14:20:00Z')).toISOString(), '2026-11-06T14:30:00.000Z');
+
+  const newYork = { ...shanghai, timezone: 'America/New_York', workdays: [6], windowEnd: '02:00' };
+  assert.equal(isWithinSendWindow(newYork, new Date('2026-11-01T05:30:00Z')), true);
+  assert.equal(isWithinSendWindow(newYork, new Date('2026-11-01T06:30:00Z')), true);
+  assert.equal(isWithinSendWindow(newYork, new Date('2026-11-01T07:01:00Z')), false);
+});
+
 test('weekend and after-hours work rolls forward to the next weekday window', () => {
   // Sunday 17:46 in Shanghai -> Monday 09:30.
   assert.equal(

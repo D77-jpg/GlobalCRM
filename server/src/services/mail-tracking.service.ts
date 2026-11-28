@@ -1,7 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { Request } from 'express';
 import env from '../config/env';
-import { shouldSkipMailTrackingForUrl } from '../config/edition';
+import { isPrivateOrLoopbackHost, publicMailOrigin } from '../config/edition';
 import { DevelopmentLetter } from '../models';
 
 const TOKEN_BYTES = 32;
@@ -64,8 +64,18 @@ export function hashTrackingToken(token: string): string {
   return createHash('sha256').update(token).digest('hex');
 }
 
-function trackingUrl(path: string, token: string): string {
-  return new URL(`/api/tracking/${path}/${token}`, env.TRACKING_BASE_URL).toString();
+export function queuedTrackingHtml(deliveryHtml: string | undefined): string | undefined {
+  const origin = publicMailOrigin(env.TRACKING_BASE_URL);
+  if (!origin || !deliveryHtml) return;
+  let hasPixel = false;
+  const updated = deliveryHtml.replace(
+    /((?:href|src)=["'])https?:\/\/[^/"'\s]+(\/api\/tracking\/(?:c\/[A-Za-z0-9_-]{43}|o\/[A-Za-z0-9_-]{43}\.gif))(?=["'])/gi,
+    (_match, attribute: string, route: string) => {
+      if (route.startsWith('/api/tracking/o/')) hasPixel = true;
+      return attribute + origin + route;
+    },
+  );
+  return hasPixel ? updated : undefined;
 }
 
 /** 跳转 URL 不从请求参数接收，且每次跳转前再做一次协议检查。 */
@@ -73,7 +83,8 @@ export function isSafeRedirectUrl(value: string): boolean {
   if (!value || value.length > 4000) return false;
   try {
     const url = new URL(value);
-    return (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.hostname) && !url.username && !url.password;
+    return (url.protocol === 'http:' || url.protocol === 'https:') && Boolean(url.hostname)
+      && !url.username && !url.password && !isPrivateOrLoopbackHost(url.hostname);
   } catch {
     return false;
   }
@@ -102,10 +113,8 @@ export function shouldTrackLink(value: string): boolean {
  * 纯文本、无标签内容直接返回，追踪失败也由上层降级为原始 HTML。
  */
 export function prepareTrackedHtml(html: string): PreparedTracking {
-  // 团队自用模式下若 TRACKING_BASE_URL 指向回环/内网地址，跳过追踪像素与链接改写，防止外发邮件暴露内网 IP
-  if (shouldSkipMailTrackingForUrl(env.TRACKING_BASE_URL, env.CRM_EDITION)) {
-    return { deliveryHtml: html };
-  }
+  const origin = publicMailOrigin(env.TRACKING_BASE_URL);
+  if (!origin) return { deliveryHtml: html };
   const contentWithoutCompliance = html.replace(/<div\b[^>]*data-compliance=["']unsubscribe["'][\s\S]*?<\/div>/i, '');
   if (!/<[a-z][\s\S]*>/i.test(contentWithoutCompliance)) return { deliveryHtml: html };
 
@@ -120,11 +129,11 @@ export function prepareTrackedHtml(html: string): PreparedTracking {
     const originalUrl = href[2].replace(/&amp;/gi, '&');
     const token = generateTrackingToken();
     links.push({ tokenHash: hashTrackingToken(token), originalUrl, clickCount: 0 });
-    return anchor.replace(href[0], `href="${trackingUrl('c', token)}"`);
+    return anchor.replace(href[0], `href="${origin}/api/tracking/c/${token}"`);
   });
 
   const openToken = generateTrackingToken();
-  const pixel = `<img src="${trackingUrl('o', openToken)}.gif" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;overflow:hidden" />`;
+  const pixel = `<img src="${origin}/api/tracking/o/${openToken}.gif" width="1" height="1" alt="" style="display:block;width:1px;height:1px;border:0;overflow:hidden" />`;
   const deliveryHtml = /<\/body\s*>/i.test(delivery)
     ? delivery.replace(/<\/body\s*>/i, `${pixel}</body>`)
     : `${delivery}${pixel}`;

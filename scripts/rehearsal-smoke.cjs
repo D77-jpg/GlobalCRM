@@ -46,7 +46,7 @@ async function connect(environment) {
   assert.equal(entry.status, 200);
   const asset = (await entry.text()).match(/src="(\/assets\/[^"]+\.js)"/)?.[1];
   assert.ok(asset, 'built Web entry point');
-  return { request, asset };
+  return { request, asset, origin, project };
 }
 
 async function write(request, phase) {
@@ -118,7 +118,11 @@ async function main() {
   console.log(JSON.stringify({ runId, ok: true, customerKeys: receipts.length, quotationKeys: receipts.length, differences: 0 }));
 }
 
-main().catch(error => {
-  console.error(`Rehearsal ${runId} stopped: ${error.message}`);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch(error => {
+    console.error(`Rehearsal ${runId} stopped: ${error.message}`);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { connect };
