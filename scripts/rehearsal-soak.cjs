@@ -4,11 +4,14 @@ const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 const { setTimeout: delay } = require('node:timers/promises');
-const { compose } = require('./rehearsal-compose.cjs');
+const { compose, environments } = require('./rehearsal-compose.cjs');
 const { connect } = require('./rehearsal-smoke.cjs');
 const { run: writeBatch } = require('./rehearsal-workload.cjs');
 
-const tag = process.argv[2];
+const development = process.argv[2] === '--development';
+const environment = development ? 'development' : 'staging';
+const tag = process.argv[development ? 3 : 2];
+assert.equal(process.argv.length, development ? 4 : 3);
 assert.match(tag ?? '', /^[a-z0-9][a-z0-9.-]{0,79}$/);
 const directory = path.resolve(__dirname, '../tmp/upgrade-rehearsal');
 const run = randomUUID();
@@ -22,13 +25,13 @@ function record(event, data) {
 }
 
 function docker(args) {
-  const result = compose('staging', tag, args, { encoding: 'utf8', stdio: 'pipe', timeout: 30_000 });
-  assert.equal(result.status, 0, 'local staging ' + args[0]);
+  const result = compose(environment, tag, args, { encoding: 'utf8', stdio: 'pipe', timeout: 30_000 });
+  assert.equal(result.status, 0, 'local ' + environment + ' ' + args[0]);
   return result.stdout.trim();
 }
 
 function workload(args) {
-  const result = spawnSync(process.execPath, [path.join(__dirname, 'rehearsal-workload.cjs'), tag, ...args],
+  const result = spawnSync(process.execPath, [path.join(__dirname, 'rehearsal-workload.cjs'), ...(development ? ['--development'] : []), tag, ...args],
     { encoding: 'utf8', stdio: 'pipe', timeout: minute });
   assert.equal(result.status, 0, 'synthetic workload ' + args[0] + ' failed');
   return JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1));
@@ -47,7 +50,7 @@ async function main() {
     });
   }
   const initial = identities();
-  record('start', { run, tag, containers: initial, durationMs: duration });
+  record('start', { run, tag, environment, containers: initial, durationMs: duration });
   console.log(JSON.stringify({ run, log, started: new Date(started).toISOString() }));
   let previous = started;
   let batches = 0;
@@ -60,7 +63,7 @@ async function main() {
     largestGapMs = Math.max(largestGapMs, time - previous);
     assert(time >= previous && largestGapMs < 2.5 * minute, 'gap in continuous observation');
     previous = time;
-    const response = await fetch('http://127.0.0.1:18082/api/health/ready', { redirect: 'error', signal: AbortSignal.timeout(8000) });
+    const response = await fetch(`http://127.0.0.1:${environments[environment].port}/api/health/ready`, { redirect: 'error', signal: AbortSignal.timeout(8000) });
     assert.equal(response.status, 200);
     record('ready', { sample, latencyMs: Date.now() - time });
     if (pending && time >= pending.scheduledEpochMs + 2 * minute) {
@@ -85,7 +88,7 @@ async function main() {
       record('resources', { resources });
       // A representative operator keeps one CRM session across batches.
       if (session) await session.request('POST', '/auth/refresh', 200, {});
-      else session = await connect('staging');
+      else session = await connect(environment);
       pending = await writeBatch(60, session);
       record('written', pending);
       const queued = workload(['verify', pending.runId, 'scheduled']);

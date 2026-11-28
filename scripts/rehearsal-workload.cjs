@@ -2,22 +2,23 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { compose } = require('./rehearsal-compose.cjs');
+const { compose, environments } = require('./rehearsal-compose.cjs');
 const { connect } = require('./rehearsal-smoke.cjs');
 
-const [tag, command, argument, expected] = process.argv.slice(2);
+const development = process.argv[2] === '--development';
+const environment = development ? 'development' : 'staging';
+const [tag, command, argument, expected] = process.argv.slice(development ? 3 : 2);
 const output = path.resolve(__dirname, '../tmp/upgrade-rehearsal');
 
-// Serialized into the staging application container. Only this local fixture
-// database can be seeded or queried by the workload.
-async function database(op, input) {
+// Executed inside the selected rehearsal stack. Check both the stack and its exact fixture database.
+async function database(op, input, environment, dbName) {
   const assert = require('node:assert/strict');
   const { createHash } = require('node:crypto');
   const mongoose = require('mongoose');
   const uri = new URL(process.env.MONGODB_URI);
-  assert.equal(process.env.APP_ENV, 'staging');
+  assert.equal(process.env.APP_ENV, environment);
   assert.equal(uri.hostname, 'mongo');
-  assert.equal(uri.pathname, '/cdlm_upgrade_stage');
+  assert.equal(uri.pathname, '/' + dbName);
   await mongoose.connect(uri.href, { autoIndex: false });
   const db = mongoose.connection.db;
   const oid = id => new mongoose.Types.ObjectId(id);
@@ -120,11 +121,12 @@ async function database(op, input) {
 }
 
 function onDatabase(op, input) {
-  const result = compose('staging', tag, ['exec', '-T', 'server', 'node', '-'], {
-    input: `(${database.toString()})(${JSON.stringify(op)},${JSON.stringify(input)}).catch(error => { console.error(error.message); process.exitCode = 1; })`,
+  const args = [op, input, environment, environments[environment].db];
+  const result = compose(environment, tag, ['exec', '-T', 'server', 'node', '-'], {
+    input: `(${database.toString()})(...${JSON.stringify(args)}).catch(error => { console.error(error.message); process.exitCode = 1; })`,
     stdio: ['pipe', 'inherit', 'inherit'],
   });
-  assert.equal(result.status, 0, 'staging database check');
+  assert.equal(result.status, 0, environment + ' database check');
 }
 
 function percentile(samples, portion) {
@@ -228,7 +230,7 @@ async function main() {
   } else if (command === 'run') {
     const seconds = Number(argument ?? 180);
     assert.ok(Number.isSafeInteger(seconds) && seconds >= 30 && seconds <= 900);
-    console.log(JSON.stringify(await run(seconds, await connect('staging'))));
+    console.log(JSON.stringify(await run(seconds, await connect(environment))));
   } else {
     assert.ok(command === 'verify' && /^[0-9a-f-]{36}$/.test(argument ?? '') && ['scheduled', 'sent'].includes(expected),
       'Usage: rehearsal-workload.cjs <tag> seed [customers-per-project] | run [schedule-seconds] | verify <run-id> <scheduled|sent>');

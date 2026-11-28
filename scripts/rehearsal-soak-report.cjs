@@ -61,7 +61,7 @@ if (status === 'complete') {
   assert.equal(verified.length, written.length);
   assert(ready.length >= 1440 && maxGapMs < 150_000 && last.largestGapMs < 150_000);
 }
-console.log(JSON.stringify({ run, tag: start.tag, containers: start.containers, status, heartbeatStale, firstRecord: start.at, lastRecord: last.at,
+console.log(JSON.stringify({ run, tag: start.tag, environment: start.environment ?? 'staging', containers: start.containers, status, heartbeatStale, firstRecord: start.at, lastRecord: last.at,
   elapsedMs: last.elapsedMs, probes: ready.length, maxGapMs, written: written.length, verified: verified.length,
   totals, slowestBatchInquiryP95ms: written.length ? Math.max(...written.map(row => row.inquiryP95ms)) : null,
   resourceSamples: resources.length, memoryPeakBytes, failure: last.reason }, null, 2));

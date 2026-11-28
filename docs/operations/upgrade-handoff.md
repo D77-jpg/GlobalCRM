@@ -8,9 +8,13 @@
 
 指定服务尚未获正式推理回执。开发端登记并启用 `GlobalCRM-Phase4-AI` 后，先经管理页测试实际模型，再用 `node tmp/upgrade-rehearsal/phase4-r4-holdout.cjs workbuddy` 复核第三方封存集。复测三品牌盲样、真实首正文 P95、事实与审批后再评分。第三方集不替代三品牌独立复标。旧六封来信已是历史回归。继续核查三种策略回复、相似成交、长期偏好、早会定时推送，以及供应商、脱敏生产数据、异机拓扑和业务签认。已完成与待验标准见报告相应行。
 
+开发二版代码为 `12cab72`，私有 bundle 已在独立裸仓恢复，SHA-256 为 `a328f23d37ec7190d2f5d13d5b0c65e472a0d4e829510018e72a8b95f96b6778`。另行用该镜像完成三万客户级数据迁移与空库安装。开发长稳 `07c0bda2-f4c2-450c-9231-142d78c9f730`，运行 PID 253396，观察 PID 258760，于北京时间 11 月 29 日 05:56:22 启动。用同一汇总命令传入此运行号即可复核。先核查两个运行的环境、容器和最新心跳；各自出现完整终态后分别签认。客户、询盘、报价与定时邮件均按本次运行自己的业务键对账。
+
 更新于 2026-11-29（UTC+8）。工作目录为 `D:/Trade/genesis/CRM/GlobalCRM`。项目所有者认可 P0-1，授权后续批次在隔离环境自主推进。助手兼任技术、运维及数据负责人，项目所有者负责最终业务验收及正式生产审批。重大架构变更、业务规则冲突、不可逆操作及正式生产发布须征求项目所有者确认。
 
 ## 工作入口
+
+二版的 25 组 419 项回归清单和每组日志摘要在 `tmp/upgrade-rehearsal/phase4-r4-regression-receipt.json`。重跑真实语义检索时使用 `tmp/upgrade-rehearsal/p3-1-python/Scripts/python.exe`、`server/.cache/knowledge-parser/assets`、`server/.cache/knowledge-semantic/model` 和同目录的 `reranker`；固定测试的 Mongo 为 7.0.14。当前开发栈中运行完整长稳，另行诊断使用临时测试库。
 
 RC3 应用交付提交为 `15c5df5`。独立裸仓已恢复同一提交和树，备份回执为 `tmp/upgrade-rehearsal/code-backups/15c5df53d394-W47Xyd/receipt.json`，bundle SHA-256 为 `76e55ffc98b046bf1bf2da8596e2824525117905198d1daec60aa7ffef6f743e`。后续扩展 SMTP 回写中断用例，按接收回执完成同一任务的人工确认；该次修改只涉及测试及记录。21 组的去重计数仍为 400。
 
