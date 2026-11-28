@@ -51,7 +51,7 @@ function settings(name) {
   return file;
 }
 
-function compose(name, tag, args, options = {}) {
+function compose(name, tag, args, options = {}, workbuddy = false) {
   if (!Object.hasOwn(environments, name) || !/^[a-z0-9][a-z0-9.-]{0,79}$/.test(tag)) {
     throw new Error('Choose development or staging and a local rehearsal image tag.');
   }
@@ -70,19 +70,26 @@ function compose(name, tag, args, options = {}) {
   }
   env.REHEARSAL_SERVER_IMAGE = `globalcrm-rehearsal-server:${tag}`;
   env.REHEARSAL_WEB_IMAGE = `globalcrm-rehearsal-web:${tag}`;
+  if (workbuddy) {
+    if (name !== 'development') throw new Error('The WorkBuddy rehearsal is restricted to development.');
+    env.AI_ALLOWED_INTERNAL_ORIGINS = 'http://workbuddy-model:7863';
+  }
   return spawnSync('docker', [
     '--context', context, 'compose', '-p', environments[name].project,
-    '--env-file', settings(name), '-f', 'compose.yaml', '-f', 'compose.rehearsal.yaml', ...args,
+    '--env-file', settings(name), '-f', 'compose.yaml', '-f', 'compose.rehearsal.yaml',
+    ...(workbuddy ? ['-f', 'compose.rehearsal-workbuddy.yaml'] : []), ...args,
   ], { cwd: root, env, stdio: 'inherit', ...options });
 }
 
 if (require.main === module) {
   const [name, tag, command, ...extra] = process.argv.slice(2);
   try {
-    if (extra.length || !Object.hasOwn(commands, command)) {
-      throw new Error('Usage: node scripts/rehearsal-compose.cjs <development|staging> <image-tag> <config|build|up|ps|stop>');
+    const workbuddy = name === 'development' && ['up-workbuddy', 'stop-workbuddy'].includes(command);
+    if (extra.length || (!workbuddy && !Object.hasOwn(commands, command))) {
+      throw new Error('Choose config, build, up, ps, stop or development-only up-workbuddy / stop-workbuddy.');
     }
-    const result = compose(name, tag, commands[command]);
+    const args = command === 'stop-workbuddy' ? ['stop', 'workbuddy-model'] : workbuddy ? commands.up : commands[command];
+    const result = compose(name, tag, args, {}, workbuddy);
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;
   } catch (error) {

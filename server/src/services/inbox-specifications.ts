@@ -42,13 +42,65 @@ export interface InboundSpecLine {
   conflicts: InboundSpecField[];
 }
 
-const labelExpression = new RegExp(`^\\s*(?:[-*•]\\s*)?(${Object.values(labels).join('|')})\\s*[:：=]\\s*(\\S.*?)\\s*$`, 'i');
+const fieldNames = Object.values(labels).join('|');
+const assignment = '(?:\\s*[:：=]\\s*|\\s+(?:is|es)\\s+|\\s*[为是]\\s*)';
+const labelExpression = new RegExp(`^\\s*(?:[-*•]\\s*)?(${fieldNames})${assignment}(.*?)\\s*$`, 'i');
+const productLabel = new RegExp(`^(?:${labels.product})$`, 'i');
+// A comma or semicolon inside a dimension, amount or tier is part of its value.
+const fieldSeparator = new RegExp(`[;,，；。|]\\s*(?=(?:${fieldNames})${assignment})`, 'gi');
 const fieldExpressions = Object.entries(labels).map(([field, expression]) => [field as InboundSpecField, new RegExp(`^(?:${expression})$`, 'i')] as const);
 const limits: Record<InboundSpecField, number> = { product: 200, material: 160, size: 120, qty: 120, logo: 160, color: 160, print: 160, closure: 120, insert: 160, packaging: 160 };
 const MAX_SOURCES = 48;
 const MAX_PRODUCTS = 30;
 
 const canonical = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+const unspecified = /^(?:n\/?a|unknown|tbd|待确认|未知|未定)$/i;
+const pieceTier = /^(\d{1,9}|\d{1,3}(?:,\d{3}){1,2})\s*(?:pcs\.?|pieces?|piezas?|件)?$/i;
+
+function pieceCount(value: string) {
+  const tiers = value.normalize('NFKC').split(/\s*(?:[/;、]|\bor\b|或)\s*/i);
+  const units = tiers.map(tier => pieceTier.exec(tier.trim())?.[1]?.replace(/,/g, ''));
+  return units.every(unit => unit && Number(unit) > 0) ? units.join('/') : '';
+}
+
+function sameValue(field: InboundSpecField, value: string) {
+  return (field === 'qty' && pieceCount(value)) || canonical(value);
+}
+
+function* labeledClauses(text: string) {
+  for (const line of text.matchAll(/[^\r\n]+/g)) {
+    let from = 0;
+    for (const delimiter of line[0].matchAll(fieldSeparator)) {
+      yield { text: line[0].slice(from, delimiter.index), start: line.index + from };
+      from = delimiter.index + delimiter[0].length;
+    }
+    yield { text: line[0].slice(from), start: line.index + from };
+  }
+}
+
+// Extract only explicit purchase lines. An unlabeled adjective, a unit price, or a catalog
+// default is not evidence for an RFQ field. More complex sentences go to the model/reviewer.
+const purchaseIntent = /\b(?:order|purchase|need|require|quote|quotation|buy|pedir|comprar|solicitar|cotizar|necesitamos|requerimos|solicitamos)\b/i;
+const uncertainIntent = /\b(?:not|never|instead|unless|if|either|or|previous(?:ly)?|last|cancelled|canceled|example|sample|no|sin|antes|ejemplo|anterior|cancelad[oa])\b|n['’]t\b/i;
+const countedProduct = /(?<![\w.,–—/-])(?<qty>(?:\d{1,3}(?:,\d{3}){1,2}|\d{1,9})\s*(?:pcs\.?|pieces?|piezas?))\s+(?:of|de)\s+(?<product>[^,;.!?\r\n]{1,200}?)(?=\s+(?:in|with|made\s+of|en|con)\s|[,;.!?]|$)/gi;
+function purchaseFields(text: string) {
+  if (!purchaseIntent.test(text) || uncertainIntent.test(text)) return [];
+  const matches = [...text.matchAll(countedProduct)];
+  if (matches.length !== 1) return [];
+  const match = matches[0]!;
+  const { qty, product } = match.groups!;
+  if (/^\.[\p{L}\d]/u.test(text.slice(match.index + match[0].length))) return [];
+  if (!pieceCount(qty) || /\b(?:and|y|for|per|each|por|para)\b|[+/:=]/i.test(product)) return [];
+  // Lowercase articles belong to the purchase phrase. Leave capitalized trade names intact.
+  const article = /^(?:the|a|an|el|la|los|las|un|una|unos|unas)\s+/.exec(product)?.[0] ?? '';
+  const name = product.slice(article.length).trimEnd();
+  if (!name || /^(?:this|that|these|those|our|your|same|other|previous|este|esta|mism[oa])\b/i.test(name)) return [];
+  const productStart = match.index + match[0].lastIndexOf(product) + article.length;
+  return [
+    { field: 'product' as const, value: name, at: productStart },
+    { field: 'qty' as const, value: qty, at: match.index },
+  ];
+}
 
 /** Locate each proposed value in the original text. Offsets use UTF-16 for the Web highlighter. */
 export function extractInboundSpecs(sources: InboundSpecText[]): InboundSpecLine[] {
@@ -58,7 +110,7 @@ export function extractInboundSpecs(sources: InboundSpecText[]): InboundSpecLine
 
   function record(target: CandidateSet, field: InboundSpecField, value: string, evidence: InboundSpecEvidence) {
     const values = target[field] ?? (target[field] = new Map());
-    const key = canonical(value);
+    const key = sameValue(field, value);
     const existing = values.get(key) ?? { value, evidence: [] };
     if (existing.evidence.length < 4) existing.evidence.push(evidence);
     values.set(key, existing);
@@ -66,28 +118,28 @@ export function extractInboundSpecs(sources: InboundSpecText[]): InboundSpecLine
 
   for (const source of sources.slice(0, MAX_SOURCES)) {
     let current: CandidateSet | undefined;
-    for (const segment of source.text.matchAll(/[^\r\n]+/g)) {
-      const match = labelExpression.exec(segment[0]);
-      if (!match) continue;
-      const field = fieldExpressions.find(([, expression]) => expression.test(match[1]))?.[0];
-      if (!field || match[2].length > limits[field]) continue;
-      const value = match[2].trim();
-      if (!value || /^(?:n\/?a|unknown|tbd|待确认|未知|未定)$/i.test(value)) continue;
-      if (field === 'product') {
-        const key = canonical(value);
-        if (!products.has(key) && products.size >= MAX_PRODUCTS) {
-          current = undefined;
-          break;
+    let unknownProduct = false;
+    for (const segment of labeledClauses(source.text)) {
+      const match = labelExpression.exec(segment.text);
+      const label = match && fieldExpressions.find(([, expression]) => expression.test(match[1]))?.[0];
+      const proposals = match && label
+        ? [{ field: label, value: match[2].trim(), at: segment.text.lastIndexOf(match[2]) }]
+        : purchaseFields(segment.text);
+      for (const { field, value, at } of proposals) {
+        const usable = Boolean(value) && value.length <= limits[field] && !unspecified.test(value);
+        if (field === 'product') {
+          const key = canonical(value);
+          unknownProduct = !usable || (!products.has(key) && products.size >= MAX_PRODUCTS);
+          current = unknownProduct ? undefined : products.get(key) ?? {};
+          if (current) products.set(key, current);
         }
-        current = products.get(key) ?? {};
-        products.set(key, current);
+        if (!usable || unknownProduct) continue;
+        const start = segment.start + at;
+        record(current ?? unassigned, field, value, {
+          sourceId: source.id, title: source.title, page: source.page, start, end: start + value.length,
+          quote: value, reviewRequired: Boolean(source.reviewRequired),
+        });
       }
-      const offset = segment[0].lastIndexOf(match[2]);
-      const start = segment.index + offset;
-      record(current ?? unassigned, field, value, {
-        sourceId: source.id, title: source.title, page: source.page, start, end: start + value.length,
-        quote: value, reviewRequired: Boolean(source.reviewRequired),
-      });
     }
   }
 
@@ -119,10 +171,7 @@ export function inboundSpecsToRfq(lines: InboundSpecLine[]): IRfqLine[] {
     if (!product) return [];
     const { qty, ...rest } = Object.fromEntries(Object.entries(line.fields).map(([field, suggestion]) => [field, suggestion.value]));
     // The RFQ evaluator counts pieces. Do not convert cartons, sets or ranges into piece quantities.
-    const tiers = qty?.normalize('NFKC').split(/\s*(?:[/;、]|\bor\b|或)\s*/i) ?? [];
-    const units = tiers.map(value => /^(\d{1,9}|\d{1,3}(?:,\d{3}){1,2})\s*(?:pcs\.?|pieces?|piezas?|件)?$/i.exec(value.trim())?.[1]?.replace(/,/g, ''));
-    const pieces = units.length > 0 && units.every(value => value && Number(value) > 0) ? units.join('/') : '';
-    return [{ ...rest, product, qty: pieces, pricingStatus: 'pending' }];
+    return [{ ...rest, product, qty: pieceCount(qty ?? ''), pricingStatus: 'pending' }];
   });
 }
 
@@ -132,21 +181,41 @@ export function attachExactSpecEvidence(sources: InboundSpecText[], rows: {
   sourceId: string; fields: { field: InboundSpecField; value: string; quote: string }[];
 }[]): InboundSpecLine[] {
   const result: InboundSpecLine[] = [];
+  const blocksBySource = new Map<string, { at: number; product: string }[]>();
   for (const row of rows) {
     const source = sources.find(item => item.id === row.sourceId);
     if (!source) continue;
+    const productBlocks = blocksBySource.get(source.id) ?? [...labeledClauses(source.text)].flatMap(segment => {
+      const label = labelExpression.exec(segment.text);
+      return label && productLabel.test(label[1])
+        ? [{ at: segment.start, product: canonical(label[2]) }] : [];
+    }).reverse();
+    blocksBySource.set(source.id, productBlocks);
+    const product = row.fields.find(item => item.field === 'product')?.value;
+    if (!product) continue;
     const fields: InboundSpecLine['fields'] = {};
     const conflicts = new Set<InboundSpecField>();
     for (const field of row.fields) {
       const { value, quote } = field;
-      if (!value.trim() || value.length > limits[field.field] || !quote.includes(value)) continue;
+      if (!value.trim() || unspecified.test(value.trim()) || value.length > limits[field.field] || !quote.includes(value)) continue;
       const start = source.text.indexOf(quote);
       if (start < 0 || source.text.indexOf(quote, start + 1) >= 0) continue;
       const offset = start + quote.indexOf(value);
+      const block = productBlocks.find(item => item.at <= offset);
+      if (block && block.product !== canonical(product)) continue;
+      if (quote.indexOf(value, quote.indexOf(value) + 1) !== -1) continue;
       if ((/^[a-z0-9]/i.test(value) && /[a-z0-9]/i.test(source.text[offset - 1] ?? '')) ||
           (/[a-z0-9]$/i.test(value) && /[a-z0-9]/i.test(source.text[offset + value.length] ?? ''))) continue;
+      if (field.field === 'qty') {
+        const before = source.text.slice(0, offset);
+        const after = source.text.slice(offset + value.length);
+        if (/\d[.,:/–—-]\s*$/.test(before) || /^\s*[,.:/–—-]\s*\d/.test(after)) continue;
+        // A quoted bare number cannot establish a piece count when followed by a different unit.
+        if (/\d$/.test(value) && /^\s*[\p{L}]/u.test(after) &&
+            !/^\s*(?:pcs\b|pieces?\b|piezas?\b|件)/i.test(after)) continue;
+      }
       const old = fields[field.field];
-      if (old && canonical(old.value) !== canonical(value)) conflicts.add(field.field);
+      if (old && sameValue(field.field, old.value) !== sameValue(field.field, value)) conflicts.add(field.field);
       else if (!old) fields[field.field] = { value, evidence: [{ sourceId: source.id, title: source.title, page: source.page,
         start: offset, end: offset + value.length, quote: value, reviewRequired: Boolean(source.reviewRequired) }] };
     }
@@ -170,7 +239,7 @@ export function mergeInboundSpecs(base: InboundSpecLine[], supplemental: Inbound
       const addon = line.fields[field];
       const existing = current.fields[field];
       const conflict = current.conflicts.includes(field) || line.conflicts.includes(field) ||
-        (existing && addon && canonical(existing.value) !== canonical(addon.value));
+        (existing && addon && sameValue(field, existing.value) !== sameValue(field, addon.value));
       if (conflict) {
         delete current.fields[field];
         if (!current.conflicts.includes(field)) current.conflicts.push(field);

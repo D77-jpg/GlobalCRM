@@ -20,12 +20,13 @@ type Job = { status: 'new' | 'pending' | 'running' | 'ready' | 'failed' | 'stale
 type DealChoice = { id: string; title: string; stage: string | null };
 
 export function InboundSpecifications({ kind, id }: { kind: 'mail' | 'channel'; id: string }) {
-  const { language } = useI18n();
+  const { language, t } = useI18n();
   const zh = language === 'zh';
   const [open, setOpen] = React.useState(false);
   const [job, setJob] = React.useState<Job>();
   const [error, setError] = React.useState('');
-  const [saving, setSaving] = React.useState(false);
+  const [saving, setSaving] = React.useState<'retry' | 'adopt' | null>(null);
+  const [refreshCount, setRefreshCount] = React.useState(0);
   const [deals, setDeals] = React.useState<DealChoice[]>([]);
   const [dealId, setDealId] = React.useState('none');
   const route = `/inbox/specifications/${kind}/${id}`;
@@ -49,7 +50,7 @@ export function InboundSpecifications({ kind, id }: { kind: 'mail' | 'channel'; 
     setJob(undefined);
     void refresh(true);
     return () => { controller.abort(); clearTimeout(poll); };
-  }, [open, route, zh]);
+  }, [open, route, zh, refreshCount]);
 
   const customerId = job?.preview?.source.customerId;
   React.useEffect(() => {
@@ -63,15 +64,26 @@ export function InboundSpecifications({ kind, id }: { kind: 'mail' | 'channel'; 
     return () => controller.abort();
   }, [open, customerId]);
 
+  async function retry(preview: Preview) {
+    setSaving('retry');
+    setError('');
+    try {
+      await apiPost(route, { retryFingerprint: preview.fingerprint });
+      setRefreshCount(count => count + 1);
+    } catch (reason) {
+      setError(toErrorMessage(reason, t('inbox.specRetryError')));
+    } finally { setSaving(null); }
+  }
+
   async function adopt(preview: Preview) {
-    setSaving(true);
+    setSaving('adopt');
     setError('');
     try {
       const result = await apiPost<{ id: string }>(`${route}/adopt`, { fingerprint: preview.fingerprint, dealId: dealId === 'none' ? undefined : dealId });
       setJob(current => current && { ...current, rfqId: result.id });
     } catch (reason) {
       setError(toErrorMessage(reason, zh ? '采纳失败' : 'Unable to create RFQ'));
-    } finally { setSaving(false); }
+    } finally { setSaving(null); }
   }
 
   const preview = job?.preview;
@@ -87,7 +99,7 @@ export function InboundSpecifications({ kind, id }: { kind: 'mail' | 'channel'; 
         <DialogBody className="max-h-[70vh] space-y-4 overflow-y-auto">
           {loading && <p role="status" className="text-sm text-muted-foreground">{zh ? '正在提取正文和附件，可关闭后继续处理邮件。' : 'Reading the message and attachments. You can close this and keep working.'}</p>}
           {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-          {job && ['failed', 'stale'].includes(job.status) && <p role="status" className="text-sm text-muted-foreground">{zh ? '提取未完成或原文已更新。重新打开可重试，也可手工核价。' : 'Extraction failed or the source changed. Reopen to retry, or prepare the RFQ manually.'}</p>}
+          {job && ['failed', 'stale'].includes(job.status) && <p role="status" className="text-sm text-muted-foreground">{job.rfqId ? t('inbox.specAdoptedSourceChanged') : zh ? '提取未完成或原文已更新。重新打开可重试，也可手工核价。' : 'Extraction failed or the source changed. Reopen to retry, or prepare the RFQ manually.'}</p>}
           {preview && <>
             {preview.translation && <details><summary className="text-sm">{zh ? '中文参考译文' : 'Chinese translation'}</summary><p className="mt-2 whitespace-pre-wrap break-words text-sm">{preview.translation}</p></details>}
             {preview.lines.length === 0 && <p className="text-sm text-muted-foreground">{zh ? '来信未提取到明确规格，请查看原文补录。' : 'No explicit specifications found. Check the original message.'}</p>}
@@ -108,16 +120,17 @@ export function InboundSpecifications({ kind, id }: { kind: 'mail' | 'channel'; 
               <ul className="mt-1 space-y-1 text-sm">{preview.history.map(row => <li key={row.id}>{row.quotationNo} · v{row.version} · {row.items.map(item => `${item.product} × ${item.qty}`).join(' / ')}</li>)}</ul>
             </details>}
             {preview.warnings.length > 0 && <ul className="list-disc space-y-1 pl-4 text-sm text-muted-foreground">{preview.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
+            {!job?.rfqId && <Button type="button" variant="outline" loading={saving === 'retry'} disabled={saving !== null} onClick={() => void retry(preview)}>{t('inbox.specRetry')}</Button>}
             {!job?.rfqId && deals.length > 0 && <Select value={dealId} onValueChange={setDealId}>
               <SelectTrigger aria-label={zh ? '关联在谈商机' : 'Link an open deal'}><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="none">{zh ? '暂不关联商机' : 'No linked deal'}</SelectItem>
                 {deals.map(deal => <SelectItem key={deal.id} value={deal.id}>{deal.title}</SelectItem>)}
               </SelectContent>
             </Select>}
-            {job?.rfqId ? <Button asChild><Link to="/quotations?view=rfq">{zh ? '查看核价工作台' : 'Open RFQ workbench'}</Link></Button>
-              : <Button type="button" loading={saving} disabled={!preview.source.customerId || !preview.rfqLines.length}
+            {!job?.rfqId && <Button type="button" loading={saving === 'adopt'} disabled={saving !== null || !preview.source.customerId || !preview.rfqLines.length}
                 onClick={() => void adopt(preview)}>{zh ? '采纳为 RFQ 草稿' : 'Create RFQ draft'}</Button>}
           </>}
+          {job?.rfqId && <Button asChild><Link to="/quotations?view=rfq">{zh ? '查看核价工作台' : 'Open RFQ workbench'}</Link></Button>}
         </DialogBody>
       </DialogContent>
     </Dialog>

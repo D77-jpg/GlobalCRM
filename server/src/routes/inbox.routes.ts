@@ -30,9 +30,11 @@ router.get('/specifications/:kind/:id', validate({ params: specificationParams }
   const { kind, id } = specificationParams.parse(req.params);
   sendSuccess(res, await getInboundSpecification(kind, id, req.user!));
 }));
-router.post('/specifications/:kind/:id', validate({ params: specificationParams, body: z.object({}).strict() }), asyncHandler(async (req, res) => {
+router.post('/specifications/:kind/:id', validate({ params: specificationParams, body: z.object({
+  retryFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+}).strict() }), asyncHandler(async (req, res) => {
   const { kind, id } = specificationParams.parse(req.params);
-  sendSuccess(res, await getInboundSpecification(kind, id, req.user!, true), 202);
+  sendSuccess(res, await getInboundSpecification(kind, id, req.user!, true, req.body.retryFingerprint), 202);
 }));
 router.post('/specifications/:kind/:id/adopt', validate({ params: specificationParams,
   body: z.object({ fingerprint: z.string().regex(/^[a-f0-9]{64}$/), dealId: inquiryId.optional() }).strict(),

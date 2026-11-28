@@ -95,3 +95,8 @@ docker compose -p <已核验项目名> --env-file <环境参数文件> --env-fil
 | 观察与清理 | 观测阈值、次日对账、RPO/RTO、复盘及遗留责任人、清理日期 |
 
 将逃逸缺陷补入回归。每季度或恢复机制变更后复演恢复。观察期和回退窗结束后安排独立清理版本。
+
+
+## 隔离开发接入指定试用模型
+
+已封存开发库后，运行 `node scripts/rehearsal-compose.cjs development phase4-r4-spec2 up-workbuddy`。仅本机开发项目创建专用代理，通过固定的宿主网关转发模型列表、Responses 和 Chat Completions。开发模型页为 `http://127.0.0.1:18081/ai-settings`。配置名 `GlobalCRM-Phase4-AI`、类型 OpenAI Compatible、基址 `http://workbuddy-model:7863/v1`、模型 `cn:deepseek-v4.1-flash`。在该页录入获授权的隔离令牌，测试成功后保存并激活。应用探测、正式模型生成功能验收、首字和业务签认各留单独回执。开发端停用该试验时先按管理页切回原配置，再运行 `node scripts/rehearsal-compose.cjs development phase4-r4-spec2 stop-workbuddy`。本机原始证据在忽略目录，代码封存继续使用本手册的 bundle 恢复步骤。

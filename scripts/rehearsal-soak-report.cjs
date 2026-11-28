@@ -16,7 +16,9 @@ const verified = records.filter(row => row.event === 'reconciled');
 const resources = records.filter(row => row.event === 'resources');
 const terminal = records.filter(row => ['complete', 'failed'].includes(row.event));
 assert(terminal.length === 0 || (terminal.length === 1 && terminal[0] === last));
-const status = terminal[0]?.event ?? 'in-progress';
+// Keep the journal immutable. A missing terminal record alone cannot establish liveness.
+const heartbeatStale = !terminal.length && Date.now() - Date.parse(last.at) > 180_000;
+const status = terminal[0]?.event ?? (heartbeatStale ? 'interrupted' : 'in-progress');
 const byBatch = new Map(written.map(row => [row.runId, row]));
 assert.equal(byBatch.size, written.length);
 assert.equal(new Set(verified.map(row => row.runId)).size, verified.length);
@@ -59,8 +61,8 @@ if (status === 'complete') {
   assert.equal(verified.length, written.length);
   assert(ready.length >= 1440 && maxGapMs < 150_000 && last.largestGapMs < 150_000);
 }
-console.log(JSON.stringify({ run, tag: start.tag, status, firstRecord: start.at, lastRecord: last.at,
+console.log(JSON.stringify({ run, tag: start.tag, containers: start.containers, status, heartbeatStale, firstRecord: start.at, lastRecord: last.at,
   elapsedMs: last.elapsedMs, probes: ready.length, maxGapMs, written: written.length, verified: verified.length,
   totals, slowestBatchInquiryP95ms: written.length ? Math.max(...written.map(row => row.inquiryP95ms)) : null,
   resourceSamples: resources.length, memoryPeakBytes, failure: last.reason }, null, 2));
-if (status === 'failed') process.exitCode = 1;
+if (status === 'failed' || status === 'interrupted') process.exitCode = 1;

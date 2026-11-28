@@ -18,7 +18,7 @@ function sourceScope(actor: AuthUser, sourceKind: InboundSpecificationKind, sour
   };
 }
 
-export async function getInboundSpecification(kind: InboundSpecificationKind, id: string, actor: AuthUser, request = false) {
+export async function getInboundSpecification(kind: InboundSpecificationKind, id: string, actor: AuthUser, request = false, retryFingerprint?: string) {
   ({ kind, id } = await canonicalSpecificationSource(kind, id, actor));
   const scope = sourceScope(actor, kind, id);
   const identity = await inboundSpecificationIdentity(kind, id, actor);
@@ -27,8 +27,13 @@ export async function getInboundSpecification(kind: InboundSpecificationKind, id
     await enqueueInboundSpecification(scope.organizationId, scope.projectId, kind, scope.sourceId, actor.id);
     job = await InboundSpecification.findOne(scope);
   }
-  if (request && job && !job.adoptedRfqId && (job.status === 'failed' || (job.status === 'ready' && job.preview?.sourceFingerprint !== identity.fingerprint))) {
-    const updated = await InboundSpecification.findOneAndUpdate({ ...scope, _id: job._id, status: job.status, adoptedRfqId: null }, {
+  if (retryFingerprint && (job?.adoptedRfqId || (job?.status === 'ready' && job.preview?.fingerprint !== retryFingerprint))) {
+    throw ApiError.conflict('规格已被采纳或预览已变化，请重新打开');
+  }
+  if (request && job && !job.adoptedRfqId && (job.status === 'failed' || (job.status === 'ready' &&
+      (retryFingerprint || job.preview?.sourceFingerprint !== identity.fingerprint)))) {
+    const updated = await InboundSpecification.findOneAndUpdate({ ...scope, _id: job._id, status: job.status, adoptedRfqId: null,
+      ...(job.preview ? { 'preview.fingerprint': job.preview.fingerprint } : {}) }, {
       $set: { status: 'pending', requestedBy: actor.id, attempts: 0, nextAttemptAt: new Date() }, $unset: { preview: 1 },
     }, { new: true });
     job = updated ?? await InboundSpecification.findOne(scope);

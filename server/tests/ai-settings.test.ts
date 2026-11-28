@@ -95,7 +95,8 @@ tenantTest('failed provider test never overwrites the working configuration', as
   const originalFetch = global.fetch;
   global.fetch = (async () => new Response(JSON.stringify({ error: { code: 'unauthorized' } }), { status: 401 })) as typeof fetch;
   try {
-    await assert.rejects(settings.saveAiSettings({ provider: 'openai', model: 'broken', baseUrl, apiKey: 'replacement' }, admin), { statusCode: 400 });
+    await assert.rejects(settings.saveAiSettings({ provider: 'openai', model: 'broken', baseUrl, apiKey: 'replacement' }, admin),
+      { statusCode: 400, message: /OPENAI_(?:HTTP_)?401/ });
     assert.equal((await settings.getAiSettings(admin)).model, 'model-a');
     assert.equal((await settings.resolveAgentProvider()).model, 'model-a');
   } finally { global.fetch = originalFetch; }

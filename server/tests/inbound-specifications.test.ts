@@ -132,6 +132,73 @@ test('three-brand source offsets, conflicting specifications, numeric units and 
   console.log(JSON.stringify({ evaluation: 'fixed-three-brand-labeled-specifications', expected: 30, manual, ratio: manual / 30 }));
 });
 
+test('prose and inline clauses preserve business units, conflicts and product boundaries', async () => {
+  const { extractInboundSpecs, inboundSpecsToRfq, attachExactSpecEvidence, mergeInboundSpecs } = await import('../src/services/inbox-specifications');
+  const text = 'We would like to order 2,740 pieces of Rook envelope.\nMaterial is woven flax; color is burgundy; size: 80 x 90 mm\nProduct: TBD\nColor: mustard';
+  const source = { id: 'note', title: 'Synthetic procurement request', text };
+  const fields = extractInboundSpecs([source]);
+  assert.deepEqual(inboundSpecsToRfq(fields), [{ product: 'Rook envelope', qty: '2740', material: 'woven flax',
+    color: 'burgundy', size: '80 x 90 mm', pricingStatus: 'pending' }]);
+  for (const value of Object.values(fields[0].fields)) for (const span of value.evidence) {
+    assert.equal(text.slice(span.start, span.end), span.quote);
+  }
+  const terms = 'Rook envelope: label 2,740 pieces; packing 32 cartons.';
+  const lines = attachExactSpecEvidence([{ ...source, text: terms }], [{ sourceId: 'note', fields: [
+    { field: 'product', value: 'Rook envelope', quote: terms },
+    { field: 'qty', value: '740 pieces', quote: terms },
+    { field: 'qty', value: '32', quote: terms },
+  ] }]);
+  assert.equal(lines[0].fields.qty, undefined);
+  const alternate = extractInboundSpecs([{ ...source, text: 'Item: Rook envelope; Qty: 2740 pcs' }]);
+  assert.equal(inboundSpecsToRfq(mergeInboundSpecs(fields, alternate))[0].qty, '2740');
+  for (const sentence of ['Do not order 95 pcs of Zeta.', 'We need 8 pcs of Zeta or 15 pcs of Kappa.',
+    "We don't need 40 pieces of Lind.", 'Please quote 26 pcs of the previous model.',
+    'We need 4 pcs of Series A.9', 'We need 24 boxes of Zeta.']) {
+    assert.deepEqual(inboundSpecsToRfq(extractInboundSpecs([{...source, text:sentence}])), []);
+  }
+  for (const [sentence, product] of [['Please quote 40 pieces of an ivory tablet.', 'ivory tablet'],
+    ['Solicitamos 12 piezas de los paneles acústicos.', 'paneles acústicos'], ['We need 61 pcs of The North.', 'The North']]) {
+    const fields = extractInboundSpecs([{ ...source, text: sentence }])[0].fields;
+    assert.equal(fields.product?.value, product);
+    const span = fields.product!.evidence[0];
+    assert.equal(sentence.slice(span.start, span.end), product);
+  }
+  const twoProducts = 'Item: Alpha\nQuantity: 9 pcs\nItem: Beta\nColor: ochre';
+  const [first] = attachExactSpecEvidence([{...source, text:twoProducts}], [{ sourceId:source.id, fields:[
+    {field:'product', value:'Alpha', quote:'Item: Alpha'}, {field:'color',value:'ochre',quote:'Color: ochre'},
+  ] }]);
+  assert.equal(first.fields.color, undefined);
+});
+
+test('model request reads the body beyond the old cutoff and accepts evidence from the supplied context only', async () => {
+  const { modelSpecificationSuggestions } = await import('../src/services/inbox-specification-preview.service');
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const provider = new MockAgentProvider();
+  const description = 'Please consider the Juniper portfolio in umber.';
+  const prefix = 'Synthetic introduction. '.repeat(95);
+  const evidence = [{ id: 'mail', title: 'Synthetic source', text: prefix + description },
+    { id:'attachment', title:'Synthetic appendix', text:'x'.repeat(24000)+'inaccessible detail' },
+    { id:'drawing', title:'Last drawing', text:'Product: Slate tile' }];
+  provider.createTurn = async request => {
+    assert.equal(request.outputFormat?.type, 'json_schema');
+    assert.deepEqual(request.tools, []);
+    const input = JSON.parse(String(request.input[0].content));
+    assert(input[0].text.includes(description));
+    assert(!input[1].text.includes('inaccessible detail'));
+    assert.equal(input[2].text, evidence[2].text);
+    assert(input.reduce((sum: number, item: {text: string}) => sum + item.text.length, 0) <= 24_000);
+    const rows = [{ sourceId:'mail', fields:[
+      {field:'product',value:'Juniper portfolio',quote:description}, {field:'color',value:'umber',quote:description},
+    ] }, {sourceId:'attachment',fields:[{field:'product',value:'inaccessible detail',quote:'inaccessible detail'}]}];
+    return {text:JSON.stringify({rows}),output:[],toolCalls:[],usage:{inputTokens:0,outputTokens:0,totalTokens:0}};
+  };
+  const result = await modelSpecificationSuggestions(evidence, provider);
+  assert.equal(result.truncated, true);
+  assert.equal(result.lines.length, 1);
+  const span = result.lines[0].fields.product!.evidence[0];
+  assert.equal(evidence[0].text.slice(span.start,span.end), 'Juniper portfolio');
+});
+
 test('automatic mail intake reuses OCR and survives duplicate adoption, failure, permission change and channel alias', async () => {
   const { runWithTenant } = await import('../src/models/tenant-context');
   const { importMail } = await import('../src/services/mail-sync.service');
@@ -159,6 +226,12 @@ test('automatic mail intake reuses OCR and survives duplicate adoption, failure,
   assert.equal(result.status, 'ready');
   const preview = result.preview;
   assert.equal(preview.rfqLines[0].qty, '500');
+  await request('POST', route, 409, { retryFingerprint: '0'.repeat(64) });
+  const retries = await Promise.all(Array.from({length:3}, () => request('POST', route, 202, { retryFingerprint:preview.fingerprint })));
+  assert.ok(retries.every(job => job.status === 'pending'));
+  assert.deepEqual((await Promise.all([runInboundSpecificationJob(), runInboundSpecificationJob()])).sort(), [false,true]);
+  const refreshed = await request('GET', route, 200);
+  assert.equal(refreshed.preview.fingerprint, preview.fingerprint);
   if (bytes) {
     assert.ok(preview.lines[0].fields.material.evidence.some((item: { title: string; reviewRequired: boolean }) => item.title === 'spec.png' && item.reviewRequired));
     assert.equal(preview.rfqLines[0].material, 'Velvet');
@@ -188,6 +261,7 @@ test('automatic mail intake reuses OCR and survives duplicate adoption, failure,
   assert.equal(stored?.lines[0].pricingStatus, 'pending');
   assert.equal(String(stored?.dealId), dealId);
   assert.equal(await models.CustomerRfq.countDocuments({ customerId }), 1);
+  await request('POST', route, 409, { retryFingerprint:preview.fingerprint });
   assert.equal(await models.DevelopmentLetter.countDocuments({ customerId }), 0);
   assert.equal(await models.Quotation.countDocuments({ customerId }), 0);
   await request('GET', route, 404, undefined, colleagueHeaders);
@@ -196,4 +270,11 @@ test('automatic mail intake reuses OCR and survives duplicate adoption, failure,
   assert.equal(converted.quotation.items[0].pricingStatus, 'pending');
   const quotes = await request('GET', `/accounts/${customerId}/deals/${dealId}/quotations`, 200);
   assert.ok(quotes.items.some((row: { id: string }) => row.id === converted.quotation.id));
+  mail.text += '\nBuyer changed the specifications.';
+  await mail.save();
+  const stale = await request('POST', route, 202, {});
+  assert.equal(stale.status, 'stale');
+  assert.equal(stale.rfqId, stored!.id);
+  assert.equal(stale.preview, undefined);
+  assert.equal(await models.CustomerRfq.countDocuments({ customerId }), 1);
 });

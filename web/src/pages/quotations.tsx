@@ -508,6 +508,10 @@ export function QuotationsPage(): React.JSX.Element {
 
   const convertRfq = async (rfq: RfqDto) => {
     try {
+      if (rfq.quotationId) {
+        loadQuotationToEditor(await apiGet<Quotation>(`/quotations/${rfq.quotationId}`));
+        return;
+      }
       const res = await apiPost<{ rfq: RfqDto; quotation: Quotation }>(`/workbench/rfqs/${rfq.id}/convert-quotation`, {});
       toast.success(`已转为报价单 ${res.quotation.quotationNo}`);
       await loadAll();
@@ -1068,7 +1072,7 @@ export function QuotationsPage(): React.JSX.Element {
                       <p className="text-[11px] text-muted-foreground">{r.customer?.company || r.customer?.name} · {r.destination || '未定目的地'}</p>
                     </div>
                     <Badge variant={r.evaluation.ready ? 'outline' : 'warning'} className="shrink-0 text-[10px]">
-                      {({ draft: '草稿', pending_costing: '待核算', ready: '可转报价', converted: '已转报价', cancelled: '已取消' } as Record<string, string>)[r.status] ?? r.status}
+                      {t(`rfq.status.${r.status}`)}
                     </Badge>
                   </div>
                   <p className="text-[11px] font-medium text-foreground/90">{r.evaluation.statusText}</p>
@@ -1093,7 +1097,7 @@ export function QuotationsPage(): React.JSX.Element {
                       <FileSpreadsheet className="h-3 w-3" />导核价表
                     </Button>
                     <Button size="sm" className="h-7 text-[11px]" onClick={() => void convertRfq(r)}>
-                      <Download className="h-3 w-3" />转报价单
+                      <Download className="h-3 w-3" />{t(r.quotationId ? 'rfq.openQuotation' : 'rfq.convertQuotation')}
                     </Button>
                     <Button
                       size="sm"
