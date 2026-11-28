@@ -51,7 +51,7 @@ interface MailItem {
   id: string; direction: 'inbound' | 'outbound'; customerId?: string;
   mailboxUserId?: string; mailboxAddress?: string;
   customerName?: string; prospectId?: string; prospectName?: string;
-  subject: string; from: string; fromName?: string; to: string[]; cc: string[];
+  subject: string; from: string; fromName?: string; to: string[]; cc: string[]; bcc?: string[];
   html: string; text: string; sentAt: string; read: boolean;
   status?: LetterStatus; scheduledAt?: string; nextAttemptAt?: string; error?: string; needsReview?: boolean;
   messageId?: string; inReplyTo?: string; channel?: string; attempts?: number;
@@ -582,6 +582,7 @@ export function MailPage(): React.JSX.Element {
                     <div className="min-w-0">
                       <p className="truncate text-[0.8125rem] font-medium">{mail.direction === 'inbound' ? (mail.fromName || mail.from) : `发件人：${mail.from}`}</p>
                       <p className="truncate text-[11px] text-muted-foreground">{formatDateTime(mail.sentAt)} · 收件人 {mail.to.join(', ') || '—'}{mail.cc.length > 0 ? ` · 抄送 ${mail.cc.join(', ')}` : ''}</p>
+                      {Boolean(mail.bcc?.length) && <p className="break-all text-xs text-muted-foreground">{t('mail.blindCopy')} · {mail.bcc?.join(', ')}</p>}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">

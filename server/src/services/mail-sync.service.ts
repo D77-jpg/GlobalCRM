@@ -6,6 +6,7 @@ import { Pop3Client, type Pop3Connection, type Pop3Options } from './pop3-client
 import { simpleParser, type AddressObject } from 'mailparser';
 import env from '../config/env';
 import { MailMessage, MailSyncState } from '../models/MailMessage';
+import { PersonalSentMessage } from '../models/PersonalSentMessage';
 import { Customer, DevelopmentLetter, Project, User } from '../models';
 import { Prospect } from '../models/Prospect';
 import { attachmentAllowed, mailError, normalizeSubject, safeMailHtml } from './mail-security';
@@ -342,6 +343,39 @@ export async function importMail(source: Buffer, account?: string, projectId?: s
   return completed;
 }
 
+async function importSentMail(source: Buffer, projectId: string, mailbox: NonNullable<MailboxSyncConfig['personal']>) {
+  if (source.length > env.IMAP_MAX_MESSAGE_SIZE) throw new Error('MAIL_TOO_LARGE');
+  const mail = await simpleParser(source, { skipImageLinks: true, skipTextToHtml: true, maxHtmlLengthToParse: env.IMAP_MAX_MESSAGE_SIZE });
+  const messageId = mail.messageId?.trim().slice(0, 998);
+  const scope = { projectId, mailAccountId: mailbox.mailAccountId };
+  if (messageId && await DevelopmentLetter.exists({ ...scope, messageId })) return;
+  const key = messageId || createHash('sha256').update(source).digest('hex');
+  const filter = { ...scope, dedupKey: createHash('sha256').update(key).digest('hex') };
+  if (await PersonalSentMessage.exists(filter)) return;
+  const to = [...new Set(addresses(mail.to))];
+  const customerId = (to.length === 1 ? await matchMailOwner(projectId, to[0], mailbox.userId) : null)?.customerId ?? null;
+  const references = (Array.isArray(mail.references) ? mail.references : mail.references ? [mail.references] : []).slice(-50);
+  const subject = (mail.subject || '').slice(0, 998);
+  const threadId = customerId
+    ? await findThread(customerId, subject, [...references, mail.inReplyTo || ''], to[0], projectId, mailbox.mailAccountId)
+    : randomUUID();
+  const html = safeMailHtml(mail.html || '');
+  try {
+    await PersonalSentMessage.updateOne(filter, { $setOnInsert: {
+      ...filter, mailboxUserId: mailbox.userId, customerId, threadId, messageId, inReplyTo: mail.inReplyTo,
+      subject, from: addresses(mail.from)[0] || mailbox.address, to, cc: [...new Set(addresses(mail.cc))],
+      bcc: [...new Set(addresses(mail.bcc))], html, text: mail.text || htmlToPlainText(html),
+      sentAt: mail.date && Number.isFinite(mail.date.getTime()) ? mail.date : new Date(),
+      attachments: mail.attachments.slice(0, 20).map(part => ({
+        name: path.basename((part.filename || 'attachment').replace(/\\/g, '/')).slice(0, 180),
+        mimeType: part.contentType, size: part.size,
+      })),
+    } }, { upsert: true, runValidators: true });
+  } catch (error) {
+    if ((error as { code?: number }).code !== 11000 || !await PersonalSentMessage.exists(filter)) throw error;
+  }
+}
+
 const syncing = new Set<string>();
 type ClientFactory = (options: ConstructorParameters<typeof ImapFlow>[0]) => ImapFlow;
 
@@ -356,6 +390,7 @@ interface MailboxSyncConfig {
   password?: string;
   mailbox: string;
   personal?: { mailAccountId: string; userId: string; address: string };
+  sent?: boolean;
 }
 
 export const personalMailboxKey = (config: Pick<PersonalImapConfig, 'projectId' | 'accountId' | 'username' | 'mailbox'> & { protocol?: 'imap' | 'pop3'; host?: string; port?: number }) => createHash('sha256')
@@ -367,12 +402,27 @@ export const personalMailboxKey = (config: Pick<PersonalImapConfig, 'projectId' 
 async function syncMailbox(config: MailboxSyncConfig, makeClient: ClientFactory): Promise<void> {
   if (syncing.has(config.syncId)) return;
   syncing.add(config.syncId);
-  const { key, projectId } = config;
+  const { projectId } = config;
+  let key = config.key;
+  let folder = config.mailbox;
   const token = randomUUID();
   let client: ImapFlow | undefined;
   let renew: NodeJS.Timeout | undefined;
   let leaseLost = false;
   try {
+    const openClient = (host: string, user: string, pass: string) => makeClient({ host, port: config.port, secure: config.secure,
+      doSTARTTLS: config.secure ? undefined : true, auth: { user, pass },
+      logger: false, connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 45000, disableAutoIdle: true });
+    if (config.sent) {
+      if (!config.personal || !config.host || !config.username || !config.password) return;
+      client = openClient(config.host, config.username, config.password);
+      client.on('error', () => { logger.warn('IMAP 已发送文件夹连接错误，下轮继续同步'); });
+      await client.connect();
+      const candidates = (await client.list()).filter(box => box.specialUse === '\\Sent');
+      if (candidates.length !== 1 || candidates[0].path === config.mailbox) return;
+      folder = candidates[0].path;
+      key = createHash('sha256').update(JSON.stringify(['sent', config.key, folder])).digest('hex');
+    }
     await MailSyncState.updateOne({ _id: key }, { $setOnInsert: { projectId, lastUid: 0 } }, { upsert: true });
     const state = await MailSyncState.findOneAndUpdate({ _id: key, $or: [{ leaseUntil: { $lt: new Date() } }, { leaseUntil: null }] },
       { $set: { leaseOwner: token, leaseUntil: new Date(Date.now() + 120000) } }, { new: true });
@@ -381,18 +431,17 @@ async function syncMailbox(config: MailboxSyncConfig, makeClient: ClientFactory)
       await MailSyncState.updateOne({ _id: key, leaseOwner: token }, { $set: { lastError: 'IMAP 配置不完整，请填写服务器、账号和密码' } });
       return;
     }
-    client = makeClient({ host: config.host, port: config.port, secure: config.secure,
-      doSTARTTLS: config.secure ? undefined : true,
-      auth: { user: config.username, pass: config.password }, logger: false,
-      connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 45000, disableAutoIdle: true });
-    client.on('error', () => { logger.warn('IMAP 连接错误，下轮继续同步'); });
+    if (!client) {
+      client = openClient(config.host, config.username, config.password);
+      client.on('error', () => { logger.warn('IMAP 连接错误，下轮继续同步'); });
+    }
     renew = setInterval(() => {
       void MailSyncState.updateOne({ _id: key, leaseOwner: token }, { $set: { leaseUntil: new Date(Date.now() + 120000) } })
         .then(r => { if (!r.matchedCount) { leaseLost = true; client?.close(); } })
         .catch(() => { leaseLost = true; client?.close(); });
     }, 30000);
-    await client.connect();
-    const lock = await client.getMailboxLock(config.mailbox, { readOnly: true });
+    if (!config.sent) await client.connect();
+    const lock = await client.getMailboxLock(folder, { readOnly: true });
     try {
       if (!client.mailbox) throw new Error('NO_MAILBOX');
       const validity = String(client.mailbox.uidValidity);
@@ -410,7 +459,11 @@ async function syncMailbox(config: MailboxSyncConfig, makeClient: ClientFactory)
           const meta = await client.fetchOne(uid, { size: true }, { uid: true });
           if (meta && (meta.size ?? Infinity) <= env.IMAP_MAX_MESSAGE_SIZE) {
             const data = await client.fetchOne(uid, { source: { start: 0, maxLength: env.IMAP_MAX_MESSAGE_SIZE + 1 } }, { uid: true });
-            if (data && data.source) await importMail(data.source, key, projectId, config.personal);
+            if (leaseLost) break;
+            if (data && data.source) {
+              if (config.sent && config.personal) await importSentMail(data.source, projectId, config.personal);
+              else await importMail(data.source, key, projectId, config.personal);
+            }
           } else if (meta) {
             await MailSyncState.updateOne({ _id: key, leaseOwner: token }, { $inc: { skipped: 1 } });
           }
@@ -522,7 +575,7 @@ export async function syncPopMailbox(config: PersonalImapConfig, makeClient: Pop
 
 async function syncPersonal(config: PersonalImapConfig, makeClient: ClientFactory): Promise<void> {
   if (config.protocol === 'pop3') { await syncPopMailbox(config); return; }
-  await syncMailbox({
+  const settings = {
     syncId: `account:${config.accountId}`,
     key: personalMailboxKey(config),
     projectId: config.projectId,
@@ -533,7 +586,9 @@ async function syncPersonal(config: PersonalImapConfig, makeClient: ClientFactor
     password: config.password,
     mailbox: config.mailbox,
     personal: { mailAccountId: config.accountId, userId: config.userId, address: config.mailboxAddress },
-  }, makeClient);
+  };
+  await syncMailbox(settings, makeClient);
+  await syncMailbox({ ...settings, syncId: `${settings.syncId}:sent`, sent: true }, makeClient);
 }
 
 export async function syncPersonalInbox(projectId: string, userId: string, clientFactory?: ClientFactory, popFactory?: Pop3ClientFactory): Promise<boolean> {

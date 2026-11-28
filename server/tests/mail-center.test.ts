@@ -1404,3 +1404,83 @@ test('P0-3 alternate email association is consistent for new and historical pers
   assert.equal(String((await mailModels.MailMessage.findById(historical.id))?.customerId), customerId);
   assert.equal((await mailModels.MailMessage.findById(shared.id))?.customerId, null);
 });
+
+test('P0-3 real IMAP Sent sync keeps a separate cursor and private, deduplicated history', async () => {
+  const { ImapFlow: ActualImapFlow } = await import('imapflow');
+  const { PersonalSentMessage } = await import('../src/models/PersonalSentMessage');
+  await PersonalSentMessage.init();
+  await models.UserMailAccount.updateOne({ _id: personalMailAccountId }, { $set: {
+    status: 'active', imapEnabled: true, imapProtocol: 'imap', imapVerificationStatus: 'verified',
+  } });
+  const native = await request('POST', '/letters', salesToken, { customerId, subject: 'Fictional CRM sent', content: '<p>Test</p>', requestKey: randomUUID() }, 201);
+  await models.DevelopmentLetter.updateOne({ _id: native.letter.id }, { $set: { mailAccountId: personalMailAccountId } });
+  const externalId = `<sent-fixture-${suffix}@example.test>`;
+  const messages = [native.letter.messageId, externalId].map(id => Buffer.from([
+    `From: ${personalMailbox}`, `To: ${email}`, 'Cc: copies@example.test', 'Bcc: hidden@example.test',
+    'Subject: Fictional sent archive', `Message-ID: ${id}`, 'Content-Type: text/plain; charset=utf-8', '', 'Fictional content.',
+  ].join('\r\n')));
+  let validity = 69;
+  let sentSources = 0;
+  const sockets = new Set<net.Socket>();
+  const protocol = net.createServer(socket => {
+    sockets.add(socket); socket.on('close', () => sockets.delete(socket));
+    socket.write('* OK [CAPABILITY IMAP4rev1 SPECIAL-USE] fixture ready\r\n');
+    let buffer = '';
+    let sent = false;
+    socket.on('data', chunk => {
+      buffer += chunk.toString();
+      for (let end = buffer.indexOf('\r\n'); end >= 0; end = buffer.indexOf('\r\n')) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const [tag] = line.split(' ');
+        if (/ CAPABILITY/i.test(line)) socket.write(`* CAPABILITY IMAP4rev1 SPECIAL-USE\r\n${tag} OK capabilities\r\n`);
+        else if (/ LIST /i.test(line)) socket.write(`* LIST (\\Sent) "/" "Sent"\r\n${tag} OK list\r\n`);
+        else if (/ (EXAMINE|SELECT) /i.test(line)) {
+          sent = /Sent/i.test(line);
+          socket.write(`* FLAGS (\\Seen)\r\n* ${sent ? 2 : 0} EXISTS\r\n* OK [UIDVALIDITY ${sent ? validity : 1}] valid\r\n* OK [UIDNEXT ${sent ? 3 : 1}] next\r\n${tag} OK [READ-ONLY] selected\r\n`);
+        } else if (/ SEARCH /i.test(line)) socket.write(`* SEARCH${sent ? ' 1 2' : ''}\r\n${tag} OK search\r\n`);
+        else if (/ FETCH /i.test(line)) {
+          const uid = Number(line.match(/FETCH (\d+)/i)?.[1]);
+          const source = messages[uid - 1];
+          if (/BODY/i.test(line)) {
+            sentSources++;
+            socket.write(Buffer.concat([Buffer.from(`* ${uid} FETCH (UID ${uid} BODY[]<0> {${source.length}}\r\n`), source, Buffer.from(`)\r\n${tag} OK fetched\r\n`)]));
+          } else socket.write(`* ${uid} FETCH (UID ${uid} RFC822.SIZE ${source.length})\r\n${tag} OK fetched\r\n`);
+        } else if (/ LOGOUT/i.test(line)) socket.end(`* BYE closing\r\n${tag} OK logout\r\n`);
+        else socket.write(`${tag} OK accepted\r\n`);
+      }
+    });
+  });
+  await new Promise<void>(resolve => protocol.listen(0, '127.0.0.1', resolve));
+  const factory = (options: ConstructorParameters<typeof ActualImapFlow>[0]) => new ActualImapFlow({
+    ...options, host: '127.0.0.1', port: (protocol.address() as net.AddressInfo).port, secure: false, doSTARTTLS: false, socketTimeout: 3000,
+  });
+  try {
+    assert.equal(await sync.syncPersonalInbox(projectId, salesId, factory), true);
+    assert.equal(sentSources, 2);
+    const archived = await PersonalSentMessage.findOne({ messageId: externalId });
+    assert.ok(archived);
+    assert.equal(String(archived.customerId), customerId);
+    assert.equal(await PersonalSentMessage.countDocuments({ messageId: native.letter.messageId }), 0);
+    await sync.syncPersonalInbox(projectId, salesId, factory);
+    assert.equal(sentSources, 2);
+    validity++;
+    await sync.syncPersonalInbox(projectId, salesId, factory);
+    assert.equal(sentSources, 4);
+    assert.equal(await PersonalSentMessage.countDocuments({ messageId: externalId }), 1);
+    assert.equal(await mailModels.MailMessage.countDocuments({ messageId: externalId }), 0);
+    const sent = await request('GET', '/mail?folder=sent&limit=100', salesToken);
+    const list = sent.items.find((row: { id: string }) => row.id === archived.id);
+    assert.equal(list.source, 'mailbox');
+    assert.ok(!list.bcc?.length);
+    const detail = await request('GET', `/mail/${archived.id}?direction=outbound`, salesToken);
+    assert.deepEqual(detail.mail.cc, ['copies@example.test']);
+    assert.deepEqual(detail.mail.bcc, ['hidden@example.test']);
+    for (const token of [otherToken, adminToken]) {
+      await request('GET', `/mail/${archived.id}?direction=outbound`, token, undefined, 404);
+    }
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>(resolve => protocol.close(() => resolve()));
+  }
+});
