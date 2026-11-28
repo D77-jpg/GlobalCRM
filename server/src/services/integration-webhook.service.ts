@@ -1,3 +1,4 @@
+import { trackBackgroundRun } from '../background/in-flight';
 import mongoose, { Types } from 'mongoose';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { IntegrationWebhook, IntegrationWebhookEvent, IntegrationWebhookAttempt } from '../models/IntegrationWebhook';
@@ -206,6 +207,6 @@ export async function tickWebhooks() {
 }
 export function startWebhookWorker() { if (timer)
     return; timer = setInterval(() => { if (!running)
-    running = tickWebhooks().catch(() => undefined).finally(() => { running = undefined; }); }, 1500); }
+    running = trackBackgroundRun(() => tickWebhooks()).catch(() => undefined).finally(() => { running = undefined; }); }, 1500); }
 export function stopWebhookWorker() { if (timer)
     clearInterval(timer); timer = undefined; }

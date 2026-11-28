@@ -7,8 +7,8 @@
  */
 import { Router } from 'express';
 import { rateLimit } from 'express-rate-limit';
-import { Types } from 'mongoose';
-import { Customer, DevelopmentLetter, Project } from '../models';
+import { Project } from '../models';
+import { asyncHandler } from '../utils/asyncHandler';
 import { parseUnsubscribeToken, suppressEmail } from '../services/mail-compliance.service';
 import { runWithTenant } from '../models/tenant-context';
 
@@ -23,9 +23,9 @@ async function applyUnsubscribe(token: string): Promise<{ email: string; project
   const target = parseUnsubscribeToken(token);
   if (!target) return null;
   const project = await Project.findById(target.projectId).select('organizationId').lean();
-  if (!project) return null;
+  if (!project?.organizationId) return null;
   return runWithTenant({
-    organizationId: project.organizationId ? String(project.organizationId) : undefined,
+    organizationId: String(project.organizationId),
     bypass: false,
     source: 'public-unsubscribe',
   }, async () => {
@@ -37,17 +37,6 @@ async function applyUnsubscribe(token: string): Promise<{ email: string; project
       note: 'One-click unsubscribe',
       global: true,
     });
-    const projectId = new Types.ObjectId(target.projectId);
-    await Promise.all([
-      Customer.updateOne(
-        { projectId, email: target.email },
-        { $set: { outreachAbandonedAt: new Date(), nextFollowUpAt: null } },
-      ),
-      DevelopmentLetter.updateMany(
-        { projectId, recipientEmail: target.email, status: { $in: ['queued', 'scheduled', 'retrying'] } },
-        { $set: { status: 'cancelled', error: '收件人已退订，取消待发送邮件' } },
-      ),
-    ]);
     return target;
   });
 }
@@ -58,7 +47,12 @@ function page(title: string, body: string): string {
     + `<h1 style="font-size:1.35rem">${escapeHtml(title)}</h1>${body}</body></html>`;
 }
 
-router.get('/:token', limiter, async (req, res) => {
+router.use((_req, res, next) => {
+  res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' });
+  next();
+});
+
+router.get('/:token', limiter, (req, res) => {
   const target = parseUnsubscribeToken(req.params.token);
   if (!target) {
     res.status(404).type('html').send(page('Unsubscribe link is invalid', '<p>This link is invalid or has expired. Please contact the sender directly.</p>'));
@@ -72,7 +66,7 @@ router.get('/:token', limiter, async (req, res) => {
   ));
 });
 
-router.post('/:token', limiter, async (req, res) => {
+router.post('/:token', limiter, asyncHandler(async (req, res) => {
   const target = await applyUnsubscribe(req.params.token);
   if (!target) {
     res.status(404).type('text').send('Invalid unsubscribe link');
@@ -82,6 +76,6 @@ router.post('/:token', limiter, async (req, res) => {
     'You have been unsubscribed',
     `<p><strong>${escapeHtml(target.email)}</strong> has been added to the global do-not-contact list.</p>`,
   ));
-});
+}));
 
 export default router;

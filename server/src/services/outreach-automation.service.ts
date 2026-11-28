@@ -1,3 +1,4 @@
+import { trackBackgroundRun } from '../background/in-flight';
 import { Types } from 'mongoose';
 import { AgentTask } from '../models/AgentTask';
 import { AgentKnowledge } from '../models/AgentKnowledge';
@@ -4736,7 +4737,7 @@ let timer: NodeJS.Timeout | undefined;
 export function startOutreachAutomationWorker(): void {
   if (timer || process.env.NODE_ENV === 'test' || process.env.NODE_TEST_CONTEXT) return;
   timer = setInterval(() => {
-    void tickOutreachAutomation().catch((error) => {
+    void trackBackgroundRun(() => tickOutreachAutomation()).catch((error) => {
       logger.warn('自动开发 worker 失败', error instanceof Error ? error.message : String(error));
     });
   }, TICK_MS);

@@ -1,3 +1,5 @@
+import { resolveMailEndpoint } from './mail-egress';
+import { isDraining } from './runtime-state';
 import { createHash, randomUUID } from 'node:crypto';
 import { Types } from 'mongoose';
 import path from 'node:path';
@@ -375,6 +377,8 @@ async function importSentMail(source: Buffer, projectId: string, mailbox: NonNul
 }
 
 const syncing = new Set<string>();
+const defaultImapClient: ClientFactory = options => new ImapFlow(options);
+
 type ClientFactory = (options: ConstructorParameters<typeof ImapFlow>[0]) => ImapFlow;
 
 interface MailboxSyncConfig {
@@ -408,12 +412,16 @@ async function syncMailbox(config: MailboxSyncConfig, makeClient: ClientFactory)
   let renew: NodeJS.Timeout | undefined;
   let leaseLost = false;
   try {
-    const openClient = (host: string, user: string, pass: string) => makeClient({ host, port: config.port, secure: config.secure,
+    const openClient = async (host: string, user: string, pass: string) => {
+      const endpoint = config.personal && makeClient === defaultImapClient
+        ? await resolveMailEndpoint('imap', host, config.port) : { host };
+      return makeClient({ ...endpoint, port: config.port, secure: config.secure,
       doSTARTTLS: config.secure ? undefined : true, auth: { user, pass },
       logger: false, connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 45000, disableAutoIdle: true });
+    };
     if (config.sent) {
       if (!config.personal || !config.host || !config.username || !config.password) return;
-      client = openClient(config.host, config.username, config.password);
+      client = await openClient(config.host, config.username, config.password);
       client.on('error', () => { logger.warn('IMAP 已发送文件夹连接错误，下轮继续同步'); });
       await client.connect();
       const candidates = (await client.list()).filter(box => box.specialUse === '\\Sent');
@@ -430,7 +438,7 @@ async function syncMailbox(config: MailboxSyncConfig, makeClient: ClientFactory)
       return;
     }
     if (!client) {
-      client = openClient(config.host, config.username, config.password);
+      client = await openClient(config.host, config.username, config.password);
       client.on('error', () => { logger.warn('IMAP 连接错误，下轮继续同步'); });
     }
     renew = setInterval(() => {
@@ -452,7 +460,7 @@ async function syncMailbox(config: MailboxSyncConfig, makeClient: ClientFactory)
       const failed = new Set(oldFailed);
       let cursor = lastUid;
       for (const uid of uids) {
-        if (leaseLost) break;
+        if (leaseLost || isDraining()) break;
         try {
           const meta = await client.fetchOne(uid, { size: true }, { uid: true });
           if (meta && (meta.size ?? Infinity) <= env.IMAP_MAX_MESSAGE_SIZE) {
@@ -505,7 +513,9 @@ async function syncProject(projectId: string, makeClient: ClientFactory): Promis
 
 export type Pop3ClientFactory = (options: Pop3Options) => Pop3Connection;
 
-export async function syncPopMailbox(config: PersonalImapConfig, makeClient: Pop3ClientFactory = options => new Pop3Client(options)): Promise<void> {
+const defaultPop3Client: Pop3ClientFactory = options => new Pop3Client(options);
+
+export async function syncPopMailbox(config: PersonalImapConfig, makeClient = defaultPop3Client): Promise<void> {
   const syncId = `account:${config.accountId}`;
   if (syncing.has(syncId)) return;
   syncing.add(syncId);
@@ -519,7 +529,9 @@ export async function syncPopMailbox(config: PersonalImapConfig, makeClient: Pop
     const state = await MailSyncState.findOneAndUpdate({ _id: key, $or: [{ leaseUntil: { $lt: new Date() } }, { leaseUntil: null }] },
       { $set: { leaseOwner: token, leaseUntil: new Date(Date.now() + 120000) } }, { new: true });
     if (!state) return;
-    client = makeClient({ host: config.host, port: config.port, secure: config.secure,
+    const endpoint = makeClient === defaultPop3Client
+      ? await resolveMailEndpoint('pop3', config.host, config.port) : { host: config.host };
+    client = makeClient({ ...endpoint, port: config.port, secure: config.secure,
       username: config.username, password: config.password, maxMessageSize: env.IMAP_MAX_MESSAGE_SIZE });
     renew = setInterval(() => {
       void MailSyncState.updateOne({ _id: key, leaseOwner: token }, { $set: { leaseUntil: new Date(Date.now() + 120000) } })
@@ -537,7 +549,7 @@ export async function syncPopMailbox(config: PersonalImapConfig, makeClient: Pop
     const candidates = [...pending.filter(message => !failed.has(uidHash(message.uid))).reverse().slice(0, 80),
       ...pending.filter(message => failed.has(uidHash(message.uid))).slice(0, 20)];
     for (const message of candidates) {
-      if (leaseLost) break;
+      if (leaseLost || isDraining()) break;
       try {
         if (message.size > env.IMAP_MAX_MESSAGE_SIZE) {
           await MailSyncState.updateOne({ _id: key, leaseOwner: token }, { $inc: { skipped: 1 } });
@@ -586,24 +598,25 @@ async function syncPersonal(config: PersonalImapConfig, makeClient: ClientFactor
     personal: { mailAccountId: config.accountId, userId: config.userId, address: config.mailboxAddress },
   };
   await syncMailbox(settings, makeClient);
-  await syncMailbox({ ...settings, syncId: `${settings.syncId}:sent`, sent: true }, makeClient);
+  if (!isDraining()) await syncMailbox({ ...settings, syncId: `${settings.syncId}:sent`, sent: true }, makeClient);
 }
 
 export async function syncPersonalInbox(projectId: string, userId: string, clientFactory?: ClientFactory, popFactory?: Pop3ClientFactory): Promise<boolean> {
   const config = await getPersonalImapConfig(projectId, userId);
   if (!config) return false;
   if (config.protocol === 'pop3') await syncPopMailbox(config, popFactory);
-  else await syncPersonal(config, clientFactory ?? (options => new ImapFlow(options)));
+  else await syncPersonal(config, clientFactory ?? defaultImapClient);
   return true;
 }
 
 /** 无 projectId 时同步所有启用项目；传入 projectId 时只同步当前空间。 */
 export async function syncInbox(projectIdOrClient?: string | ClientFactory, clientFactory?: ClientFactory): Promise<void> {
-  const makeClient = typeof projectIdOrClient === 'function' ? projectIdOrClient : clientFactory ?? (options => new ImapFlow(options));
+  const makeClient = typeof projectIdOrClient === 'function' ? projectIdOrClient : clientFactory ?? defaultImapClient;
   const requestedId = typeof projectIdOrClient === 'string' ? projectIdOrClient : undefined;
   const pending = await MailMessage.find({ pendingCompliance: { $exists: true }, ...(requestedId ? { projectId: requestedId } : {}) })
     .sort({ _id: 1 }).limit(50).select('projectId +pendingCompliance');
   for (const message of pending) {
+    if (isDraining()) return;
     try { await finishInboundCompliance(message); }
     catch { logger.warn('来信合规处理尚未完成，下轮重试'); }
   }
@@ -614,6 +627,12 @@ export async function syncInbox(projectIdOrClient?: string | ClientFactory, clie
     return;
   }
   const projects = await Project.find({ status: 'active' }).select('_id');
-  for (const project of projects) await syncProject(String(project._id), makeClient);
-  for (const account of await listPersonalImapConfigs()) await syncPersonal(account, makeClient);
+  for (const project of projects) {
+    if (isDraining()) return;
+    await syncProject(String(project._id), makeClient);
+  }
+  for (const account of await listPersonalImapConfigs()) {
+    if (isDraining()) return;
+    await syncPersonal(account, makeClient);
+  }
 }

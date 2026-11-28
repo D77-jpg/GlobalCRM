@@ -52,7 +52,10 @@ before(async () => {
   ({ User, hashPassword } = await import('../src/models'));
   memory = await MongoMemoryServer.create();
   await mongoose.connect(memory.getUri('d_cookie_fictional'));
+  const { ensureDefaultOrganization } = await import('../src/services/organization.service');
+  const organization = await ensureDefaultOrganization();
   await User.create({
+    organizationId: organization._id,
     username: 'cookie-user',
     passwordHash: await hashPassword('Strong-Passw0rd!'),
     displayName: 'Cookie User',

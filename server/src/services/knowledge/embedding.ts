@@ -31,7 +31,7 @@ export interface SemanticAdapter {run(command:Record<string,unknown>,identity:In
 function configuration(){
  const python=process.env.KNOWLEDGE_EMBEDDING_PYTHON||process.env.KNOWLEDGE_PYTHON;
  if(!python||!process.env.KNOWLEDGE_MODEL_DIR||!process.env.KNOWLEDGE_INDEX_DIR)throw new IndexError('runtime_unavailable','本地语义环境未配置，请管理员安装固定组件');
- const env:NodeJS.ProcessEnv={PYTHONIOENCODING:'utf-8',PYTHONUTF8:'1',PYTHONDONTWRITEBYTECODE:'1',HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1',OMP_NUM_THREADS:'4',OPENBLAS_NUM_THREADS:'4',KNOWLEDGE_RERANKER_DIR:process.env.KNOWLEDGE_RERANKER_DIR,KNOWLEDGE_MODEL_DIR:process.env.KNOWLEDGE_MODEL_DIR,KNOWLEDGE_INDEX_DIR:process.env.KNOWLEDGE_INDEX_DIR};
+ const env:NodeJS.ProcessEnv={PYTHONIOENCODING:'utf-8',PYTHONUTF8:'1',PYTHONDONTWRITEBYTECODE:'1',HF_HUB_OFFLINE:'1',TRANSFORMERS_OFFLINE:'1',OMP_NUM_THREADS:'1',OPENBLAS_NUM_THREADS:'1',KNOWLEDGE_RERANKER_DIR:process.env.KNOWLEDGE_RERANKER_DIR,KNOWLEDGE_MODEL_DIR:process.env.KNOWLEDGE_MODEL_DIR,KNOWLEDGE_INDEX_DIR:process.env.KNOWLEDGE_INDEX_DIR};
  for(const key of ['SystemRoot','WINDIR','TEMP','TMP','PATH'])if(process.env[key])env[key]=process.env[key];
  return {key:sha(JSON.stringify([python,env])),python,script:join(root,'runtime.py'),env};
 }

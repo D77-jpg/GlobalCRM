@@ -1,3 +1,4 @@
+import { isDraining } from './runtime-state';
 import {hasProtectedCustomerMail} from './agent/mail-thread-analysis.service';
 import {recordAgentSendReceipt} from './agent/automation.service';
 import { randomUUID } from 'node:crypto';
@@ -181,14 +182,6 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
     });
     return;
   }
-  const suppression = await isEmailSuppressed(String(job.projectId), [job.recipientEmail, ...(job.cc ?? []), ...(job.bcc ?? [])]);
-  if (suppression) {
-    await DevelopmentLetter.updateOne({ _id: job._id, status: 'sending' }, {
-      $set: { status: 'cancelled', cancelOrigin: 'rule_stop', error: `收件人已进入不再发送名单（${suppression.reason}），已阻止投递` },
-      $push: { history: { at: new Date(), status: 'cancelled', error: '收件人已退订或被标记为退信/投诉' } },
-    });
-    return;
-  }
   if (job.automationCampaignId) {
     let checkResult: { reason: string; cancelOrigin: 'manual' | 'system_transient' | 'rule_stop' | 'permission' } | undefined;
     try {
@@ -253,6 +246,14 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
       const deliveryAttachments = inlined.inlineAttachments.length
         ? [...attachments, ...inlined.inlineAttachments]
         : attachments;
+      const suppression = await isEmailSuppressed(String(job.projectId), [job.recipientEmail, ...(job.cc ?? []), ...(job.bcc ?? [])]);
+      if (suppression) {
+        await DevelopmentLetter.updateOne({ _id: job._id, status: 'sending' }, {
+          $set: { status: 'cancelled', cancelOrigin: 'rule_stop', error: `收件人已进入不再发送名单（${suppression.reason}），已阻止投递` },
+          $push: { history: { at: new Date(), status: 'cancelled', error: '收件人已退订或被标记为退信/投诉' } },
+        });
+        return;
+      }
       result = await deliver({ projectId: String(job.projectId), mailAccountId: accountId, senderUserId, from: job.senderAddress,
         to: job.recipientEmail, toName: job.recipientName, subject: deliverySubject,
         ...(isGroupReply ? { cc: job.cc, bcc: job.bcc } : {}),
@@ -306,7 +307,7 @@ export async function runMailQueue(): Promise<void> {
       $set: { status: 'failed', needsReview: true, error: '发送期间服务中断，投递结果未知；请核实，系统不会自动重发' },
       $push: { history: { at: new Date(), status: 'failed', error: '投递结果待核实' } },
     });
-    for (let i = 0; i < 10; i++) await processMailJob();
+    for (let i = 0; i < 10 && !isDraining(); i++) await processMailJob();
     const pending = await DevelopmentLetter.find({ effectsPending: true, status: { $in: ['sent', 'opened'] } }).limit(100).select('_id');
     for (const job of pending) await reconcile(String(job._id));
   } catch {

@@ -1,4 +1,5 @@
-import { startBackgroundJobs, stopBackgroundJobs } from './background/runtime';
+import { BACKGROUND_DRAIN_TIMEOUT_MS } from './background/in-flight';
+import { finishBackgroundJobs, startBackgroundJobs, stopBackgroundJobs } from './background/runtime';
 /**
  * 服务启动入口
  * ------------------------------------------------------------------
@@ -70,26 +71,24 @@ function registerShutdown(server: http.Server): void {
     if (shuttingDown) return;
     shuttingDown = true;
     beginShutdown();
-    stopBackgroundJobs();
-    logger.info(`收到 ${signal}，开始优雅停机...`);
-
-    // 给正在处理的请求 10 秒收尾时间
+    logger.info(`收到 ${signal}，开始优雅停机`);
     const forceTimer = setTimeout(() => {
-      logger.error('停机超时（10s），强制退出');
+      logger.error('API 停机超过期限');
       process.exit(1);
-    }, 10_000);
+    }, BACKGROUND_DRAIN_TIMEOUT_MS);
     forceTimer.unref();
-
-    server.close(async () => {
-      try {
-        await disconnectDatabase();
-        logger.info('已安全退出');
-        process.exit(0);
-      } catch (error) {
-        logger.error('关闭数据库连接失败', error instanceof Error ? error.message : String(error));
-        process.exit(1);
-      }
-    });
+    try {
+      stopBackgroundJobs();
+      await new Promise<void>(resolve => { server.close(() => resolve()); });
+      await finishBackgroundJobs();
+      await disconnectDatabase();
+      clearTimeout(forceTimer);
+      logger.info('已安全退出');
+      process.exit(0);
+    } catch {
+      logger.error('API 停机失败');
+      process.exit(1);
+    }
   };
 
   process.on('SIGINT', () => void shutdown('SIGINT'));

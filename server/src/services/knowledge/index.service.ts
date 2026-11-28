@@ -1,3 +1,4 @@
+import { trackBackgroundRun } from '../../background/in-flight';
 import {randomUUID} from 'node:crypto';
 import mongoose,{Types,type HydratedDocument} from 'mongoose';
 import {AgentKnowledge,type KnowledgeRevision} from '../../models/AgentKnowledge';
@@ -346,7 +347,7 @@ let timer:NodeJS.Timeout|undefined,busy=false,cursor='';
 export function startKnowledgeIndexWorker(){
  if(timer||process.env.NODE_ENV==='test'||process.env.NODE_TEST_CONTEXT)return;
  timer=setInterval(()=>{if(busy||mongoose.connection.readyState!==1)return;busy=true;
-  void (async()=>{
+  void trackBackgroundRun(async()=>{
    const states=await State.find({enabled:true,...(cursor?{_id:{$gt:cursor}}:{})}).sort({_id:1}).limit(5);
    cursor=states.at(-1)?.id??'';
    for(const state of states){
@@ -362,7 +363,7 @@ export function startKnowledgeIndexWorker(){
     }
    }
    await processKnowledgeIndex();
-  })().catch(()=>undefined).finally(()=>{busy=false;});
+  }).catch(()=>undefined).finally(()=>{busy=false;});
  },3000);timer.unref();
 }
 

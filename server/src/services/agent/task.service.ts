@@ -1,3 +1,4 @@
+import { trackBackgroundRun } from '../../background/in-flight';
 import {ensureCustomerResearch,type CustomerResearchOptions} from '../website/customer-research';
 import {taskContextStamp} from './task-context';
 import {taskEvidenceWorkflow,workflowLabels,workflowHash} from './evidence-workflow';
@@ -363,7 +364,7 @@ let worker: ReturnType<typeof setInterval>|undefined;
 let busy=false;
 export function startAgentTaskWorker() {
  if(worker || process.env.NODE_ENV==='test' || process.env.NODE_TEST_CONTEXT) return;
- worker=setInterval(()=>{ if(busy || mongoose.connection.readyState!==1 || modelCircuitState().open)return; busy=true; void observeAgentEvents().then(()=>materializeAgentBatches()).then(()=>processAgentTask()).catch(()=>undefined).finally(()=>{busy=false;}); },2000);
+ worker=setInterval(()=>{ if(busy || mongoose.connection.readyState!==1 || modelCircuitState().open)return; busy=true; void trackBackgroundRun(() => observeAgentEvents().then(()=>materializeAgentBatches()).then(()=>processAgentTask())).catch(()=>undefined).finally(()=>{busy=false;}); },2000);
  worker.unref();
 }
 

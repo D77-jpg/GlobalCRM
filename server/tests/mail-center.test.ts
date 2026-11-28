@@ -84,19 +84,22 @@ before(async () => {
   config = (await import('../src/config/env')).default as unknown as Record<string, unknown>;
   const projectService = await import('../src/services/project.service');
   await projectService.bootstrapProjects();
-  projectId = String((await models.Project.findOne({ slug: 'genesis-bags' }))!._id);
+  const fixtureProject = await models.Project.findOne({ slug: 'genesis-bags' });
+  assert.ok(fixtureProject?.organizationId);
+  const organizationId = fixtureProject.organizationId;
+  projectId = String(fixtureProject._id);
   ironhueProjectId = String((await models.Project.findOne({ slug: 'ironhue' }))!._id);
   await Promise.all([models.Project.init(), models.Customer.init(), models.DevelopmentLetter.init(), mailModels.MailMessage.init(), mailModels.MailSyncState.init(), models.User.init(),
     models.UserMailAccount.init(), models.MailQuotaBucket.init(), models.MailAccountAudit.init()]);
   const auth = await import('../src/services/auth.service');
   for (const role of ['admin', 'sales', 'other']) {
-    const user = await models.User.create({ username: `${role}${suffix}`, passwordHash: await models.hashPassword('fixture-password'), role: role === 'admin' ? 'admin' : 'user', status: 'active', projectIds: [projectId], defaultProjectId: projectId });
+    const user = await models.User.create({ organizationId, username: `${role}${suffix}`, passwordHash: await models.hashPassword('fixture-password'), role: role === 'admin' ? 'admin' : 'user', status: 'active', projectIds: [projectId], defaultProjectId: projectId });
     const result = await auth.login(user.username, 'fixture-password');
     if (role === 'admin') { adminToken = result.token; adminId = String(user._id); }
     if (role === 'sales') { salesToken = result.token; salesId = String(user._id); }
     if (role === 'other') { otherToken = result.token; otherId = String(user._id); }
   }
-  const ironSales = await models.User.create({ username: `iron${suffix}`, passwordHash: await models.hashPassword('fixture-password'), role: 'user', status: 'active', projectIds: [ironhueProjectId], defaultProjectId: ironhueProjectId });
+  const ironSales = await models.User.create({ organizationId, username: `iron${suffix}`, passwordHash: await models.hashPassword('fixture-password'), role: 'user', status: 'active', projectIds: [ironhueProjectId], defaultProjectId: ironhueProjectId });
   ironSalesId = String(ironSales._id);
   ironSalesToken = (await auth.login(ironSales.username, 'fixture-password')).token;
   const app = (await import('../src/app')).createApp();
@@ -931,7 +934,10 @@ test('79 SMTP accepts the same mailbox password and POP3 verification authentica
   const mailer = localRequire('nodemailer');
   const { Pop3Client } = localRequire('../src/services/pop3-client.ts');
   let smtpVerified = 0, popVerified = 0, popListed = 0, retrieved = 0;
-  const mocks = [mock.method(mailer, 'createTransport', (options: any) => {
+  const dns = localRequire('node:dns/promises');
+  const mocks = [mock.method(dns, 'lookup', async () => [{ address: '1.1.1.1', family: 4 }]),
+    mock.method(mailer, 'createTransport', (options: any) => {
+    assert.equal(options.host, '1.1.1.1'); assert.equal(options.tls.servername, 'smtp.example.com');
     assert.equal(options.port, 25); assert.equal(options.secure, false); assert.equal(options.requireTLS, false);
     assert.equal(options.auth.pass, 'fixture-authorization-code');
     return { async verify() { smtpVerified++; }, close() {} };

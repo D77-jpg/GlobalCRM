@@ -1,3 +1,4 @@
+import { trackBackgroundRun } from '../../background/in-flight';
 import {randomUUID} from 'node:crypto';
 import { Types } from 'mongoose';
 import { createLogger } from '../../config/logger';
@@ -340,7 +341,8 @@ export async function startProspecting(actor: AuthUser, input: { profileId?:stri
     settings:{enrichLimit:input.enrichLimit??selected.enrichLimit,hunterLimit:selected.hunterLimit,minScore:selected.minScore,llmScoring:selected.llmScoring},
   });
   const actorSnapshot = { ...actor };
-  void executeRun(String(run._id), actorSnapshot);
+  void trackBackgroundRun(() => executeRun(String(run._id), actorSnapshot))
+    .catch(() => logger.warn('获客任务的最终状态写入失败'));
   return toRun(run.toObject() as unknown as Record<string, unknown>);
 }
 

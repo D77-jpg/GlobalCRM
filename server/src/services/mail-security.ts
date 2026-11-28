@@ -73,6 +73,8 @@ export function attachmentAllowed(name: string, mime: string, data: Buffer, limi
 // Only allow a fixed vocabulary to reach persistence, APIs or logs.
 export function mailError(error: unknown, protocol: 'SMTP' | 'IMAP' | 'POP3'): string {
   const e = error as { code?: string; authenticationFailed?: boolean };
+  if (e?.code === 'MAIL_EGRESS_DNS') return `${protocol} 服务器域名暂时无法解析`;
+  if (e?.code === 'MAIL_EGRESS_BLOCKED') return `${protocol} 需要可解析的公网地址及标准邮件端口`;
   if (e?.code === 'POP3_UIDL_UNSUPPORTED') return 'POP3 服务器不支持 UIDL，无法可靠地去重同步';
   if (e?.code === 'POP3_RESPONSE_TOO_LARGE') return 'POP3 响应或邮件过大，已停止本轮同步';
   if (e?.code === 'EAUTH' || e?.authenticationFailed) return `${protocol} 身份验证失败，请检查账号和邮箱密码／授权码`;

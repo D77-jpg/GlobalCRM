@@ -1,3 +1,4 @@
+import { trackBackgroundRun } from '../../background/in-flight';
 import { createLogger } from '../../config/logger';
 import { Project } from '../../models/Project';
 import { ProspectingConfig } from '../../models/ProspectingConfig';
@@ -67,7 +68,7 @@ export async function tickProspectingScheduler(now = new Date()): Promise<void> 
 export function startProspectingScheduler(): void {
   if (timer) return;
   timer = setInterval(() => {
-    void tickProspectingScheduler().catch((error) => logger.warn('调度检查失败', error instanceof Error ? error.message : String(error)));
+    void trackBackgroundRun(() => tickProspectingScheduler()).catch((error) => logger.warn('调度检查失败', error instanceof Error ? error.message : String(error)));
   }, 60_000);
   timer.unref?.();
 }

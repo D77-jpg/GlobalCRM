@@ -133,6 +133,7 @@ export default requireAuth;
 export const requireProject: RequestHandler = async (req, res, next) => {
   try {
     if (!req.user) throw ApiError.unauthorized();
+    if (!req.user.organizationId) throw ApiError.forbidden('账号缺少组织归属，请联系管理员');
     const current = await User.findById(req.user.id).select('role projectIds defaultProjectId organizationId');
     if (!current) throw ApiError.unauthorized();
 

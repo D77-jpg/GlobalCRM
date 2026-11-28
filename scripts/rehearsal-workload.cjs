@@ -203,8 +203,12 @@ async function run(scheduledSeconds) {
       if (errors.length) throw new AggregateError(errors, errors.map(error => error.message).join(' | '));
     }
     const unseen = await request('GET', '/globalsite-inquiries/notifications', 200);
-    const noticeIds = unseen.items.map(item => item.id);
-    assert.equal(receipts.inquiries.filter(row => noticeIds.includes(row.inquiryId)).length, receipts.inquiries.length);
+    assert.ok(unseen.count >= receipts.inquiries.length, 'unread inquiry count must include this batch');
+    // The top-bar preview holds twenty rows, including other concurrent batches.
+    for (const row of receipts.inquiries) {
+      const inbox = await request('GET', `/globalsite-inquiries?customerId=${row.customerId}`, 200);
+      assert.equal(inbox.items.filter(item => item.id === row.inquiryId && item.read === false).length, 1);
+    }
     console.log(JSON.stringify({
       runId, scheduledAt, scheduledEpochMs: Date.parse(scheduledAt),
       customers: receipts.customers.length, inquiries: receipts.inquiries.length, mail: receipts.mail.length,

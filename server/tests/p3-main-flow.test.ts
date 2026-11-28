@@ -75,12 +75,16 @@ before(async () => {
     limits: { users: 5, projects: 2, monthlyEmails: 5000, monthlyAiTokens: 1_000_000, storageBytes: 5 * 1024 ** 3 },
     subscriptionStatus: 'active',
   });
+  const { ensureDefaultOrganization } = await import('../src/services/organization.service');
+  const organization = await ensureDefaultOrganization();
   const project = await models.Project.create({
+    organizationId: organization._id,
     organizationId: org._id, name: 'P3 E2E Project', slug: 'p3-e2e-project', code: 'P3E2E',
     companyName: 'P3 E2E Trading', mailProfileKey: 'default',
   });
   projectId = String(project._id);
   await models.User.create({
+    organizationId: organization._id,
     username: 'p3-e2e-admin', passwordHash: await hashPassword('P3-E2E-Str0ng-Pass!'), displayName: 'P3 E2E Admin',
     role: 'admin', organizationId: org._id, projectIds: [project._id], defaultProjectId: project._id,
   });

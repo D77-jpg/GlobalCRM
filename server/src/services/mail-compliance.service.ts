@@ -162,7 +162,7 @@ export async function suppressEmail(input: {
       ),
       DevelopmentLetter.updateMany(
         { projectId: pid, recipientEmail: email, status: { $in: ['queued', 'scheduled', 'retrying'] } },
-        { $set: { status: 'cancelled', error: `收件人已进入不再发送名单（${input.reason}），取消待发送邮件` } },
+        { $set: { status: 'cancelled', cancelOrigin: 'rule_stop', error: `收件人已进入不再发送名单（${input.reason}），取消待发送邮件` } },
       ),
     ]);
   }

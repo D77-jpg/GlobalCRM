@@ -10,8 +10,10 @@ import mongoose from 'mongoose';
 import env from './config/env';
 import { connectDatabase, disconnectDatabase } from './config/db';
 import { createLogger } from './config/logger';
+import { beginShutdown, isDraining } from './services/runtime-state';
+import { BACKGROUND_DRAIN_TIMEOUT_MS } from './background/in-flight';
 import { assertMigrationsApplied } from './migrations';
-import { startBackgroundJobs, stopBackgroundJobs } from './background/runtime';
+import { finishBackgroundJobs, startBackgroundJobs, stopBackgroundJobs } from './background/runtime';
 
 const logger = createLogger('worker-bootstrap');
 
@@ -22,9 +24,9 @@ async function main(): Promise<void> {
 
   const health = http.createServer((req, res) => {
     if (req.url === '/health') {
-      const ok = mongoose.connection.readyState === 1;
+      const ok = !isDraining() && mongoose.connection.readyState === 1;
       res.writeHead(ok ? 200 : 503, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ success: ok, data: { worker: true, database: ok ? 'connected' : 'disconnected', pid: process.pid, uptime: process.uptime() } }));
+      res.end(JSON.stringify({ success: ok, data: { worker: true, database: mongoose.connection.readyState === 1 ? 'connected' : 'disconnected', draining: isDraining(), pid: process.pid, uptime: process.uptime() } }));
       return;
     }
     res.writeHead(404).end();
@@ -37,13 +39,24 @@ async function main(): Promise<void> {
   const shutdown = async (signal: string): Promise<void> => {
     if (shuttingDown) return;
     shuttingDown = true;
-    logger.info(`Worker 收到 ${signal}，开始停机...`);
-    stopBackgroundJobs();
-    health.close(async () => {
+    beginShutdown();
+    logger.info(`Worker 收到 ${signal}，开始排空`);
+    const deadline = setTimeout(() => {
+      logger.error('Worker 排空超过停机期限');
+      process.exit(1);
+    }, BACKGROUND_DRAIN_TIMEOUT_MS);
+    deadline.unref();
+    try {
+      stopBackgroundJobs();
+      await new Promise<void>(resolve => { health.close(() => resolve()); });
+      await finishBackgroundJobs();
       await disconnectDatabase();
+      clearTimeout(deadline);
       process.exit(0);
-    });
-    setTimeout(() => process.exit(1), 10_000).unref();
+    } catch {
+      logger.error('Worker 停机失败');
+      process.exit(1);
+    }
   };
   process.on('SIGINT', () => void shutdown('SIGINT'));
   process.on('SIGTERM', () => void shutdown('SIGTERM'));

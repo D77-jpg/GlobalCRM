@@ -9,6 +9,8 @@ export interface ProjectMailConfig {
   smtp: {
     /** 旧版配置在启动时已做完整性判定；也用于测试中阻止意外连接真实邮箱。 */
     configured?: boolean;
+    pinnedPersonal?: boolean;
+    servername?: string;
     host?: string;
     port: number;
     secure: boolean;

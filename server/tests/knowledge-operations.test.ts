@@ -168,8 +168,10 @@ test('S7 encrypted actual Mongo/raw/version snapshot restores only to empty isol
     try {
         await mongoose.connect(memory.getUri(source));
         const project = new Types.ObjectId(), user = new Types.ObjectId();
-        await Project.create({ _id: project, name: 'S7 FICTIONAL', slug: 's7-restore', code: 'S7', companyName: 'SYNTHETIC', mailProfileKey: 's7' });
-        await User.create({ _id: user, username: 's7-restore', displayName: 'S7', passwordHash: 'not-a-login', role: 'admin', projectIds: [project] });
+        const { ensureDefaultOrganization } = await import('../src/services/organization.service');
+        const org = await ensureDefaultOrganization();
+        await Project.create({ _id: project, organizationId: org._id, name: 'S7 FICTIONAL', slug: 's7-restore', code: 'S7', companyName: 'SYNTHETIC', mailProfileKey: 's7' });
+        await User.create({ _id: user, organizationId: org._id, username: 's7-restore', displayName: 'S7', passwordHash: 'not-a-login', role: 'admin', projectIds: [project] });
         const original = Buffer.from('# FICTIONAL velvet pouch\nSoft velvet drawstring bags for necklaces.\n'), { createHash } = await import('node:crypto');
         const rawHash = createHash('sha256').update(original).digest('hex');
         const blob = await KnowledgeBlob.create({ projectId: project, sha256: rawHash, data: original });
@@ -238,7 +240,7 @@ test('S7 encrypted actual Mongo/raw/version snapshot restores only to empty isol
         // A clean checkout has no .env. Supply ephemeral fixture secrets explicitly;
         // never inherit production JWT/mail credentials to make the child pass.
         const maintenanceEnv = {
-            ...childEnv, NODE_ENV: 'development', MONGODB_URI: memory.getUri(target),
+            ...childEnv, NODE_OPTIONS: process.env.NODE_OPTIONS, NODE_ENV: 'development', MONGODB_URI: memory.getUri(target),
             JWT_SECRET: randomBytes(32).toString('hex'), ADMIN_PASSWORD: randomBytes(24).toString('base64url'),
             AI_PROVIDER: 'mock', MAIL_TRANSPORT: 'mock', IMAP_ENABLED: 'false',
         };

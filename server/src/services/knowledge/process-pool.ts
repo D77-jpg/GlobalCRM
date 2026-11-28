@@ -37,7 +37,7 @@ export class LocalProcessPool {
     private dispatching = 0;
     private probe = false;
     readonly counters = { completed: 0, failed: 0, cancelled: 0, restarts: 0, queuePeak: 0, queueWaitMs: 0 };
-    constructor(private config: () => Config, private limits = { workers: 2, queue: 8, queueTimeoutMs: 30000, timeoutMs: 120000, cooldownMs: 30000, maxCalls: 32 }) { }
+    constructor(private config: () => Config, private limits = { workers: 1, queue: 8, queueTimeoutMs: 30000, timeoutMs: 120000, cooldownMs: 30000, maxCalls: 32 }) { }
     status() { return { running: this.slots.filter(s => s.pending).length, queued: this.queue.length, dispatching: this.dispatching, workers: this.slots.map(s => ({ pid: s.child.pid, calls: s.calls, rssMiB: s.rssMiB })), circuitOpen: this.openedAt > 0 && Date.now() - this.openedAt < this.limits.cooldownMs, ...this.counters }; }
     async run(data: Record<string, unknown>, signal?: AbortSignal, guard?: () => Promise<void>): Promise<unknown> {
         if (this.stopped)

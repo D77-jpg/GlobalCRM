@@ -2,12 +2,14 @@
  * Mongoose tenant plugin.
  *
  * Adds an indexed `organizationId` path to every business schema and enforces
- * tenant isolation at the query layer while a tenant context exists. This is
+ * tenant isolation at the query layer. A scoped operation needs a valid
+ * organization or explicit bypass. This is
  * deliberately a defense-in-depth layer: explicit project/user filters remain
  * in services, and public endpoints keep their own project-derived scoping.
  */
 import mongoose, { Schema, Types, type Aggregate, type Query } from 'mongoose';
-import { currentOrganizationId, tenantBypass } from './tenant-context';
+import { currentOrganizationId, getTenantContext } from './tenant-context';
+import { ApiError } from '../utils/ApiError';
 
 type MiddlewareNext = (error?: Error) => void;
 type TenantQuery = Query<unknown, unknown> & {
@@ -17,7 +19,13 @@ type TenantQuery = Query<unknown, unknown> & {
 };
 
 function scopedOrganizationId(): Types.ObjectId | undefined {
-  return tenantBypass() ? undefined : currentOrganizationId();
+  const context = getTenantContext();
+  // Trusted bootstrap and migrations still use their own explicitly bounded
+  // queries before a tenant has been established.
+  if (!context || context.bypass) return undefined;
+  const organizationId = currentOrganizationId();
+  if (!organizationId) throw ApiError.forbidden('缺少有效组织上下文');
+  return organizationId;
 }
 
 function applyQueryFilter(query: TenantQuery): void {

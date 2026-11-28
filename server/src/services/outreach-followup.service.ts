@@ -1,3 +1,4 @@
+import { trackBackgroundRun } from '../background/in-flight';
 /**
  * 开发信三段式跟进
  * ------------------------------------------------------------------
@@ -370,7 +371,7 @@ export function startOutreachFollowUpWorker(): void {
     }
   };
   timer = setInterval(() => {
-    void run().catch((error) => logger.warn('开发信跟进扫描失败：', error instanceof Error ? error.message : String(error)));
+    void trackBackgroundRun(run).catch((error) => logger.warn('开发信跟进扫描失败：', error instanceof Error ? error.message : String(error)));
   }, SCAN_INTERVAL_MS);
   timer.unref?.();
 }

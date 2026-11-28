@@ -1,3 +1,5 @@
+import { drainBackgroundRuns, trackBackgroundRun } from './in-flight';
+import { stopParserProcesses } from '../services/knowledge/parser-process';
 import {startWebhookWorker,stopWebhookWorker} from '../services/integration-webhook.service';
 import {startInquiryAttachmentWorker,stopInquiryAttachmentWorker} from '../services/integration-inquiry-worker.service';
 /**
@@ -31,11 +33,21 @@ export function startBackgroundJobs(): void {
   if (started) return;
   started = true;
   runWithTenant({ bypass: true, source: 'worker' }, () => {
-    void runMailQueue().catch((error) => logger.warn('邮件队列启动失败', error instanceof Error ? error.message : String(error)));
-    void syncInbox().catch((error) => logger.warn('收件箱同步启动失败', error instanceof Error ? error.message : String(error)));
-    timers.push(setInterval(() => void runMailQueue(), env.MAIL_WORKER_INTERVAL_MS));
-    timers.push(setInterval(() => void syncInbox(), env.IMAP_SYNC_INTERVAL_MS));
-    timers.push(setInterval(() => void runWhatsAppMedia().catch(() => logger.warn('WhatsApp 媒体队列本轮失败')), 2500));
+    const mail = () => void trackBackgroundRun(runMailQueue).catch(() => logger.warn('邮件队列本轮失败'));
+    let inbox: Promise<void> | undefined;
+    const sync = () => {
+      if (inbox) return;
+      inbox = trackBackgroundRun(() => syncInbox())
+        .catch(() => logger.warn('收件箱同步本轮失败'))
+        .finally(() => { inbox = undefined; });
+    };
+    mail();
+    sync();
+    timers.push(setInterval(mail, env.MAIL_WORKER_INTERVAL_MS));
+    timers.push(setInterval(sync, env.IMAP_SYNC_INTERVAL_MS));
+    timers.push(setInterval(() => {
+      void trackBackgroundRun(runWhatsAppMedia).catch(() => logger.warn('WhatsApp 媒体队列本轮失败'));
+    }, 2500));
     startProspectingScheduler();
     startOutreachFollowUpWorker();
     startOutreachAutomationWorker();
@@ -63,6 +75,11 @@ export function stopBackgroundJobs(): void {
   stopWebhookWorker();
   stopKnowledgeDocumentWorker();
   stopKnowledgeIndexWorker();
+}
+
+export async function finishBackgroundJobs(): Promise<void> {
+  await drainBackgroundRuns();
+  stopParserProcesses();
   semanticPool.close();
-  logger.info('后台任务已停止');
+  logger.info('后台任务已排空');
 }

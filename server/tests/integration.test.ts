@@ -136,7 +136,10 @@ before(async () => {
   IntegrationIdempotency = models.IntegrationIdempotency;
   ({ createCredential } = await import('../src/services/integration-credential.service'));
 
+  const { ensureDefaultOrganization } = await import('../src/services/organization.service');
+  const organization = await ensureDefaultOrganization();
   projectA = await Project.create({
+    organizationId: organization._id,
     name: '项目 A',
     slug: 'project-a',
     code: 'PA',
@@ -144,6 +147,7 @@ before(async () => {
     mailProfileKey: 'default',
   });
   projectB = await Project.create({
+    organizationId: organization._id,
     name: '项目 B',
     slug: 'project-b',
     code: 'PB',
