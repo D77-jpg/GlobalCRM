@@ -44,6 +44,7 @@ import { formatDate, formatMoney, formatRelative, initials } from '@/lib/format'
 import { countryInfo } from '@/lib/country';
 import { ErrorState, InlineLoader } from '@/components/common/empty-state';
 import { SalesFunnel } from '@/components/dashboard/sales-funnel';
+import { DealRadar } from '@/components/dashboard/deal-radar';
 import { useDashboardNavigation } from '@/components/dashboard/dashboard-navigation';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -764,6 +765,8 @@ export function DashboardPage(): React.JSX.Element {
             <div className="panel py-12"><InlineLoader label="正在加载销售工作台…" /></div>
           ) : (
             <>
+
+              {project && user && <DealRadar key={`${project.id}:${user.id}`} />}
 
               {/* Side-by-Side Dual Cards: 今日重点任务 + 业务动态 */}
               <section aria-label="今日重点任务与业务动态" className="grid gap-4 lg:grid-cols-2">

@@ -32,7 +32,7 @@ import {
 import { getActiveChannel } from '../services/mailer.service';
 import { BRAND_LOGO_ROUTE, BRAND_LOGO_PNG_BASE64 } from '../constants/brand-logo';
 import { IRONHUE_LOGO_ROUTE, IRONHUE_LOGO_PNG_BASE64 } from '../constants/ironhue-logo';
-import { healthHandler, liveHandler, overviewHandler, readyHandler } from '../controllers/stats.controller';
+import { dealRadarFeedbackHandler, dealRadarHandler, healthHandler, liveHandler, overviewHandler, readyHandler } from '../controllers/stats.controller';
 import { requireAuth, requireProject } from '../middleware/auth.middleware';
 
 import websiteResearchRoutes from './website-research.routes';
@@ -162,5 +162,7 @@ router.use('/mail-compliance', mailComplianceRoutes);
 router.use('/users', userRoutes);
 router.use('/audit-logs', auditRoutes);
 router.get('/stats/overview', requireAuth, requireProject, overviewHandler);
+router.get('/stats/deal-radar', requireAuth, requireProject, dealRadarHandler);
+router.put('/stats/deal-radar/feedback', requireAuth, requireProject, dealRadarFeedbackHandler);
 
 export default router;

@@ -6,6 +6,7 @@ import { workbenchZh, workbenchEn } from './workbench';
 import { accountDealsZh, accountDealsEn } from './account-deals';
 import { salesZh, salesEn } from './sales-governance';
 import { inboxZh, inboxEn } from './inbox';
+import { dealRadarZh, dealRadarEn } from './deal-radar';
 import { tradeZh, tradeEn } from './trade';
 import { samplesZh, samplesEn } from './samples';
 import { fulfillmentZh, fulfillmentEn } from './fulfillment';
@@ -66,6 +67,7 @@ const zh = {
   ...accountDealsZh,
   ...salesZh,
   ...inboxZh,
+  ...dealRadarZh,
   ...tradeZh,
   ...samplesZh,
   ...fulfillmentZh,
@@ -422,6 +424,7 @@ const en: Record<TranslationKey, string> = {
   ...accountDealsEn,
   ...salesEn,
   ...inboxEn,
+  ...dealRadarEn,
   ...tradeEn,
   ...samplesEn,
   ...fulfillmentEn,
