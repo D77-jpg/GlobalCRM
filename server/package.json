@@ -71,6 +71,7 @@
     "test:inquiries": "node --require ./tests/os-user-info.cjs --import tsx --test tests/integration-inquiries.test.ts",
     "test:account-deals": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/account-deals.test.ts",
     "test:sample-orders": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/sample-orders.test.ts",
+    "test:fulfillment-payments": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/fulfillment-payments.test.ts",
     "test:sales-governance": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/sales-governance.test.ts",
     "test:inquiries-ui": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/integration-inquiries-ui.test.ts",
     "test:fixture:j1": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx tests/start-j1-fixture.ts",

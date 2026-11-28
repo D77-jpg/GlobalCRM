@@ -146,7 +146,7 @@ export function createApp(): Application {
   });
   const defaultBodyJson = express.json({ limit: '2mb' });
   const defaultBodyUrl = express.urlencoded({ extended: true, limit: '2mb' });
-  const LARGE_BODY_ROUTE = /^\/api\/(?:customers\/import|customers\/[^/]+\/attachments|attachments|knowledge|customs\/import|prospecting\/import|projects|agent\/playbooks)/;
+  const LARGE_BODY_ROUTE = /^\/api\/(?:customers\/import|customers\/[^/]+\/attachments|attachments|knowledge|customs\/import|prospecting\/import|projects|agent\/playbooks|fulfillment\/invoices\/[a-fA-F0-9]{24}\/payments\/?$)/;
   app.use((req, res, next) => (
     req.path.startsWith('/api/channels/whatsapp/webhook/')
       ? webhookBodyJson

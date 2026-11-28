@@ -29,6 +29,7 @@ import { useProjectStore } from '@/store/project.store';
 import { ProjectExchangeRateDialog } from '@/components/quotations/project-exchange-rate-dialog';
 import { CartonLoadingDialog } from '@/components/quotations/carton-loading-dialog';
 import { ProjectTradePackDialog } from '@/components/quotations/project-trade-pack-dialog';
+import { ProjectBillingDialog } from '@/components/fulfillment/project-billing-dialog';
 import { PageHeader } from '@/components/common/page-header';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { HealthRing, MiniSparkline } from '@/components/common/charts';
@@ -532,6 +533,7 @@ export function QuotationsPage(): React.JSX.Element {
             </Badge>
             {canConfigure && <ProjectExchangeRateDialog rate={projectRate} onSaved={setProjectRate} />}
             {canConfigure && projectId && <ProjectTradePackDialog key={projectId} onSaved={() => void loadAll()} />}
+            {projectId && <ProjectBillingDialog key={'billing-' + projectId} />}
             <Button variant="ghost" size="sm" onClick={() => void loadAll()} loading={loading}>
               <RefreshCw className="h-3.5 w-3.5" />刷新
             </Button>

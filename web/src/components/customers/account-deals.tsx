@@ -11,6 +11,7 @@ import { createClientId } from '@/lib/utils';
 import { useAuthStore } from '@/store/auth.store';
 import type { Paginated, QuotationCurrency } from '@/types';
 import { SampleOrders } from './sample-orders';
+import { InvoicePanel } from '@/components/fulfillment/invoice-panel';
 
 const roles = ['procurement', 'design', 'decision_maker', 'freight', 'brand', 'other'] as const;
 const stages = ['inquiry', 'quoting', 'negotiating', 'won', 'lost'] as const;
@@ -185,6 +186,7 @@ export function AccountDeals({ accountId, dealId, editDeal }: { accountId: strin
   const [dealEditor, setDealEditor] = useState<Deal | null>();
   const [quoteDeal, setQuoteDeal] = useState<string>();
   const [sampleDeal, setSampleDeal] = useState<string>();
+  const [invoiceDeal, setInvoiceDeal] = useState<string>();
   const contacts = useAsync(() => apiGet<Contact[]>(root + '/contacts'), [root]);
   const selectedId = /^[a-f0-9]{24}$/.test(dealId ?? '') ? dealId : undefined;
   const deals = useAsync(() => selectedId
@@ -256,9 +258,12 @@ export function AccountDeals({ accountId, dealId, editDeal }: { accountId: strin
               onClick={() => setQuoteDeal(quoteDeal === deal.id ? undefined : deal.id)}>{t('account.quotations')}</Button>
             <Button type="button" variant="outline" className="min-h-11" aria-expanded={sampleDeal === deal.id}
               onClick={() => setSampleDeal(sampleDeal === deal.id ? undefined : deal.id)}>{t('samples.title')}</Button>
+            <Button type="button" variant="outline" className="min-h-11" aria-expanded={invoiceDeal === deal.id}
+              onClick={() => setInvoiceDeal(invoiceDeal === deal.id ? undefined : deal.id)}>{t('fulfillment.invoices')}</Button>
           </div>
           {quoteDeal === deal.id && <DealQuotations root={root} dealId={deal.id} readOnly={readOnly} />}
           {sampleDeal === deal.id && <SampleOrders accountId={accountId} dealId={deal.id} readOnly={readOnly} />}
+          {invoiceDeal === deal.id && <InvoicePanel accountId={accountId} dealId={deal.id} readOnly={readOnly} />}
         </article>)}
         <PageButtons data={deals.data} onPage={setPage} />
       </CardContent>

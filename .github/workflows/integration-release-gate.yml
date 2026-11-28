@@ -113,6 +113,8 @@ jobs:
         run: npm run test:sales-governance
       - name: Sample version, carrier, reminder and fee credit workflow
         run: npm run test:sample-orders
+      - name: Pro forma invoices, private receipt and two-person payment review
+        run: npm run test:fulfillment-payments
       - name: Request correlation and log privacy regression
         run: npm run test:observability
       - name: TypeScript typecheck

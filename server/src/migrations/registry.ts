@@ -16,6 +16,7 @@ import { accountContactsDealsMigration } from './025-account-contacts-deals';
 import { salesGovernanceMigration } from './026-sales-governance';
 import { inquiryQuotationAttachmentMigration } from './027-inquiry-quotation-attachment';
 import { sampleOrderMigration } from './028-sample-order';
+import { proformaPaymentLedgerMigration } from './029-proforma-payment-ledger';
 import {globalSiteWebhookMigration} from './010-globalsite-webhooks';
 import {globalSiteInquiryMigration} from './009-globalsite-inquiries';
 import { defaultOrganizationMigration } from './001-default-organization';
@@ -58,4 +59,5 @@ export const migrations: Migration[] = [
   salesGovernanceMigration,
   inquiryQuotationAttachmentMigration,
   sampleOrderMigration,
+  proformaPaymentLedgerMigration,
 ];
