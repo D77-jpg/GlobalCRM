@@ -117,6 +117,7 @@ ProductSchema.pre('validate',function(next){
 ProductSchema.index({projectId:1,sku:1},{unique:true});
 ProductSchema.index({projectId:1,status:1,updatedAt:-1});
 ProductSchema.index({projectId:1,category:1,name:1});
+ProductSchema.index({ organizationId: 1, projectId: 1, name: 1 }, { name: 'product_project_approval_name' });
 
 export const Product=model<IProduct,ProductModel>('Product',ProductSchema);
 export default Product;

@@ -10,6 +10,7 @@
  * 不覆盖销售人工维护的字段（负责人、阶段、跟进、报价、备注）。
  */
 import { activeExchangeRate, getProjectExchangeRate } from './quotation-exchange-rate.service';
+import { quotationApprovalPolicy } from './quotation-approval-policy.service';
 import { createHash, randomUUID } from 'node:crypto';
 import { Types } from 'mongoose';
 import {
@@ -495,6 +496,7 @@ export async function createQuotationDraft(input: {
     if (!quotation) {
       const { items, totalAmount } = computeQuotationTotals(body.items);
       const exchangeRate = activeExchangeRate(await getProjectExchangeRate(projectId));
+      const approval = await quotationApprovalPolicy(projectId, { items, currency: body.currency, exchangeRate });
       for (let attempt = 0; attempt < 5 && !quotation; attempt += 1) {
         const quotationNo = await generateIntegrationQuotationNo(projectId);
         try {
@@ -514,6 +516,7 @@ export async function createQuotationDraft(input: {
             moq: body.moq,
             notes: body.notes,
             status: 'draft',
+            ...(approval.required ? { approvalStatus: 'pending_approval' } : {}),
             version: 1,
             proposalTrace: body.proposalTrace,
             integrationIdempotencyKey,

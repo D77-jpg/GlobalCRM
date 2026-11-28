@@ -12,6 +12,7 @@ import PDFDocument from 'pdfkit';
 import { Customer, Project, Quotation, type QuotationDocument } from '../models';
 import { PRODUCT_NAME } from '../constants/brand';
 import { ApiError } from '../utils/ApiError';
+import { canIssueQuotation, quotationApprovalPolicy } from './quotation-approval-policy.service';
 
 const PAGE_WIDTH = 595.28;
 const PAGE_HEIGHT = 841.89;
@@ -96,11 +97,11 @@ function drawTableHeader(doc: PDFKit.PDFDocument, y: number): number {
   return y + 24;
 }
 
-function addDocumentChrome(doc: PDFKit.PDFDocument, status: string, branding: PdfBranding): void {
+function addDocumentChrome(doc: PDFKit.PDFDocument, watermark: boolean, branding: PdfBranding): void {
   const range = doc.bufferedPageRange();
   for (let index = range.start; index < range.start + range.count; index += 1) {
     doc.switchToPage(index);
-    if (status === 'draft') {
+    if (watermark) {
       doc.save();
       doc.fillColor('#94a3b8').fillOpacity(0.14).fontSize(74);
       doc.rotate(-32, { origin: [PAGE_WIDTH / 2, PAGE_HEIGHT / 2] });
@@ -122,7 +123,7 @@ function addDocumentChrome(doc: PDFKit.PDFDocument, status: string, branding: Pd
   }
 }
 
-async function buildPdf(quotation: QuotationDocument, customer: PdfCustomer, branding: PdfBranding): Promise<Buffer> {
+async function buildPdf(quotation: QuotationDocument, customer: PdfCustomer, branding: PdfBranding, watermark: boolean): Promise<Buffer> {
   const doc = new PDFDocument({
     autoFirstPage: true,
     bufferPages: true,
@@ -132,7 +133,7 @@ async function buildPdf(quotation: QuotationDocument, customer: PdfCustomer, bra
     info: {
       Title: `Quotation ${quotation.quotationNo}`,
       Author: branding.companyName,
-      Subject: `${quotation.status.toUpperCase()} quotation version ${quotation.version ?? 1}`,
+      Subject: `${watermark ? 'DRAFT' : quotation.status === 'draft' ? 'APPROVED' : quotation.status.toUpperCase()} quotation version ${quotation.version ?? 1}`,
       Creator: PRODUCT_NAME,
       Producer: `${PRODUCT_NAME} / PDFKit`,
       CreationDate: quotation.createdAt,
@@ -244,7 +245,7 @@ async function buildPdf(quotation: QuotationDocument, customer: PdfCustomer, bra
     y += height;
   }
 
-  addDocumentChrome(doc, quotation.status, branding);
+  addDocumentChrome(doc, watermark, branding);
   doc.end();
   return completed;
 }
@@ -271,7 +272,7 @@ async function renderQuotationPdfInternal(input: {
   const quotation = await Quotation.findOne({
     _id: input.quotationId,
     projectId: input.projectId,
-  });
+  }).select('+approvalFingerprint');
   if (!quotation) throw ApiError.notFound('报价不存在或不属于当前项目');
 
   // Resolve the owning project before consulting the cache. Never borrow another
@@ -279,9 +280,14 @@ async function renderQuotationPdfInternal(input: {
   const project = await Project.findById(input.projectId).select('companyName website').lean();
   if (!project) throw ApiError.notFound('报价所属项目不存在');
   const branding: PdfBranding = { companyName: project.companyName, website: project.website || '' };
+  const policy = await quotationApprovalPolicy(quotation.projectId, {
+    items: quotation.items, currency: quotation.currency, exchangeRate: quotation.exchangeRate,
+  });
+  const watermark = !canIssueQuotation(quotation, policy) ||
+    (quotation.status === 'draft' && quotation.approvalStatus !== 'approved');
   const brandingDigest = createHash('sha256').update(JSON.stringify(branding)).digest('hex');
   const version = quotation.version ?? 1;
-  const cacheKey = `${input.projectId}:${input.quotationId}:${version}:${brandingDigest}:${input.requireExternalId ? 'int' : 'crm'}`;
+  const cacheKey = `${input.projectId}:${input.quotationId}:${version}:${brandingDigest}:${input.requireExternalId ? 'int' : 'crm'}:${watermark}`;
   const cached = getCachedPdf(cacheKey);
   if (cached) return cached;
 
@@ -300,7 +306,7 @@ async function renderQuotationPdfInternal(input: {
       phone: customer.phone,
       country: customer.country,
       externalId: customer.externalId || String(customer._id),
-    }, branding);
+    }, branding, watermark);
     const digest = createHash('sha256')
       .update(`${String(quotation._id)}:${version}:`)
       .update(buffer)

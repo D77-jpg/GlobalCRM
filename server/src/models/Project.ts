@@ -96,6 +96,13 @@ export interface ProjectMailCompliance {
   trackingEnabled: boolean;
 }
 
+export interface ProjectSalesTeam {
+  _id: Types.ObjectId;
+  name: string;
+  leadId: Types.ObjectId;
+  memberIds: Types.ObjectId[];
+}
+
 export interface IProject {
   organizationId?: Types.ObjectId;
   name: string;
@@ -120,6 +127,8 @@ export interface IProject {
   /** Set by the first-use checklist; null/undefined means onboarding is pending. */
   onboardingCompletedAt?: Date;
   quotationExchangeRate?: QuotationExchangeRate;
+  salesTeams?: ProjectSalesTeam[];
+  salesTeamsVersion?: number;
   status: ProjectStatus;
   isDefault: boolean;
   createdBy?: Types.ObjectId;
@@ -129,6 +138,12 @@ export interface IProject {
 
 export type ProjectDocument = HydratedDocument<IProject>;
 export type ProjectModel = Model<IProject>;
+
+const ProjectSalesTeamSchema = new Schema<ProjectSalesTeam>({
+  name: { type: String, required: true, trim: true, maxlength: 80 },
+  leadId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  memberIds: { type: [Schema.Types.ObjectId], ref: 'User', default: [] },
+});
 
 const ProjectSchema = new Schema<IProject>(
   {
@@ -142,6 +157,8 @@ const ProjectSchema = new Schema<IProject>(
       match: [/^[a-z0-9]+(?:-[a-z0-9]+)*$/, '项目标识只能包含小写字母、数字和连字符'],
     },
     code: { type: String, required: true, trim: true, uppercase: true, maxlength: 30 },
+    salesTeams: { type: [ProjectSalesTeamSchema], default: undefined, select: false },
+    salesTeamsVersion: { type: Number, min: 0, select: false },
     industry: { type: String, trim: true, maxlength: 120 },
     companyName: { type: String, required: true, trim: true, maxlength: 200 },
     website: { type: String, trim: true, maxlength: 300 },

@@ -19,6 +19,9 @@ import { CustomerTable } from '@/components/customers/customer-table';
 import { CustomerPreviewPanel } from '@/components/customers/customer-preview-panel';
 import { CustomerRecycleBin } from '@/components/customers/customer-recycle-bin';
 import { AccountMigrationReview } from '@/components/customers/account-migration-review';
+import { CustomerPublicPool } from '@/components/customers/customer-public-pool';
+import { useSalesAccess } from '@/hooks/use-sales-access';
+import { useAsync } from '@/hooks/use-async';
 import { useProjectStore } from '@/store/project.store';
 import type { CustomerQuickEditPatch } from '@/components/customers/customer-quick-edit';
 import { CustomerFilters, type CustomerFilterValues } from '@/components/customers/customer-filters';
@@ -38,7 +41,7 @@ import { usePageTitle } from '@/hooks/use-ui';
 import { useMediaQuery } from '@/hooks/use-ui';
 import { selectHasActiveFilters, useCustomerStore } from '@/store/customer.store';
 import { selectIsAdmin, useAuthStore } from '@/store/auth.store';
-import { toErrorMessage } from '@/lib/api';
+import { apiGet, toErrorMessage } from '@/lib/api';
 import { downloadFile, stampedFilename } from '@/lib/download';
 import { cn } from '@/lib/utils';
 import { useI18n } from '@/i18n';
@@ -56,6 +59,13 @@ export function CustomersPage(): React.JSX.Element {
   const canManageCustomerData = useAuthStore(state => state.user?.role === 'admin' || state.user?.role === 'project_admin');
   const reviewProjectId = useProjectStore(state => state.activeProject?.id);
   const [reviewOpen, setReviewOpen] = React.useState(false);
+  const [poolOpen, setPoolOpen] = React.useState<'pool' | 'reminders'>();
+  const canReview = useSalesAccess();
+  const poolStatus = useAsync(
+    () => apiGet<{ projectId: string; available: boolean }>('/customers/public-pool/reminder-status'),
+    [reviewProjectId, canReview], { immediate: canReview },
+  );
+  const poolHasReminder = poolStatus.data?.projectId === reviewProjectId && poolStatus.data?.available;
   function setRecycleOpen(open: boolean) {
     const next = new URLSearchParams(params);
     if (open) next.set('recycle', '1');
@@ -383,6 +393,10 @@ export function CustomersPage(): React.JSX.Element {
             {canManageCustomerData && <Button variant="outline" size="sm" onClick={() => setReviewOpen(true)}>
               {t('account.reviewTitle')}
             </Button>}
+            <Button variant="outline" size="sm" onClick={() => setPoolOpen('pool')}>{t('sales.pool')}</Button>
+            {canReview && <Button variant={poolHasReminder ? 'secondary' : 'outline'} size="sm" onClick={() => setPoolOpen('reminders')}>
+              {t(poolHasReminder ? 'sales.poolNeedsReview' : 'sales.poolReminders')}
+            </Button>}
             <Button type="button" size="sm" onClick={openCreate}>
               <UserPlus className="h-4 w-4" aria-hidden />
               新建客户
@@ -553,6 +567,11 @@ export function CustomersPage(): React.JSX.Element {
       {canManageCustomerData && <CustomerRecycleBin open={recycle === '1' || Boolean(recycleCustomerId)} customerId={recycleCustomerId}
         onOpenChange={setRecycleOpen} onRestored={() => { if (recycleCustomerId) setRecycleOpen(false); void fetchList(); }} />}
       {canManageCustomerData && reviewOpen && <AccountMigrationReview key={reviewProjectId} onClose={() => setReviewOpen(false)} />}
+      {poolOpen && (poolOpen === 'pool' || canReview) && <CustomerPublicPool key={reviewProjectId + ':' + poolOpen}
+        reminders={poolOpen === 'reminders'} onClose={() => setPoolOpen(undefined)} onChanged={() => {
+          void fetchList();
+          if (canReview) void poolStatus.run();
+        }} />}
 
       <ConfirmDialog
         open={Boolean(deleting)}

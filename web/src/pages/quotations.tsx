@@ -24,9 +24,11 @@ import { formatDate, formatMoney, roundMoney } from '@/lib/format';
 import { customerDetailPath, QUOTATION_CURRENCY_VALUES, QUOTATION_STATUS_LABEL } from '@/constants';
 import { CustomerSearchSelect } from '@/components/customers/customer-search-select';
 import { useDebouncedValue } from '@/hooks/use-debounce';
+import { useSalesAccess } from '@/hooks/use-sales-access';
 import { useProjectStore } from '@/store/project.store';
 import { ProjectExchangeRateDialog } from '@/components/quotations/project-exchange-rate-dialog';
 import { PageHeader } from '@/components/common/page-header';
+import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { HealthRing, MiniSparkline } from '@/components/common/charts';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -37,6 +39,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Label } from '@/components/ui/label';
 import { usePageTitle } from '@/hooks/use-ui';
 import { selectCanManageProjects, useAuthStore } from '@/store/auth.store';
+import { useI18n } from '@/i18n';
 import type {
   Customer,
   Paginated,
@@ -110,7 +113,10 @@ const EMPTY_RFQ_LINE = (): RfqLineDto => ({
 
 export function QuotationsPage(): React.JSX.Element {
   usePageTitle('报价与 RFQ 工作台');
-  const canApprove = useAuthStore(selectCanManageProjects);
+  const { t } = useI18n();
+  const canConfigure = useAuthStore(selectCanManageProjects);
+  const readOnly = useAuthStore(state => state.user?.role === 'viewer');
+  const canApprove = useSalesAccess();
   const [params] = useSearchParams();
   const preselectedCustomerId = params.get('customerId') || '';
 
@@ -122,12 +128,33 @@ export function QuotationsPage(): React.JSX.Element {
   const [quotations, setQuotations] = React.useState<Quotation[]>([]);
   const [selectedCustomer, setSelectedCustomer] = React.useState<Customer | null>(null);
   const projectId = useProjectStore(state => state.activeProject?.id);
+  const [bulkSelection, setBulkSelection] = React.useState<{ projectId?: string; ids: string[] }>({ ids: [] });
+  const [bulkOpen, setBulkOpen] = React.useState(false);
+  const [bulkBusy, setBulkBusy] = React.useState(false);
+  const pickedIds = bulkSelection.projectId === projectId ? bulkSelection.ids : [];
+  const pickedQuotes = quotations.filter(quote => pickedIds.includes(quote.id));
   const [productResults, setProductResults] = React.useState<{ query: string; items: Product[] }>();
   const [productSearchFailed, setProductSearchFailed] = React.useState(false);
   const [selectedProducts, setSelectedProducts] = React.useState<Record<string, Product>>({});
   const [rfqs, setRfqs] = React.useState<RfqDto[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
+
+  async function markSelectedSent() {
+    if (!pickedQuotes.length) return;
+    setBulkBusy(true);
+    try {
+      const entries = pickedQuotes.map(quote => ({ customerId: quote.customerId, quotationId: quote.id }));
+      await apiPost('/quotations/bulk/status', { status: 'sent', entries });
+      setBulkSelection({ projectId, ids: [] });
+      setBulkOpen(false);
+      toast.success(t('sales.batchSentDone', { count: entries.length }));
+      await loadAll();
+    } catch (reason) {
+      setBulkOpen(false);
+      toast.error(toErrorMessage(reason));
+    } finally { setBulkBusy(false); }
+  }
 
   // Builder state
   const [editingId, setEditingId] = React.useState<string | null>(null);
@@ -501,7 +528,7 @@ export function QuotationsPage(): React.JSX.Element {
             <Badge variant="outline" className="text-xs">
               {config?.pricingMode === 'costing_approved' ? '模式：非标 RFQ 核价' : '模式：目录阶梯价'}
             </Badge>
-            {canApprove && <ProjectExchangeRateDialog rate={projectRate} onSaved={setProjectRate} />}
+            {canConfigure && <ProjectExchangeRateDialog rate={projectRate} onSaved={setProjectRate} />}
             <Button variant="ghost" size="sm" onClick={() => void loadAll()} loading={loading}>
               <RefreshCw className="h-3.5 w-3.5" />刷新
             </Button>
@@ -1090,6 +1117,9 @@ export function QuotationsPage(): React.JSX.Element {
       {tab === 'list' ? (
         <Card>
           <CardContent className="p-0">
+            {!readOnly && pickedQuotes.length > 0 && <div className="border-b px-3 py-2">
+              <Button type="button" variant="outline" className="min-h-11" onClick={() => setBulkOpen(true)}>{t('sales.batchSent')} ({pickedQuotes.length})</Button>
+            </div>}
             {loading ? (
               <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />加载中…</div>
             ) : quotations.length === 0 ? (
@@ -1099,6 +1129,7 @@ export function QuotationsPage(): React.JSX.Element {
                 <table className="w-full text-left text-xs">
                   <thead className="border-b border-border bg-muted/40 text-muted-foreground">
                     <tr>
+                      {!readOnly && <th className="w-10 p-2"><span className="sr-only">{t('sales.batchSent')}</span></th>}
                       <th className="p-3">报价单号 / 标题</th>
                       <th className="p-3">客户</th>
                       <th className="p-3">条款 / 目的港</th>
@@ -1112,6 +1143,12 @@ export function QuotationsPage(): React.JSX.Element {
                       const ap = APPROVAL_LABELS[q.approvalStatus ?? 'none'] ?? APPROVAL_LABELS.none;
                       return (
                         <tr key={q.id} className="hover:bg-muted/30">
+                          {!readOnly && <td className="p-2"><input type="checkbox" aria-label={t('sales.selectQuote', { number: q.quotationNo })}
+                            className="size-4 cursor-pointer accent-primary" checked={pickedIds.includes(q.id)}
+                            disabled={pickedIds.length >= 20 && !pickedIds.includes(q.id)}
+                            onChange={event => setBulkSelection({
+                              projectId, ids: event.target.checked ? [...pickedIds, q.id] : pickedIds.filter(id => id !== q.id),
+                            })} /></td>}
                           <td className="p-3">
                             <p className="font-mono font-semibold">{q.quotationNo}</p>
                             <p className="text-muted-foreground">{q.title}</p>
@@ -1159,6 +1196,9 @@ export function QuotationsPage(): React.JSX.Element {
           </CardContent>
         </Card>
       ) : null}
+      <ConfirmDialog open={bulkOpen && pickedQuotes.length > 0} onOpenChange={setBulkOpen}
+        title={t('sales.batchSent')} description={t('sales.batchSentConfirm', { count: pickedQuotes.length })}
+        confirmText={t('common.confirm')} cancelText={t('common.cancel')} loading={bulkBusy} onConfirm={markSelectedSent} />
     </div>
   );
 }

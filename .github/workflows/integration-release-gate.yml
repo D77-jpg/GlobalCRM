@@ -109,6 +109,8 @@ jobs:
         run: npm run test:workbench
       - name: Account migration, mail attribution and Deal workflow
         run: npm run test:account-deals
+      - name: Sales team, quotation approval and customer pool workflow
+        run: npm run test:sales-governance
       - name: Request correlation and log privacy regression
         run: npm run test:observability
       - name: TypeScript typecheck

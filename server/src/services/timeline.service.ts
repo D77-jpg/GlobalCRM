@@ -29,7 +29,7 @@ import type {
   QuotationStatus,
 } from '../constants';
 import { ApiError } from '../utils/ApiError';
-import { projectScope, customerScope, isProjectManager } from '../utils/access';
+import { projectScope, customerScope, isProjectManager, salesCustomerScope } from '../utils/access';
 import { createLogger } from '../config/logger';
 import { channelFollowUpContent } from '../utils/channel-followup';
 import type { AuthUser } from '../types/express';
@@ -400,13 +400,15 @@ export async function getCustomerTimeline(customerId: string, limit = 200, actor
   }
   const oid = new Types.ObjectId(customerId);
 
-  const customer = await Customer.findOne({ _id: oid, ...customerScope(actor) }).select('_id projectId createdAt').lean();
+  const customer = await Customer.findOne({ _id: oid, ...salesCustomerScope(actor) }).select('_id projectId createdAt ownerId').lean();
   if (!customer) {
     throw ApiError.notFound(`客户不存在或已被删除（id=${customerId}）`);
   }
 
+  const groupAccess = actor?.managedSalesUserIds?.length && String(customer.ownerId) !== actor.id;
   const [letters, followUps, events, quotations, channelIds] = await Promise.all([
-    DevelopmentLetter.find({ customerId: oid, ...projectScope(actor) }).sort({ createdAt: -1 }).limit(limit).lean(),
+    DevelopmentLetter.find({ customerId: oid, ...projectScope(actor), ...(groupAccess ? { mailAccountId: null } : {}) })
+      .sort({ createdAt: -1 }).limit(limit).lean(),
     FollowUp.find({ customerId: oid, ...projectScope(actor) }).select('+channelMessageId').sort({ followUpAt: -1 }).limit(limit).lean(),
     CustomerEvent.find({ customerId: oid, ...projectScope(actor) }).sort({ at: -1 }).limit(limit).lean(),
     // 报价单追加在末尾（index 3），不影响上面既有的解构位置

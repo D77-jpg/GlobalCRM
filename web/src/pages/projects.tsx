@@ -12,9 +12,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { usePageTitle } from '@/hooks/use-ui';
 import { ProjectLogo } from '@/components/projects/project-logo';
+import { ProjectSalesTeams } from '@/components/projects/project-sales-teams';
 import { useProjectStore } from '@/store/project.store';
 import { useMetaStore } from '@/store/meta.store';
-import { selectIsAdmin, useAuthStore } from '@/store/auth.store';
+import { selectCanManageProjects, selectIsAdmin, useAuthStore } from '@/store/auth.store';
 import { STORAGE_KEYS } from '@/constants';
 import { writeStorage } from '@/lib/utils';
 import { useI18n } from '@/i18n';
@@ -61,6 +62,7 @@ export function ProjectsPage(): React.JSX.Element {
   const { t } = useI18n();
   usePageTitle(t('projects.title'));
   const isAdmin = useAuthStore(selectIsAdmin);
+  const canManage = useAuthStore(selectCanManageProjects);
   const items = useProjectStore((state) => state.items);
   const activeProject = useProjectStore((state) => state.activeProject);
   const createProject = useProjectStore((state) => state.createProject);
@@ -77,6 +79,7 @@ export function ProjectsPage(): React.JSX.Element {
   const [brandTarget, setBrandTarget] = React.useState<Project | null>(null);
   const [brandForm, setBrandForm] = React.useState<BrandForm>(EMPTY_BRAND);
   const [brandSaving, setBrandSaving] = React.useState(false);
+  const [teamsOpen, setTeamsOpen] = React.useState(false);
 
   const openCreate = () => { setEditingId(null); setForm(EMPTY_FORM); setOpen(true); };
   const openEdit = (project: Project) => {
@@ -271,6 +274,8 @@ export function ProjectsPage(): React.JSX.Element {
                   </Button>
                 ) : null}
                 <div className="flex flex-wrap gap-1.5">
+                  {isCurrent && canManage && project.status === 'active' && <Button type="button" size="sm" variant="outline"
+                    onClick={() => setTeamsOpen(true)}>{t('sales.teams')}</Button>}
                   <Button type="button" variant="outline" size="sm" disabled={project.status !== 'active'} onClick={() => { writeStorage(STORAGE_KEYS.activeProject, project.id); window.location.assign('/projects/integrations'); }}>{t('integrations.title')}</Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => openBrand(project)}><Sparkles className="h-3.5 w-3.5" aria-hidden />{t('projects.brandTitle')}</Button>
                   <Button type="button" variant="outline" size="sm" onClick={() => openEdit(project)}><Pencil className="h-3.5 w-3.5" aria-hidden />{t('common.edit')}</Button>
@@ -306,6 +311,7 @@ export function ProjectsPage(): React.JSX.Element {
         </span>
       </div>
 
+      {canManage && activeProject && teamsOpen && <ProjectSalesTeams key={activeProject.id} onClose={() => setTeamsOpen(false)} />}
       <Dialog open={open} onOpenChange={(next) => !saving && setOpen(next)}>
         <DialogContent className="max-w-lg">
           <DialogHeader><DialogTitle className="flex items-center gap-2"><Building2 className="h-4 w-4 text-primary" aria-hidden />{editingId ? '编辑项目资料' : '新建项目工作空间'}</DialogTitle><DialogDescription>公司资料用于邮件署名和项目展示。发件通道在这里切换，业务员个人邮箱仍需在用户管理中配置。</DialogDescription></DialogHeader>

@@ -4,7 +4,7 @@
  * 所有数据库访问都收敛在这里，controller 只做「参数 → 调用 → 响应」。
  */
 import mongoose, { Types, type AnyKeys, type ClientSession, type FilterQuery } from 'mongoose';
-import { Customer, CustomerEvent, DevelopmentLetter, OutreachAutomationEnrollment, Project, User, type CustomerDocument, type ICustomer } from '../models';
+import { Customer, CustomerEvent, DevelopmentLetter, OutreachAutomationEnrollment, User, type CustomerDocument, type ICustomer } from '../models';
 import { MailMessage } from '../models/MailMessage';
 import { CUSTOMER_STATUS, type CustomerStatus, type CustomerSource } from '../constants';
 import { ApiError } from '../utils/ApiError';
@@ -13,7 +13,7 @@ import { countryAliasList, normalizeCountry, resolveCountry } from '../utils/cou
 import { assertNoCustomerDuplicate, buildDuplicateIndex, canDiscloseDuplicate, describeDuplicate, findCustomerDuplicates, lookupDuplicate, websiteHost } from './customer-duplicate';
 import { businessEmailDomain } from '../utils/business-email-domain';
 import { escapeRegExp } from '../utils/text';
-import { assertCustomerAccess, customerScope, isAdmin, isProjectManager, projectScope, requireProjectId } from '../utils/access';
+import { assertCustomerAccess, assertSalesCustomerAccess, customerScope, isAdmin, isProjectManager, projectScope, requireProjectId, salesCustomerScope } from '../utils/access';
 import { createLogger } from '../config/logger';
 import { importRowSchema } from '../validators/customer.validator';
 import { recordCustomerChanges } from './timeline.service';
@@ -164,7 +164,7 @@ export async function listCustomers(query: ListCustomersQuery, actor?: AuthUser)
   );
 
   // 严格分配制：业务员只在「自己名下客户」范围内检索
-  const filter = { ...buildCustomerFilter(query), ...customerScope(actor) } as FilterQuery<ICustomer>;
+  const filter = { $and: [buildCustomerFilter(query), salesCustomerScope(actor)] } as FilterQuery<ICustomer>;
 
   // 排序规格显式声明，避免 TS 把字面量 -1 推导成 number
   const sortSpec: Record<string, 1 | -1> = {};
@@ -189,7 +189,7 @@ export async function listCustomers(query: ListCustomersQuery, actor?: AuthUser)
 }
 
 /** 取单个客户，不存在直接抛 404 */
-export async function getCustomerByIdOrThrow(id: string, actor?: AuthUser): Promise<CustomerDocument> {
+export async function getCustomerByIdOrThrow(id: string, actor?: AuthUser, options?: { salesTeam?: boolean }): Promise<CustomerDocument> {
   if (!Types.ObjectId.isValid(id)) {
     throw ApiError.badRequest('客户 ID 格式不正确');
   }
@@ -198,7 +198,8 @@ export async function getCustomerByIdOrThrow(id: string, actor?: AuthUser): Prom
     throw ApiError.notFound(`客户不存在或已被删除（id=${id}）`);
   }
   // 业务员访问非自己名下客户 → 404（不泄露存在性）
-  assertCustomerAccess(actor, customer.ownerId, customer.projectId);
+  const assertAccess = options?.salesTeam ? assertSalesCustomerAccess : assertCustomerAccess;
+  assertAccess(actor, customer.ownerId, customer.projectId);
   return customer as CustomerDocument;
 }
 
@@ -213,7 +214,7 @@ export async function getCustomer(id: string, actor?: AuthUser, session?: Client
   }
   const record = raw as unknown as Record<string, unknown>;
   // populate 后 ownerId 为对象，assertCustomerAccess 内部已兼容两种形态
-  assertCustomerAccess(actor, record.ownerId, record.projectId);
+  assertSalesCustomerAccess(actor, record.ownerId, record.projectId);
   return toCustomerDto(record);
 }
 
@@ -254,6 +255,9 @@ export async function createCustomer(
   } else if (options?.ownerId) {
     payload.ownerId = new Types.ObjectId(options.ownerId);
   }
+  if (actor && isAdmin(actor) && input.ownerId) {
+    await requireAssignableOwner(input.ownerId, actor, options?.session);
+  }
   const customer = await new Customer(payload as AnyKeys<ICustomer>).save({ session: options?.session });
   if (!options?.session) logger.info(`新建客户: ${customer.name} (${customer.id})`);
   // 重新读取以带出负责人摘要，保持与列表 / 详情一致的响应结构
@@ -276,8 +280,8 @@ export async function updateCustomer(
   // 先取改动前的快照，用于对比出「状态变化 / 下一次跟进时间变化」并写入活动时间线
   const before = await Customer.findOne({ _id: id, ...projectScope(actor) }).select('status nextFollowUpAt ownerId projectId').lean();
   if (!before) throw ApiError.notFound('客户不存在或已被删除');
-  // 业务员只能改自己名下客户
-  assertCustomerAccess(actor, (before as { ownerId?: unknown }).ownerId, (before as { projectId?: unknown }).projectId);
+  const assertAccess = options?.systemStatus ? assertSalesCustomerAccess : assertCustomerAccess;
+  assertAccess(actor, before.ownerId, before.projectId);
 
   // 未传字段保持原值；显式空串清空文本；null 保留用于清除负责人 / 跟进时间。
   const patch = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
@@ -286,8 +290,14 @@ export async function updateCustomer(
   if (typeof patch.country === 'string') patch.country = resolveCountry(patch.country).value;
   // 严格分配制：业务员不能转移客户归属（负责人仅管理员可调整）
   if (actor && !isAdmin(actor)) delete patch.ownerId;
+  if (patch.ownerId !== undefined && String(patch.ownerId ?? '') !== String(before.ownerId ?? '')) {
+    if (patch.ownerId && actor) await requireAssignableOwner(String(patch.ownerId), actor);
+    patch.ownerAssignedAt = new Date();
+  }
 
-  const customer = await Customer.findOneAndUpdate({ _id: id, ...projectScope(actor) }, { $set: patch }, { new: true, runValidators: true });
+  const customer = await Customer.findOneAndUpdate({
+    _id: id, ...projectScope(actor), ownerId: before.ownerId ?? null,
+  }, { $set: patch, ...(patch.ownerId ? { $unset: { publicPoolEnteredAt: 1 } } : {}) }, { new: true, runValidators: true });
   if (!customer) throw ApiError.notFound('客户不存在或已被删除');
 
   // 记录活动事件（best-effort，内部已 try/catch，不会阻断更新）
@@ -303,33 +313,33 @@ export async function updateCustomer(
   return getCustomer(id, actor);
 }
 
-/**
- * 转交跟进：管理员把客户和后续跟进一起交给另一位业务员。
- * 转交会停止原业务员尚未发出的自动开发信，并写入时间线留痕。
- */
+async function requireAssignableOwner(id: string, actor: AuthUser, session?: ClientSession) {
+  const projectId = requireProjectId(actor);
+  const target = await User.findOne({
+    _id: id, status: { $ne: 'disabled' }, organizationId: actor.organizationId,
+    role: { $ne: 'viewer' }, $or: [{ role: 'admin' }, { projectIds: projectId }],
+  }).select('username displayName').session(session ?? null).lean();
+  if (!target) throw ApiError.notFound('目标业务员不属于当前项目，或已停用');
+  return target;
+}
+
+/** 转交客户并停止原负责人的后续自动开发信，保留原历史与转交时间线。 */
 export async function handoffCustomer(
   id: string,
   input: HandoffCustomerInput,
   actor?: AuthUser,
 ): Promise<CustomerDto> {
-  if (!actor || !isAdmin(actor)) throw ApiError.forbidden('只有管理员可以转交客户');
+  if (!actor || (!isProjectManager(actor) && !actor.managedSalesUserIds?.length)) throw ApiError.forbidden('仅主管可转交客户');
   if (!Types.ObjectId.isValid(id)) throw ApiError.badRequest('客户 ID 格式不正确');
 
-  const customer = await Customer.findOne({ _id: id, ...projectScope(actor) })
+  const customer = await Customer.findOne({ _id: id, ...(isProjectManager(actor) ? projectScope(actor) : salesCustomerScope(actor)) })
     .select('name ownerId projectId nextFollowUpAt')
     .lean();
   if (!customer) throw ApiError.notFound('客户不存在或已被删除');
 
-  const project = await Project.findById(customer.projectId).select('organizationId').lean();
-  const target = await User.findOne({ _id: input.ownerId, status: 'active' })
-    .select('username displayName role projectIds organizationId')
-    .lean();
-  if (!target || target.role === 'viewer') throw ApiError.badRequest('目标业务员不存在、已停用或不可作为负责人');
-  if (target.organizationId && project?.organizationId && String(target.organizationId) !== String(project.organizationId)) {
-    throw ApiError.notFound('目标业务员不属于当前组织');
-  }
-  if (target.role !== 'admin' && !target.projectIds.some((projectId) => String(projectId) === String(customer.projectId))) {
-    throw ApiError.badRequest('目标业务员不属于当前项目');
+  const target = await requireAssignableOwner(input.ownerId, actor);
+  if (!isProjectManager(actor) && !actor.managedSalesUserIds?.includes(String(target._id))) {
+    throw ApiError.notFound('目标业务员不属于当前销售组');
   }
   if (String(customer.ownerId ?? '') === String(target._id)) {
     throw ApiError.conflict('目标业务员已经是当前负责人');
@@ -338,12 +348,12 @@ export async function handoffCustomer(
   const currentOwner = customer.ownerId
     ? await User.findById(customer.ownerId).select('username displayName').lean()
     : null;
-  const patch: Record<string, unknown> = { ownerId: target._id };
+  const patch: Record<string, unknown> = { ownerId: target._id, ownerAssignedAt: new Date() };
   if (input.nextFollowUpAt !== undefined) patch.nextFollowUpAt = input.nextFollowUpAt;
 
   const updated = await Customer.findOneAndUpdate(
-    { _id: id, ...projectScope(actor) },
-    { $set: patch },
+    { _id: id, ...projectScope(actor), ownerId: customer.ownerId ?? null },
+    { $set: patch, $unset: { publicPoolEnteredAt: 1 } },
     { new: true, runValidators: true },
   );
   if (!updated) throw ApiError.notFound('客户不存在或已被删除');
@@ -508,10 +518,14 @@ export async function bulkAssignOwner(
   actor?: AuthUser,
 ): Promise<{ matched: number; modified: number }> {
   const objectIds = ids.map((id) => new Types.ObjectId(id));
+  if (actor && ownerId) await requireAssignableOwner(ownerId, actor);
   // 分配负责人是管理员专属操作（路由已 requireRole('admin') 守卫），并入 scope 作纵深防御
   const result = await Customer.updateMany(
     { _id: { $in: objectIds }, ...customerScope(actor) },
-    { $set: { ownerId: ownerId ? new Types.ObjectId(ownerId) : null } },
+    {
+      $set: { ownerId: ownerId ? new Types.ObjectId(ownerId) : null, ownerAssignedAt: new Date() },
+      ...(ownerId ? { $unset: { publicPoolEnteredAt: 1 } } : {}),
+    },
     { runValidators: true },
   );
   return { matched: result.matchedCount, modified: result.modifiedCount };
@@ -1053,8 +1067,12 @@ export interface OwnerOption {
 }
 
 export async function listOwners(actor?: AuthUser): Promise<OwnerOption[]> {
+  if (!isProjectManager(actor) && !actor?.managedSalesUserIds?.length) throw ApiError.forbidden();
   const projectId = requireProjectId(actor);
-  const users = await User.find({ status: { $ne: 'disabled' }, $or: [{ role: 'admin' }, { projectIds: projectId }] }).sort({ createdAt: 1 }).lean();
+  const users = await User.find({
+    status: { $ne: 'disabled' }, $or: [{ role: 'admin' }, { projectIds: projectId }],
+    ...(isProjectManager(actor) ? {} : { _id: { $in: actor?.managedSalesUserIds } }),
+  }).sort({ createdAt: 1 }).lean();
   return (users as unknown as { _id: Types.ObjectId; username: string; displayName?: string }[]).map((u) => ({
     id: u._id.toString(),
     name: u.displayName?.trim() || u.username,

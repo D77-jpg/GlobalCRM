@@ -70,6 +70,19 @@ export function customerScope(user?: AuthUser | null): Record<string, unknown> {
   return { ...scope, ownerId: new Types.ObjectId(user.id) };
 }
 
+/** Team-lead access is used by sales workflows. Personal mail remains on its existing owner scopes. */
+export function salesCustomerScope(user?: AuthUser | null): Record<string, unknown> {
+  if (user?.managedSalesUserIds?.length) {
+    return { ...projectScope(user), ownerId: { $in: user.managedSalesUserIds.map(id => new Types.ObjectId(id)) } };
+  }
+  return customerScope(user);
+}
+
+export function assertSalesCustomerAccess(user: AuthUser | undefined | null, ownerId: unknown, projectId?: unknown): void {
+  if (user?.projectId && String(projectId) === user.projectId && user.managedSalesUserIds?.includes(ownerIdToString(ownerId))) return;
+  assertCustomerAccess(user, ownerId, projectId);
+}
+
 /**
  * 校验对单个客户的访问权：业务员访问非自己名下客户一律抛 404。
  * 用 404 而非 403，避免通过状态码差异探测他人客户是否存在。
@@ -103,9 +116,11 @@ export function archivedCustomerIds(user?: AuthUser | null): Promise<Types.Objec
  * 「按 customerId 关联」的从属资源（开发信 / 跟进 / 事件）的可见范围过滤片段。
  * 管理员不限制；业务员限定 customerId ∈ 自己名下客户，无客户时返回永不命中的条件。
  */
-export async function customerRefScope(user?: AuthUser | null): Promise<Record<string, unknown>> {
+export async function customerRefScope(user?: AuthUser | null, options?: { salesTeam?: boolean }): Promise<Record<string, unknown>> {
   const project = projectScope(user);
-  const ids = await visibleCustomerIds(user);
+  const ids = options?.salesTeam && user?.managedSalesUserIds?.length
+    ? await Customer.distinct('_id', salesCustomerScope(user))
+    : await visibleCustomerIds(user);
   if (ids === null) {
     const archivedIds = await archivedCustomerIds(user);
     return archivedIds.length ? { ...project, customerId: { $nin: archivedIds } } : project;

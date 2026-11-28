@@ -99,6 +99,7 @@ export interface IQuotation {
   status: QuotationStatus;
   /** 内部审批流状态 */
   approvalStatus?: QuotationApprovalStatus;
+  approvalFingerprint?: string;
   approvalNote?: string;
   approvedBy?: Types.ObjectId;
   approvedAt?: Date;
@@ -261,6 +262,7 @@ const QuotationSchema = new Schema<IQuotation>(
       default: 'none',
       index: true,
     },
+    approvalFingerprint: { type: String, select: false },
     approvalNote: { type: String, trim: true, maxlength: 500 },
     approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     approvedAt: Date,

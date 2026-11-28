@@ -6,7 +6,7 @@ import type { IContact } from '../models/Contact';
 import type { IDeal } from '../models/Deal';
 import type { AuthUser } from '../types/express';
 import { accountContactScope, legacyAccountContacts } from '../utils/account-contacts';
-import { archivedCustomerIds, customerScope, isProjectManager, requireProjectId } from '../utils/access';
+import { archivedCustomerIds, salesCustomerScope, isProjectManager, requireProjectId } from '../utils/access';
 import { ApiError } from '../utils/ApiError';
 import { buildPaginated } from '../utils/pagination';
 import { activeExchangeRate, convertQuotationAmount, getProjectExchangeRate } from './quotation-exchange-rate.service';
@@ -18,7 +18,7 @@ function projectOrganizationScope(actor: AuthUser) {
 
 async function getAccount(accountId: string, actor: AuthUser) {
   const scope = projectOrganizationScope(actor);
-  const account = await Customer.findOne({ ...customerScope(actor), ...scope, _id: accountId }).lean();
+  const account = await Customer.findOne({ ...salesCustomerScope(actor), ...scope, _id: accountId }).lean();
   if (!account) throw ApiError.notFound('客户不存在或无权访问');
   return { ...account, ...scope };
 }

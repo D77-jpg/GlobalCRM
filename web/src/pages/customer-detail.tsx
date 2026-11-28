@@ -89,6 +89,7 @@ import { LetterViewDialog } from '@/components/letters/letter-view-dialog';
 import { LetterHistoryTable } from '@/components/letters/letter-history-table';
 import { useCustomer, useCustomerLetters, useIndustries, useOwners } from '@/hooks/use-queries';
 import { usePageTitle } from '@/hooks/use-ui';
+import { useSalesAccess } from '@/hooks/use-sales-access';
 import { useFollowUpStore } from '@/store/followup.store';
 import { useCustomerStore } from '@/store/customer.store';
 import { selectIsAdmin, useAuthStore } from '@/store/auth.store';
@@ -275,7 +276,8 @@ export function CustomerDetailPage(): React.JSX.Element {
 
   // 编辑弹窗的行业 / 负责人候选，与列表页共用同一份 store 数据
   useIndustries();
-  useOwners();
+  const canHandoff = useSalesAccess();
+  useOwners(canHandoff);
   const industries = useCustomerStore((state) => state.industries);
   const owners = useCustomerStore((state) => state.owners);
   const patchLocal = useCustomerStore((state) => state.patchLocal);
@@ -674,7 +676,7 @@ export function CustomerDetailPage(): React.JSX.Element {
             ← 返回客户列表
           </Button>
           <div className="flex flex-wrap items-center gap-2">
-            {isAdmin ? (
+            {canHandoff ? (
               <Button type="button" variant="outline" size="sm" onClick={() => setHandoffOpen(true)}>
                 <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden />
                 转交跟进

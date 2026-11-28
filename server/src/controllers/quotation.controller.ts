@@ -112,7 +112,7 @@ export const createQuotationHandler = asyncHandler(async (req: Request, res: Res
 /** GET /api/customers/:id/quotations —— 客户详情页的报价单列表 */
 export const listCustomerQuotationsHandler = asyncHandler(async (req: Request, res: Response) => {
   // 归属校验：业务员只能查看自己名下客户的报价单
-  await getCustomerByIdOrThrow(req.params.id, req.user);
+  await getCustomerByIdOrThrow(req.params.id, req.user, { salesTeam: true });
   const query = req.query as unknown as ListQuotationsQuery;
   const data = await listCustomerQuotations(req.params.id, query.limit, req.user);
   sendSuccess(res, data);
@@ -127,7 +127,7 @@ export const createQuotationForCustomerHandler = asyncHandler(async (req: Reques
 
 /** GET /api/customers/:id/quotations/:quotationId —— 单份详情 */
 export const getCustomerQuotationHandler = asyncHandler(async (req: Request, res: Response) => {
-  await getCustomerByIdOrThrow(req.params.id, req.user);
+  await getCustomerByIdOrThrow(req.params.id, req.user, { salesTeam: true });
   const data = await getCustomerQuotation(req.params.id, req.params.quotationId, req.user);
   sendSuccess(res, data);
 });

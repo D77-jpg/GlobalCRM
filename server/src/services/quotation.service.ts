@@ -13,7 +13,7 @@
  * 草稿不改，发送/谈判中/已接受分别推进到报价中/谈判中/已成交；
  * 只升级不下级，复用 customer.service.updateCustomer 记录 Timeline。
  */
-import { Types, type FilterQuery } from 'mongoose';
+import mongoose, { Types, type ClientSession, type FilterQuery } from 'mongoose';
 import {
   Customer,
   Quotation,
@@ -25,12 +25,13 @@ import type { CustomerStatus, QuotationCurrency, QuotationStatus } from '../cons
 import { ApiError } from '../utils/ApiError';
 import { buildPaginated, parsePagination, sortableFields, type Paginated } from '../utils/pagination';
 import { escapeRegExp } from '../utils/text';
-import { assertCustomerAccess, customerRefScope, isProjectManager, projectScope, requireProjectId } from '../utils/access';
+import { assertSalesCustomerAccess, customerRefScope, isProjectManager, projectScope, requireProjectId } from '../utils/access';
 import { roundMoney } from '../models';
 import { createLogger } from '../config/logger';
 import { updateCustomer } from './customer.service';
 import type { QuotationExchangeRate } from '../models/quotation-exchange-rate';
 import { activeExchangeRate, getProjectExchangeRate, reportQuotationAmount } from './quotation-exchange-rate.service';
+import { canIssueQuotation, isOfficialQuotationStatus, quotationApprovalPolicy } from './quotation-approval-policy.service';
 import type { AuthUser } from '../types/express';
 import type {
   CreateQuotationInput,
@@ -288,7 +289,7 @@ export async function listQuotations(query: ListQuotationsQuery, actor?: AuthUse
     defaultSortBy: 'createdAt',
   });
 
-  const filter = { $and: [buildQuotationFilter(query), await customerRefScope(actor)] } as FilterQuery<IQuotation>;
+  const filter = { $and: [buildQuotationFilter(query), await customerRefScope(actor, { salesTeam: true })] } as FilterQuery<IQuotation>;
   const sortSpec: Record<string, 1 | -1> = {};
   sortSpec[sortBy] = sortOrder;
   sortSpec._id = -1;
@@ -323,9 +324,9 @@ export async function getQuotation(id: string, actor?: AuthUser): Promise<Quotat
   if (!Types.ObjectId.isValid(id)) throw ApiError.badRequest('报价单 ID 格式不正确');
   const doc = await Quotation.findOne({ _id: id, ...projectScope(actor) }).populate('customerId', 'name company email status ownerId projectId');
   if (!doc) throw ApiError.notFound(`报价单不存在或已被删除（id=${id}）`);
-  const customer = doc.customerId as unknown as { ownerId?: unknown } | null;
-  if (!customer) throw ApiError.notFound('报价单不存在或已被移入回收站');
-  assertCustomerAccess(actor, customer?.ownerId, doc.projectId);
+  const customer = doc.customerId as unknown as { ownerId?: unknown; projectId?: Types.ObjectId } | null;
+  if (!customer || String(customer.projectId) !== String(doc.projectId)) throw ApiError.notFound('报价单不存在或已被移入回收站');
+  assertSalesCustomerAccess(actor, customer.ownerId, doc.projectId);
   return toDto(doc);
 }
 
@@ -383,12 +384,14 @@ export async function createQuotation(
   if (!customer) {
     throw ApiError.notFound(`客户不存在或已被删除（id=${customerId}）`);
   }
-  assertCustomerAccess(actor, customer.ownerId, customer.projectId);
+  assertSalesCustomerAccess(actor, customer.ownerId, customer.projectId);
 
   const { items, totalAmount } = computeQuotationTotals(input.items);
   const projectId = requireProjectId(actor);
   const exchangeRate = activeExchangeRate(await getProjectExchangeRate(projectId));
   assertExpectedExchangeRate(input.expectedExchangeRateVersion, exchangeRate);
+  const approval = await quotationApprovalPolicy(projectId, { items, currency: input.currency, exchangeRate });
+  const status = approval.required && isOfficialQuotationStatus(input.status) ? 'draft' : input.status;
   const fields: Partial<IQuotation> = {
     projectId,
     exchangeRate,
@@ -412,8 +415,9 @@ export async function createQuotation(
     leadTime: input.leadTime,
     moq: input.moq,
     notes: input.notes,
-    status: input.status,
-    ...(input.status === 'sent' ? { globalSiteSentAt: new Date() } : {}),
+    status,
+    ...(approval.required ? { approvalStatus: 'pending_approval' } : {}),
+    ...(status === 'sent' ? { globalSiteSentAt: new Date() } : {}),
     createdBy: actor ? new Types.ObjectId(actor.id) : undefined,
   };
   const provided = input.quotationNo
@@ -434,7 +438,7 @@ export async function createQuotation(
   }
   if (!doc) throw ApiError.conflict('自动报价编号并发冲突，请重试');
 
-  if (input.status !== 'draft' || input.markCustomerAsQuoting) {
+  if (status !== 'draft' || input.markCustomerAsQuoting) {
     await linkCustomerToQuotationStage(String(customer._id), customer.status, 'quoting', actor);
   }
 
@@ -454,10 +458,11 @@ export async function updateQuotation(
 
   const customer = await Customer.findOne({ _id: customerId, ...projectScope(actor) }).select('_id ownerId projectId');
   if (!customer) throw ApiError.notFound(`客户不存在或已被删除（id=${customerId}）`);
-  assertCustomerAccess(actor, customer.ownerId, customer.projectId);
+  assertSalesCustomerAccess(actor, customer.ownerId, customer.projectId);
 
   const filter = { _id: new Types.ObjectId(quotationId), customerId: customer._id, ...projectScope(actor) };
-  const existing = await Quotation.findOne(filter).select('currency exchangeRate estimatedFreight totalAmount version').lean();
+  const existing = await Quotation.findOne(filter)
+    .select('currency exchangeRate estimatedFreight totalAmount version items status approvalStatus +approvalFingerprint').lean();
   if (!existing) throw ApiError.notFound('报价单不存在或无权修改');
   const changesCurrency = input.currency !== undefined && input.currency !== (existing.currency ?? 'USD');
   if (changesCurrency && (!input.items || (existing.estimatedFreight && input.estimatedFreight === undefined))) {
@@ -500,11 +505,29 @@ export async function updateQuotation(
     patch.quotationNo = await resolveQuotationNo(input.quotationNo, quotationId, actor);
   }
 
+  const policy = await quotationApprovalPolicy(customer.projectId, {
+    items: input.items ?? existing.items, currency: input.currency ?? existing.currency ?? 'USD', exchangeRate,
+  });
+  const approvedEdit = existing.approvalStatus === 'approved' && Object.keys(patch).some(field => field !== 'status');
+  const needsReview = approvedEdit || (policy.required && !canIssueQuotation(existing, policy));
+  const unset: Record<string, 1> = {};
+  if (changesCurrency && !exchangeRate) unset.exchangeRate = 1;
+  if (needsReview) {
+    patch.approvalStatus = 'pending_approval';
+    unset.approvalFingerprint = 1;
+    unset.approvedBy = 1;
+    unset.approvedAt = 1;
+  }
+  if ((needsReview || !canIssueQuotation(existing, policy)) && isOfficialQuotationStatus(input.status ?? existing.status)) {
+    patch.status = 'draft';
+  }
+
   let doc: QuotationDocument | null;
   try {
     doc = await Quotation.findOneAndUpdate(
       { ...filter, version: existing.version ?? null },
-      { $set: patch, $inc: { version: 1 }, ...(changesCurrency && !exchangeRate ? { $unset: { exchangeRate: 1 } } : {}), ...(input.status === "sent" ? {$min:{globalSiteSentAt:new Date()}} : {}) },
+      { $set: patch, $inc: { version: 1 }, ...(Object.keys(unset).length ? { $unset: unset } : {}),
+        ...(patch.status === 'sent' ? { $min: { globalSiteSentAt: new Date() } } : {}) },
       { new: true, runValidators: true },
     );
   } catch (error) {
@@ -517,26 +540,53 @@ export async function updateQuotation(
 }
 
 /** 更新报价单状态；可选显式联动客户状态到「报价中」 */
-export async function updateQuotationStatus(
+async function writeQuotationStatus(
   customerId: string,
   quotationId: string,
   input: UpdateQuotationStatusInput,
   actor?: AuthUser,
-): Promise<QuotationDto> {
+  session?: ClientSession,
+) {
   if (!Types.ObjectId.isValid(customerId)) throw ApiError.badRequest('客户 ID 格式不正确');
   if (!Types.ObjectId.isValid(quotationId)) throw ApiError.badRequest('报价单 ID 格式不正确');
 
-  const customer = await Customer.findOne({ _id: customerId, ...projectScope(actor) }).select('_id status ownerId projectId');
+  const customer = await Customer.findOne({ _id: customerId, ...projectScope(actor) }).select('_id status ownerId projectId').session(session ?? null);
   if (!customer) throw ApiError.notFound(`客户不存在或已被删除（id=${customerId}）`);
-  assertCustomerAccess(actor, customer.ownerId, customer.projectId);
+  assertSalesCustomerAccess(actor, customer.ownerId, customer.projectId);
 
+  const filter = { _id: new Types.ObjectId(quotationId), customerId: customer._id, ...projectScope(actor) };
+  const existing = await Quotation.findOne(filter)
+    .select('items currency exchangeRate version approvalStatus +approvalFingerprint').session(session ?? null).lean();
+  if (!existing) throw ApiError.notFound('报价单不存在或无权修改');
+  const current = { ...filter, version: existing.version ?? null };
+  if (isOfficialQuotationStatus(input.status)) {
+    const policy = await quotationApprovalPolicy(customer.projectId, {
+      items: existing.items, currency: existing.currency ?? 'USD', exchangeRate: existing.exchangeRate,
+    }, session);
+    if (!canIssueQuotation(existing, policy)) {
+      if (!['pending_approval', 'rejected'].includes(existing.approvalStatus ?? '')) {
+        await Quotation.updateOne(current, {
+          $set: { approvalStatus: 'pending_approval' }, $inc: { version: 1 },
+          $unset: { approvalFingerprint: 1, approvedBy: 1, approvedAt: 1 },
+        }, { session });
+      }
+      throw ApiError.conflict('报价须经主管审批后方可标为正式发送或推进');
+    }
+  }
   const doc = await Quotation.findOneAndUpdate(
-    { _id: new Types.ObjectId(quotationId), customerId: new Types.ObjectId(customerId), ...projectScope(actor) },
+    current,
     { $set: { status: input.status }, $inc: { version: 1 }, ...(input.status === "sent" ? {$min:{globalSiteSentAt:new Date()}} : {}) },
-    { new: true, runValidators: true },
+    { new: true, runValidators: true, session },
   );
-  if (!doc) throw ApiError.notFound('报价单不存在或无权修改');
+  if (!doc) throw ApiError.conflict('报价已变更，请刷新后重试');
+  return { doc, customer };
+}
 
+async function finishQuotationStatus(
+  { doc, customer }: Awaited<ReturnType<typeof writeQuotationStatus>>,
+  input: UpdateQuotationStatusInput,
+  actor?: AuthUser,
+): Promise<QuotationDto> {
   const nextStage = input.status === 'accepted'
     ? 'won'
     : input.status === 'negotiating'
@@ -552,6 +602,31 @@ export async function updateQuotationStatus(
   return toDto(doc);
 }
 
+export async function updateQuotationStatus(
+  customerId: string, quotationId: string, input: UpdateQuotationStatusInput, actor?: AuthUser,
+): Promise<QuotationDto> {
+  return finishQuotationStatus(await writeQuotationStatus(customerId, quotationId, input, actor), input, actor);
+}
+
+export async function bulkUpdateQuotationStatus(
+  entries: { customerId: string; quotationId: string }[],
+  input: UpdateQuotationStatusInput,
+  actor: AuthUser,
+): Promise<QuotationDto[]> {
+  const hello = await mongoose.connection.db?.admin().command({ hello: 1 });
+  if (!hello?.setName && hello?.msg !== 'isdbgrid') throw ApiError.conflict('批量报价状态操作需要支持事务的 MongoDB 副本集');
+  const committed = await mongoose.connection.transaction(async session => {
+    const rows: Awaited<ReturnType<typeof writeQuotationStatus>>[] = [];
+    for (const entry of entries) {
+      rows.push(await writeQuotationStatus(entry.customerId, entry.quotationId, input, actor, session));
+    }
+    return rows;
+  });
+  const result: QuotationDto[] = [];
+  for (const row of committed) result.push(await finishQuotationStatus(row, input, actor));
+  return result;
+}
+
 /** 删除报价单（必须属于该客户，双条件防越权） */
 export async function deleteQuotation(
   customerId: string,
@@ -563,7 +638,7 @@ export async function deleteQuotation(
 
   const customer = await Customer.findOne({ _id: customerId, ...projectScope(actor) }).select('_id ownerId projectId');
   if (!customer) throw ApiError.notFound(`客户不存在或已被删除（id=${customerId}）`);
-  assertCustomerAccess(actor, customer.ownerId, customer.projectId);
+  assertSalesCustomerAccess(actor, customer.ownerId, customer.projectId);
 
   const { deletedCount } = await Quotation.deleteOne({
     _id: new Types.ObjectId(quotationId),
@@ -591,7 +666,7 @@ export async function getQuotationSummary(actor?: AuthUser): Promise<{
   activePipelineAmount: number;
   unconvertedCount: number;
 }> {
-  const filter = await customerRefScope(actor);
+  const filter = await customerRefScope(actor, { salesTeam: true });
   const docs = await Quotation.find(filter)
     .select('status approvalStatus totalAmount grandTotal estimatedFreight currency exchangeRate')
     .lean();
@@ -696,13 +771,17 @@ export async function submitQuotationApproval(id: string, note: string | undefin
   if (!existing) throw ApiError.notFound('报价单不存在或无权访问');
   const cust = existing.customerId as unknown as { ownerId?: unknown } | null;
   if (!cust) throw ApiError.notFound('报价单不存在或已被移入回收站');
-  assertCustomerAccess(actor, cust?.ownerId, existing.projectId);
+  const { projectId: customerProject } = cust as { projectId?: unknown };
+  if (String(customerProject) !== String(existing.projectId)) throw ApiError.notFound('报价客户不属于当前项目');
+  assertSalesCustomerAccess(actor, cust.ownerId, existing.projectId);
 
-  existing.approvalStatus = 'pending_approval';
-  if (note !== undefined) existing.approvalNote = note.trim();
-  existing.version = (existing.version ?? 1) + 1;
-  await existing.save();
-  return toDto(existing);
+  const saved = await Quotation.findOneAndUpdate({ _id: id, ...projectScope(actor), version: existing.version ?? null }, {
+    $set: { approvalStatus: 'pending_approval', ...(note === undefined ? {} : { approvalNote: note.trim() }) },
+    $unset: { approvedBy: 1, approvedAt: 1, approvalFingerprint: 1 },
+    $inc: { version: 1 },
+  }, { new: true, runValidators: true });
+  if (!saved) throw ApiError.conflict('报价已变更，请刷新后重试');
+  return toDto(saved);
 }
 
 export async function reviewQuotationApproval(
@@ -711,18 +790,33 @@ export async function reviewQuotationApproval(
   note: string | undefined,
   actor: AuthUser,
 ): Promise<QuotationDto> {
-  if (!isProjectManager(actor)) {
-    throw ApiError.forbidden('仅管理员或项目管理员可审批报价单');
+  if (!isProjectManager(actor) && !actor.managedSalesUserIds?.length) {
+    throw ApiError.forbidden('仅管理员或当前销售组长可审批报价单');
   }
   if (!Types.ObjectId.isValid(id)) throw ApiError.badRequest('报价单 ID 格式不正确');
-  const existing = await Quotation.findOne({ _id: id, ...projectScope(actor) });
+  const scope = { _id: id, ...projectScope(actor) };
+  const existing = await Quotation.findOne(scope).populate('customerId', 'ownerId projectId');
   if (!existing) throw ApiError.notFound('报价单不存在或无权访问');
-
-  existing.approvalStatus = decision;
-  if (note !== undefined) existing.approvalNote = note.trim();
-  existing.approvedBy = new Types.ObjectId(actor.id);
-  existing.approvedAt = new Date();
-  existing.version = (existing.version ?? 1) + 1;
-  await existing.save();
-  return toDto(existing);
+  if (!existing.customerId) throw ApiError.notFound('报价单不存在或已被移入回收站');
+  const customer = existing.customerId as unknown as { ownerId?: Types.ObjectId; projectId: Types.ObjectId };
+  if (String(customer.projectId) !== String(existing.projectId)) throw ApiError.notFound('报价客户不属于当前项目');
+  assertSalesCustomerAccess(actor, customer.ownerId, existing.projectId);
+  if (!isProjectManager(actor) && [String(existing.createdBy ?? ''), String(customer.ownerId ?? '')].includes(actor.id)) {
+    throw ApiError.forbidden('销售组长自己的报价由项目管理员审批');
+  }
+  const policy = await quotationApprovalPolicy(existing.projectId, existing);
+  if (existing.approvalStatus !== 'pending_approval' && !policy.required) {
+    throw ApiError.conflict('报价当前无需审批');
+  }
+  const saved = await Quotation.findOneAndUpdate({ ...scope, version: existing.version ?? null }, {
+    $set: {
+      approvalStatus: decision, ...(note === undefined ? {} : { approvalNote: note.trim() }),
+      approvedBy: new Types.ObjectId(actor.id), approvedAt: new Date(),
+      ...(decision === 'approved' ? { approvalFingerprint: policy.fingerprint } : {}),
+    },
+    ...(decision === 'rejected' ? { $unset: { approvalFingerprint: 1 } } : {}),
+    $inc: { version: 1 },
+  }, { new: true, runValidators: true });
+  if (!saved) throw ApiError.conflict('报价已变更，请刷新后重试');
+  return toDto(saved);
 }

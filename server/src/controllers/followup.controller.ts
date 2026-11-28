@@ -17,8 +17,7 @@ import type { CreateFollowUpInput, ListFollowUpsQuery, UpdateFollowUpInput } fro
 
 /** POST /api/customers/:id/follow-ups —— customerId 从路径取 */
 export const createFollowUpHandler = asyncHandler(async (req: Request, res: Response) => {
-  // 归属校验：业务员只能给自己名下客户新增跟进
-  await getCustomerByIdOrThrow(req.params.id, req.user);
+  await getCustomerByIdOrThrow(req.params.id, req.user, { salesTeam: true });
   const input = req.body as CreateFollowUpInput;
   const data = await createFollowUp(req.params.id, input, req.user?.id, req.user?.projectId);
   sendSuccess(res, data, 201);
@@ -26,7 +25,7 @@ export const createFollowUpHandler = asyncHandler(async (req: Request, res: Resp
 
 /** GET /api/customers/:id/follow-ups —— 客户详情页的跟进历史 */
 export const listFollowUpsHandler = asyncHandler(async (req: Request, res: Response) => {
-  await getCustomerByIdOrThrow(req.params.id, req.user);
+  await getCustomerByIdOrThrow(req.params.id, req.user, { salesTeam: true });
   const query = req.query as unknown as ListFollowUpsQuery;
   const data = await listFollowUps(req.params.id, query.limit, req.user?.projectId);
   sendSuccess(res, data);
@@ -50,7 +49,6 @@ export const deleteFollowUpHandler = asyncHandler(async (req: Request, res: Resp
 
 /** GET /api/customers/:id/timeline —— 客户活动时间线 */
 export const getCustomerTimelineHandler = asyncHandler(async (req: Request, res: Response) => {
-  await getCustomerByIdOrThrow(req.params.id, req.user);
   const data = await getCustomerTimeline(req.params.id, 200, req.user);
   sendSuccess(res, data);
 });
