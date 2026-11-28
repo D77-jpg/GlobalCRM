@@ -12,28 +12,45 @@ export function ironhueLogoUrl(): string {
   return `${env.publicBaseUrl}${IRONHUE_LOGO_PATH}`;
 }
 
-/** 只允许项目品牌 logo，其余 img 一律丢弃（防追踪像素 / 钓鱼图） */
-function stripUnexpectedImages(html: string): string {
+export function inlineRaster(src: string) {
+  const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(src);
+  if (!match || match[2].length > 64 * 1024) return undefined;
+  const type = match[1];
+  const contentType = 'image/' + type;
+  const bytes = Buffer.from(match[2], 'base64');
+  return attachmentAllowed('image.' + type, contentType, bytes, 48 * 1024)
+    ? { type, contentType, bytes } : undefined;
+}
+
+/** Incoming mail keeps the original brand-only image policy. Authored replies may also contain bounded raster bytes. */
+function stripUnexpectedImages(html: string, allowInlineRaster: boolean): string {
   const allowed = new Map([
     [BRAND_LOGO_PATH, brandLogoUrl()],
     [IRONHUE_LOGO_PATH, ironhueLogoUrl()],
   ]);
+  let inlineBytes = 0;
   return html.replace(/<img\b[^>]*>/gi, (tag) => {
     const src = /src\s*=\s*"([^"]*)"/i.exec(tag)?.[1] ?? /src\s*=\s*'([^']*)'/i.exec(tag)?.[1] ?? '';
     // 前端编辑器里用同源相对路径（/api/brand/...）方便预览，发送前统一换成公网绝对地址；
-    // 除项目 logo 之外的图片一律删除。
+    // 仅人工回复可附带受限的本地光栅图片。
     for (const [relative, absolute] of allowed) {
       if (src === absolute) return tag;
       if (src === relative) return tag.replace(/src\s*=\s*("[^"]*"|'[^']*')/i, `src="${absolute}"`);
     }
-    return '';
+    const embedded = allowInlineRaster ? inlineRaster(src) : undefined;
+    if (!embedded || inlineBytes + embedded.bytes.length > 96 * 1024) return '';
+    inlineBytes += embedded.bytes.length;
+    return tag;
   });
 }
 
-export function safeMailHtml(html: string): string {
+export function safeMailHtml(html: string, { allowInlineRaster = false }: { allowInlineRaster?: boolean } = {}): string {
   const sanitized = sanitizeHtml(html, {
     allowedTags: ['p', 'br', 'div', 'span', 'strong', 'b', 'em', 'i', 'u', 's', 'blockquote', 'pre', 'code', 'ul', 'ol', 'li', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'h1', 'h2', 'h3', 'hr', 'a', 'img'],
-    allowedAttributes: { a: ['href', 'title', 'rel', 'data-no-track'], img: ['src', 'alt', 'width', 'height'], '*': ['style'] },
+    allowedAttributes: {
+      a: ['href', 'title', 'rel', 'data-no-track'], img: ['src', 'alt', 'width', 'height'], '*': ['style'],
+      ...(allowInlineRaster ? { table: ['border', 'cellpadding', 'cellspacing'] } : {}),
+    },
     allowedStyles: { '*': {
       color: [/^#[0-9a-f]{3,8}$/i, /^rgba?\([\d\s.,%]+\)$/i, /^[a-z]+$/i],
       'background-color': [/^#[0-9a-f]{3,8}$/i, /^rgba?\([\d\s.,%]+\)$/i, /^[a-z]+$/i],
@@ -44,11 +61,14 @@ export function safeMailHtml(html: string): string {
       'margin-bottom': [/^\d{1,3}(px|pt|em|rem)$/],
     } },
     allowedSchemes: ['https', 'http', 'mailto'],
+    ...(allowInlineRaster ? {
+      allowedSchemesByTag: { img: ['https', 'http', 'data'] },
+      transformTags: { table: () => ({ tagName: 'table', attribs: { border: '1', cellpadding: '6', cellspacing: '0' } }) },
+    } : {}),
     allowProtocolRelative: false,
-    // Only inert typography styles; no CSS URLs, forms or scripts. The single
-    // exception is the brand logo, which is filtered again by stripUnexpectedImages.
+    // Only inert typography styles; no CSS URLs, forms or scripts.
   });
-  return stripUnexpectedImages(sanitized);
+  return stripUnexpectedImages(sanitized, allowInlineRaster);
 }
 
 export function normalizeSubject(subject: string): string {

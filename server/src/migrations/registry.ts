@@ -14,6 +14,7 @@ import { quotationExchangeRateMigration } from './023-quotation-exchange-rate';
 import { runtimeSafetyMigration } from './024-runtime-safety';
 import { accountContactsDealsMigration } from './025-account-contacts-deals';
 import { salesGovernanceMigration } from './026-sales-governance';
+import { inquiryQuotationAttachmentMigration } from './027-inquiry-quotation-attachment';
 import {globalSiteWebhookMigration} from './010-globalsite-webhooks';
 import {globalSiteInquiryMigration} from './009-globalsite-inquiries';
 import { defaultOrganizationMigration } from './001-default-organization';
@@ -54,4 +55,5 @@ export const migrations: Migration[] = [
   runtimeSafetyMigration,
   accountContactsDealsMigration,
   salesGovernanceMigration,
+  inquiryQuotationAttachmentMigration,
 ];

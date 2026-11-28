@@ -14,6 +14,8 @@
  *  3. 已经带签名（含 {SIGNATURE_MARKER}）的内容不重复追加。
  */
 import env from '../config/env';
+import { createHash } from 'node:crypto';
+import { inlineRaster } from './mail-security';
 import { BRAND_LOGO_PATH, BRAND_LOGO_PNG_BASE64 } from '../constants/brand-logo';
 import { IRONHUE_LOGO_PATH, IRONHUE_LOGO_PNG_BASE64 } from '../constants/ironhue-logo';
 import { escapeHtml, htmlToPlainText } from '../utils/text';
@@ -119,7 +121,7 @@ const INLINE_BRAND_LOGOS = [
  * 这样收件人客户端（Foxmail / Outlook / Gmail / Apple Mail 等）无需回调 CRM 服务器
  * 或放行外部图片，即可稳定展示签名 logo；而 CRM 内部预览仍保留原 HTTP URL。
  */
-export function embedInlineBrandLogos(html: string): {
+export function embedInlineBrandLogos(html: string, allowInlineRaster = false): {
   html: string;
   inlineAttachments: SendMailAttachment[];
 } {
@@ -143,6 +145,16 @@ export function embedInlineBrandLogos(html: string): {
         });
       }
       return tag.replace(/\bsrc\s*=\s*(?:"[^"]*"|'[^']*')/i, `src="cid:${logo.cid}"`);
+    }
+    const image = allowInlineRaster ? inlineRaster(src) : undefined;
+    if (image) {
+      const hash = createHash('sha256').update(image.bytes).digest('hex').slice(0, 24);
+      const cid = `product-${hash}@globalcrm.invalid`;
+      attached.set(cid, {
+        filename: `product-${hash}.${image.type}`, content: image.bytes,
+        contentType: image.contentType, cid, contentDisposition: 'inline',
+      });
+      return tag.replace(/\bsrc\s*=\s*(?:"[^"]*"|'[^']*')/i, `src="cid:${cid}"`);
     }
     return tag;
   });

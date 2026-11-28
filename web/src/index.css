@@ -510,6 +510,8 @@
 .mail-preview a { @apply text-foreground font-medium underline underline-offset-2 break-all; }
 .mail-preview img { @apply my-1.5 block h-auto max-w-full rounded-md; }
 .mail-preview img + hr { display: none; }
+.mail-preview td,
+.mail-preview th { @apply border border-border px-2 py-1; }
 .mail-preview ul { @apply my-2 list-disc pl-6; }
 .mail-preview ol { @apply my-2 list-decimal pl-6; }
 .mail-preview blockquote { @apply my-2 border-l-2 border-foreground/30 pl-3 italic text-muted-foreground; }

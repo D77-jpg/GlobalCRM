@@ -81,13 +81,14 @@ export const reviewLetterHandler = asyncHandler(async (req: Request, res: Respon
 });
 
 export const previewLetterHandler = asyncHandler(async (req: Request, res: Response) => {
-  const { customerId, subject, content, recipientEmail } = req.body as {
+  const { customerId, subject, content, recipientEmail, mailKind } = req.body as {
     customerId: string;
     subject: string;
     content: string;
     recipientEmail?: string;
+    mailKind?: 'inbound_reply';
   };
-  const data = await previewLetter(customerId, subject ?? '', content ?? '', recipientEmail, req.user);
+  const data = await previewLetter(customerId, subject ?? '', content ?? '', recipientEmail, req.user, mailKind);
   sendSuccess(res, data);
 });
 

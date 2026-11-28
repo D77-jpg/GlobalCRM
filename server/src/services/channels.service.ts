@@ -419,6 +419,19 @@ export async function handleWhatsAppWebhookPayload(
 
 /* -------------------- Omnichannel Conversations & Messages -------------------- */
 
+export async function channelConversationScope(actor: AuthUser) {
+  const projectId = requireProjectId(actor);
+  const baseFilter: Record<string, unknown> = { projectId };
+  const hiddenCustomers = await archivedCustomerIds(actor);
+  if (hiddenCustomers.length) baseFilter.customerId = { $nin: hiddenCustomers };
+  if (!isProjectManager(actor)) {
+    const ownerId = new Types.ObjectId(actor.id);
+    const customerIds = await Customer.distinct('_id', { projectId, ownerId });
+    baseFilter.$and = [{ $or: [{ ownerId }, { ownerId: null }] }, { $or: [{ customerId: null }, { customerId: { $in: customerIds } }] }];
+  }
+  return baseFilter;
+}
+
 export async function listChannelConversations(
   actor: AuthUser,
   filters: {
@@ -437,17 +450,9 @@ export async function listChannelConversations(
     whatsappConnected: boolean;
   };
 }> {
-  const projectId = requireProjectId(actor);
-  const projectOid = new Types.ObjectId(projectId);
-  const baseFilter: Record<string, unknown> = { projectId: projectOid };
-  const hiddenCustomers = await archivedCustomerIds(actor);
-  if (hiddenCustomers.length) baseFilter.customerId = { $nin: hiddenCustomers };
+  const projectOid = requireProjectId(actor);
+  const baseFilter = await channelConversationScope(actor);
   const manager = isProjectManager(actor);
-  if (!manager) {
-    const ownerId = new Types.ObjectId(actor.id);
-    const customerIds = await Customer.distinct('_id', { projectId: projectOid, ownerId });
-    baseFilter.$and = [{ $or: [{ ownerId }, { ownerId: null }] }, { $or: [{ customerId: null }, { customerId: { $in: customerIds } }] }];
-  }
 
   const queryFilter: Record<string, unknown> = { ...baseFilter };
   if (filters.channel) queryFilter.channel = filters.channel;

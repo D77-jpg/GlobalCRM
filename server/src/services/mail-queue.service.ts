@@ -20,6 +20,8 @@ import {
 import { appendUnsubscribeFooter, isEmailSuppressed, suppressEmail, unsubscribeHeaders } from './mail-compliance.service';
 import { queuedTrackingHtml } from './mail-tracking.service';
 import { getAttachmentForDownload } from './attachment.service';
+import { renderLockedQuotationPdf } from './quotation-pdf.service';
+import { ApiError } from '../utils/ApiError';
 import { stripReplySubjectPrefix } from '../utils/text';
 import { automatedReviewIssue, repeatedOutreachIssue } from './agent/knowledge-send-gate';
 import { previousOutreachDrafts } from './agent/outreach-history';
@@ -211,6 +213,14 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
     result = { accepted: false, channel: 'smtp', error: '发送任务未绑定业务员邮箱，已阻止发送', durationMs: 0 };
   } else {
     try {
+      const quote = job.quotationAttachment
+        ? await renderLockedQuotationPdf({
+          projectId: String(job.projectId), organizationId: String(user.organizationId ?? ''),
+          customerId: String(job.customerId), attachment: job.quotationAttachment,
+        })
+        : undefined;
+      const maxAttachmentBytes = 10 * 1024 * 1024;
+      if (quote && quote.buffer.length > maxAttachmentBytes) throw ApiError.conflict('核准报价附件超过 10 MB');
       if (accountId && senderUserId) await reserveMailAttempt(accountId, String(job.projectId), senderUserId);
       const isInboundReply = job.mailKind === 'inbound_reply';
       const trackedHtml = job.tracking?.prepared ? queuedTrackingHtml(job.deliveryContent) : undefined;
@@ -228,13 +238,14 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
       const deliverySubject = job.outreachStep && job.outreachStep > 1
         ? (stripReplySubjectPrefix(job.subject) || job.subject)
         : job.subject;
-      const attachments: SendMailAttachment[] = [];
+      const attachments: SendMailAttachment[] = quote
+        ? [{ filename: quote.asciiFilename, content: quote.buffer, contentType: 'application/pdf' }] : [];
       if (job.attachmentIds?.length) {
-        let totalAttachmentBytes = 0;
-        for (const attachmentId of job.attachmentIds.slice(0, 5)) {
+        let totalAttachmentBytes = quote?.buffer.length ?? 0;
+        for (const attachmentId of job.attachmentIds.slice(0, 5 - attachments.length)) {
           try {
             const loaded = await getAttachmentForDownload(String(job.customerId), String(attachmentId), String(job.projectId));
-            if (totalAttachmentBytes + loaded.buffer.length > 10 * 1024 * 1024) continue;
+            if (totalAttachmentBytes + loaded.buffer.length > maxAttachmentBytes) continue;
             totalAttachmentBytes += loaded.buffer.length;
             attachments.push({ filename: loaded.originalName, content: loaded.buffer, contentType: loaded.mimeType });
           } catch {
@@ -242,7 +253,7 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
           }
         }
       }
-      const inlined = embedInlineBrandLogos(withUnsubscribe.html);
+      const inlined = embedInlineBrandLogos(withUnsubscribe.html, isInboundReply);
       const deliveryAttachments = inlined.inlineAttachments.length
         ? [...attachments, ...inlined.inlineAttachments]
         : attachments;

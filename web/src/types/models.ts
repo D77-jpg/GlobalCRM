@@ -548,6 +548,7 @@ export interface DevelopmentLetter {
   tracking?: MailTrackingSummary;
   aiSnapshot?: { subject: string; contentText: string; at: string | Date };
   attachmentIds?: string[];
+  quotationAttachment?: { quotationId: string; quotationNo: string; version: number };
 }
 
 export interface MailTrackingSummary {
@@ -608,6 +609,7 @@ export interface ResendLetterPayload {
   recipientEmail?: string;
   markAsDeveloped?: boolean;
   attachmentIds?: string[];
+  quotation?: { quotationId: string; version: number };
 }
 
 export interface SendLetterResult {

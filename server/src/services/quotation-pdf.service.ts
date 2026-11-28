@@ -9,7 +9,9 @@
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import PDFDocument from 'pdfkit';
-import { Customer, Project, Quotation, type QuotationDocument } from '../models';
+import { Types } from 'mongoose';
+import { Customer, Deal, Project, Quotation, type QuotationDocument } from '../models';
+import type { QuotationLetterAttachment } from '../models/DevelopmentLetter';
 import { PRODUCT_NAME } from '../constants/brand';
 import { ApiError } from '../utils/ApiError';
 import { canIssueQuotation, quotationApprovalPolicy } from './quotation-approval-policy.service';
@@ -44,6 +46,7 @@ export interface QuotationPdfResult {
   version: number;
   filename: string;
   asciiFilename: string;
+  quotationNo: string;
 }
 
 const pdfCache = new Map<string, QuotationPdfResult>();
@@ -264,49 +267,104 @@ export async function renderCrmQuotationPdf(input: {
   return renderQuotationPdfInternal({ ...input, requireExternalId: false });
 }
 
+export async function inquiryQuoteLinkFilter(scope: { organizationId: string; projectId: string; customerId: string; inquiryId: string }) {
+  const deal = await Deal.findOne({
+    organizationId: scope.organizationId, projectId: scope.projectId, accountId: scope.customerId,
+    source: 'globalsite', sourceKey: scope.inquiryId,
+  }).select('_id').lean();
+  return { dealId: { $in: deal ? [null, deal._id] : [null] } };
+}
+
+export function renderApprovedQuotationPdf(input: {
+  projectId: string;
+  organizationId: string;
+  customerId: string;
+  quotationId: string;
+  inquiryId?: string;
+  expectedVersion?: number;
+}): Promise<QuotationPdfResult> {
+  if (!Types.ObjectId.isValid(input.organizationId)) throw ApiError.notFound('缺少报价组织归属');
+  return renderQuotationPdfInternal({ ...input, requireExternalId: false, requireApproval: true });
+}
+
+export async function renderLockedQuotationPdf(input: {
+  projectId: string;
+  organizationId: string;
+  customerId: string;
+  attachment: QuotationLetterAttachment;
+}) {
+  const { attachment } = input;
+  const pdf = await renderApprovedQuotationPdf({
+    projectId: input.projectId, organizationId: input.organizationId, customerId: input.customerId,
+    quotationId: String(attachment.quotationId), expectedVersion: attachment.version,
+    inquiryId: attachment.inquiryId ? String(attachment.inquiryId) : undefined,
+  });
+  if (pdf.etag !== attachment.etag) throw ApiError.conflict('报价 PDF 已变化，请重新确认待审回复');
+  return pdf;
+}
+
 async function renderQuotationPdfInternal(input: {
   projectId: string;
   quotationId: string;
   requireExternalId: boolean;
+  requireApproval?: boolean;
+  organizationId?: string;
+  customerId?: string;
+  inquiryId?: string;
+  expectedVersion?: number;
 }): Promise<QuotationPdfResult> {
+  const tenant = input.organizationId ? new Types.ObjectId(input.organizationId) : undefined;
+  const scope = { projectId: input.projectId, ...(tenant ? { organizationId: tenant } : {}) };
+  const deal = input.inquiryId && input.customerId && input.organizationId
+    ? await inquiryQuoteLinkFilter({ ...input, inquiryId: input.inquiryId, customerId: input.customerId, organizationId: input.organizationId })
+    : {};
   const quotation = await Quotation.findOne({
     _id: input.quotationId,
-    projectId: input.projectId,
+    ...scope,
+    ...(input.customerId ? { customerId: input.customerId } : {}),
+    ...deal,
   }).select('+approvalFingerprint');
   if (!quotation) throw ApiError.notFound('报价不存在或不属于当前项目');
 
   // Resolve the owning project before consulting the cache. Never borrow another
   // enterprise's global defaults, including when this project's website is empty.
-  const project = await Project.findById(input.projectId).select('companyName website').lean();
+  const project = await Project.findOne({ _id: input.projectId, ...(tenant ? { organizationId: tenant, status: 'active' } : {}) })
+    .select('companyName website').lean();
   if (!project) throw ApiError.notFound('报价所属项目不存在');
   const branding: PdfBranding = { companyName: project.companyName, website: project.website || '' };
   const policy = await quotationApprovalPolicy(quotation.projectId, {
     items: quotation.items, currency: quotation.currency, exchangeRate: quotation.exchangeRate,
-  });
+  }, undefined, tenant);
   const watermark = !canIssueQuotation(quotation, policy) ||
     (quotation.status === 'draft' && quotation.approvalStatus !== 'approved');
-  const brandingDigest = createHash('sha256').update(JSON.stringify(branding)).digest('hex');
   const version = quotation.version ?? 1;
-  const cacheKey = `${input.projectId}:${input.quotationId}:${version}:${brandingDigest}:${input.requireExternalId ? 'int' : 'crm'}:${watermark}`;
-  const cached = getCachedPdf(cacheKey);
-  if (cached) return cached;
+  if (input.requireApproval && (watermark || quotation.approvalStatus !== 'approved' ||
+      ['rejected', 'expired'].includes(quotation.status) ||
+      (input.expectedVersion !== undefined && version !== input.expectedVersion))) {
+    throw ApiError.conflict('报价版本或核准状态已变化，请重新选择已核准报价');
+  }
 
   const customer = await Customer.findOne({
     _id: quotation.customerId,
-    projectId: input.projectId,
+    ...scope,
   }).select('name company email phone country externalId');
   if (!customer) throw ApiError.notFound('报价所属客户不存在');
   if (input.requireExternalId && !customer.externalId) throw ApiError.notFound('报价未关联外部客户引用');
+  const pdfCustomer = {
+    name: customer.name,
+    company: customer.company,
+    email: customer.email,
+    phone: customer.phone,
+    country: customer.country,
+    externalId: customer.externalId || String(customer._id),
+  };
+  const identityDigest = createHash('sha256').update(JSON.stringify([branding, pdfCustomer])).digest('hex');
+  const cacheKey = `${input.projectId}:${input.quotationId}:${version}:${identityDigest}:${input.requireExternalId ? 'int' : 'crm'}:${watermark}`;
+  const cached = getCachedPdf(cacheKey);
+  if (cached) return cached;
 
   try {
-    const buffer = await buildPdf(quotation, {
-      name: customer.name,
-      company: customer.company,
-      email: customer.email,
-      phone: customer.phone,
-      country: customer.country,
-      externalId: customer.externalId || String(customer._id),
-    }, branding, watermark);
+    const buffer = await buildPdf(quotation, pdfCustomer, branding, watermark);
     const digest = createHash('sha256')
       .update(`${String(quotation._id)}:${version}:`)
       .update(buffer)
@@ -318,6 +376,7 @@ async function renderQuotationPdfInternal(input: {
       version,
       filename: `报价单-${quotation.quotationNo}.pdf`,
       asciiFilename: `Quotation-${quotationNo || String(quotation._id)}.pdf`,
+      quotationNo: quotation.quotationNo,
     };
     cachePdf(cacheKey, result);
     return result;

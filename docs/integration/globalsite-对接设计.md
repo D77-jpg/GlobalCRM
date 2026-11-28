@@ -148,3 +148,9 @@ S7 每15分钟/手动拉C1产品与资料，保持空页水位；本地人工修
 ## C5 实施契约（用户已确认）
 
 用户于 2026-11-06 确认 oauth-设计.md 推荐方案。身份协议使用独立 /oidc 路径，标准 OIDC 响应；私有授权与客户端管理走 CRM Cookie/sid + CSRF。唯一机器定义已加入 integration-v1.openapi.yaml 的 C5 组件与端点级 servers，旧 Integration API 及 C1–C4 冻结不变。OAuth scope 仅 openid/profile/email/crm.context/offline_access，不授予业务接口权限；后台同步仍使用 C2 服务凭证。部署索引迁移011；可选配置缺失只关闭新功能。GlobalSite 接收入口和账号绑定另补。
+
+## P1-3 收件箱与核准报价
+
+CRM 用户收件箱通过 `/api/inbox` 访问邮件、渠道、官网询盘及待审稿。官网询盘详情、核准报价筛选和附报价回复由 `/api/inbox/inquiries/{inquiryId}` 下的端点提供。旧 C3 查询、阅读及空请求体草稿接口维持冻结约定。
+
+附报价操作要求 CRM 用户、当前项目和有权处理的客户。核准报价需适用于本询盘商机。草稿锁定原询盘收件人、报价版本与 PDF 内容摘要。人工审核与发送提交显式报价版本，队列再次检查附件。数据格式与权限以唯一 OpenAPI 及独立快照 `globalcrm-p1-3-inbox.json` 为准。GlobalSite 服务凭证的权限范围沿用 C3。

@@ -69,16 +69,18 @@ export const NAV_ITEMS: NavItem[] = [
   { to: ROUTES.dashboard, labelKey: 'nav.dashboard', group: 'workspace', icon: LayoutDashboard, end: true },
   { to: ROUTES.prospecting, labelKey: 'nav.prospecting', group: 'workspace', icon: Target, end: false },
   { to: ROUTES.customers, labelKey: 'nav.customers', group: 'workspace', icon: Users, end: false },
-  { to: ROUTES.customs, labelKey: 'nav.tradeIntelligence', group: 'workspace', icon: Globe2, end: false },
-  { to: '/mail', labelKey: 'nav.mail', group: 'workspace', icon: Mail, end: false },
-  { to: ROUTES.channels, labelKey: 'nav.channels', group: 'workspace', icon: MessageSquare, end: false },
+  { to: '/inbox', labelKey: 'inbox.title', group: 'workspace', icon: Mail, end: false },
   { to: ROUTES.quotations, labelKey: 'nav.quotations', group: 'workspace', icon: ReceiptText, end: false },
-  { to: ROUTES.outreachAutomation, labelKey: 'nav.outreach', group: 'workspace', icon: Bot, end: false },
-  { to: ROUTES.letters, labelKey: 'nav.letters', group: 'workspace', icon: Send, end: false },
+  { to: '/knowledge', labelKey: 'nav.knowledge', group: 'workspace', icon: BookOpen, end: false },
+  { to: ROUTES.products, labelKey: 'nav.products', group: 'workspace', icon: Package, end: false },
+  { to: '/settings', labelKey: 'inbox.settings', group: 'workspace', icon: Settings2, end: true },
 
   // 业务资源 · 知识、产品、模板与项目空间
-  { to: '/knowledge', labelKey: 'nav.knowledge', group: 'resources', icon: BookOpen, end: false },
-  { to: ROUTES.products, labelKey: 'nav.products', group: 'resources', icon: Package, end: false },
+  { to: ROUTES.customs, labelKey: 'nav.tradeIntelligence', group: 'resources', icon: Globe2, end: false },
+  { to: '/mail', labelKey: 'nav.mail', group: 'resources', icon: Mail, end: false },
+  { to: ROUTES.channels, labelKey: 'nav.channels', group: 'resources', icon: MessageSquare, end: false },
+  { to: ROUTES.outreachAutomation, labelKey: 'nav.outreach', group: 'resources', icon: Bot, end: false },
+  { to: ROUTES.letters, labelKey: 'nav.letters', group: 'resources', icon: Send, end: false },
   { to: ROUTES.templates, labelKey: 'nav.templates', group: 'resources', icon: FileText, end: false },
   { to: ROUTES.projects, labelKey: 'nav.projects', group: 'resources', icon: FolderKanban, end: true, managerOnly: true },
 
@@ -224,7 +226,7 @@ function NavList({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: (
 
   const items = React.useMemo(
     () => NAV_ITEMS.filter(
-      (item) => (!item.adminOnly || isAdmin)
+      (item) => item.group === 'workspace' && (!item.adminOnly || isAdmin)
         && (!item.managerOnly || canManageProjects)
         && (!item.platformOnly || isPlatformAdmin)
         && (!item.featureFlag || features[item.featureFlag]),
@@ -234,8 +236,6 @@ function NavList({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: (
 
   const rawGroups: Array<{ key: NavGroupKey; label: string; items: NavItem[] }> = [
     { key: 'workspace', label: language === 'zh' ? '工作空间' : 'Workspace', items: items.filter((item) => item.group === 'workspace') },
-    { key: 'resources', label: language === 'zh' ? '业务资源' : 'Resources', items: items.filter((item) => item.group === 'resources') },
-    { key: 'manage', label: language === 'zh' ? '系统管理' : 'Administration', items: items.filter((item) => item.group === 'manage') },
   ];
   const groups = rawGroups.filter((g) => g.items.length > 0);
 

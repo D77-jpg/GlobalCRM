@@ -1,7 +1,7 @@
 import mongoose, { Types } from 'mongoose';
 import { createHash } from 'node:crypto';
 import { IntegrationInquiry, IntegrationInquiryAttachment, IntegrationInquiryLock } from '../models/IntegrationInquiry';
-import { Customer, Project, User, IntegrationIdempotency, Product } from '../models';
+import { Customer, DevelopmentLetter, Project, Quotation, User, IntegrationIdempotency, Product } from '../models';
 import { getTenantContext } from '../models/tenant-context';
 import { ApiError } from '../utils/ApiError';
 import { encryptCredential, decryptCredential } from './credential-crypto';
@@ -14,6 +14,9 @@ import { getCustomerByIdOrThrow } from './customer.service';
 import { isEmailSuppressed } from './mail-compliance.service';
 import { sendLetter } from './letter.service';
 import { recordGlobalSiteDeal } from './account-deal.service';
+import { canIssueQuotation, quotationApprovalPolicy } from './quotation-approval-policy.service';
+import { inquiryQuoteLinkFilter, renderApprovedQuotationPdf } from './quotation-pdf.service';
+import type { QuotationLetterAttachment } from '../models/DevelopmentLetter';
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const literal = (s: string) => s.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&');
 export function inquiryScope(projectId: string) {
@@ -139,6 +142,7 @@ export async function ownGlobalSiteInquiry(id: string, actor: AuthUser) {
 }
 export async function listGlobalSiteInquiries(actor: AuthUser, query: {
     customerId?: string;
+    inquiryId?: string;
     cursor?: string;
     limit: number;
 }) {
@@ -149,7 +153,10 @@ export async function listGlobalSiteInquiries(actor: AuthUser, query: {
         const archived = await Customer.findOne({ ...target, archivedAt: { $type: 'date' } }).select('_id').lean();
         if (archived) customers.push(archived);
     }
-    const rows = await IntegrationInquiry.find({ ...scope, customerId: { $in: customers.map(c => c._id) }, ...(query.cursor ? { _id: { $lt: query.cursor } } : {}) }).select('+secret').sort({ _id: -1 }).limit(query.limit + 1);
+    const rows = await IntegrationInquiry.find({
+        ...scope, customerId: { $in: customers.map(c => c._id) },
+        ...(query.inquiryId ? { _id: query.inquiryId } : query.cursor ? { _id: { $lt: query.cursor } } : {}),
+    }).select('+secret').sort({ _id: -1 }).limit(query.limit + 1);
     const items = [];
     for (const row of rows.slice(0, query.limit)) {
         const body = inquiryPayload(row), jobs = await IntegrationInquiryAttachment.find({ ...scope, inquiryId: row._id });
@@ -177,14 +184,68 @@ export async function markInquiryRead(id: string, actor: AuthUser) {
     return { read: true };
 }
 const escape = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
-export async function draftInquiryReply(id: string, actor: AuthUser) {
+export async function listInquiryReplyQuotations(id: string, actor: AuthUser, offset: number) {
+    const row = await ownGlobalSiteInquiry(id, actor);
+    const scope = inquiryScope(actor.projectId!);
+    const customer = await getCustomerByIdOrThrow(String(row.customerId), actor);
+    const deal = await inquiryQuoteLinkFilter({
+        projectId: String(scope.projectId), organizationId: String(scope.organizationId), customerId: String(customer._id), inquiryId: id,
+    });
+    const quotes = await Quotation.find({
+        ...scope, ...deal, customerId: customer._id, approvalStatus: 'approved', status: { $nin: ['rejected', 'expired'] },
+    }).select('quotationNo title currency totalAmount version items exchangeRate approvalStatus +approvalFingerprint')
+        .sort({ updatedAt: -1, _id: -1 }).skip(offset).limit(21).lean();
+    const candidates = await Promise.all(quotes.slice(0, 20).map(async quote => {
+        const policy = await quotationApprovalPolicy(scope.projectId, quote);
+        return canIssueQuotation(quote, policy) ? {
+            id: String(quote._id), quotationNo: quote.quotationNo, title: quote.title,
+            currency: quote.currency, totalAmount: quote.totalAmount, version: quote.version ?? 1,
+        } : null;
+    }));
+    return { items: candidates.filter(value => value !== null), nextOffset: quotes.length > 20 ? offset + 20 : null };
+}
+
+export async function draftInquiryReply(id: string, actor: AuthUser, selection?: { quotationId: string; version: number }) {
     const row = await ownGlobalSiteInquiry(id, actor), body = inquiryPayload(row);
     await getCustomerByIdOrThrow(String(row.customerId), actor);
     if (await isEmailSuppressed(actor.projectId!, body.contact.email))
         throw ApiError.conflict('该收件人已进入不再发送名单');
+    const scope = inquiryScope(actor.projectId!);
+    const key = 'globalsite_inquiry_' + row._id;
+    let attachment: QuotationLetterAttachment | undefined;
+    if (selection) {
+        const pdf = await renderApprovedQuotationPdf({
+            projectId: String(scope.projectId), organizationId: String(scope.organizationId), customerId: String(row.customerId),
+            inquiryId: id, quotationId: selection.quotationId, expectedVersion: selection.version,
+        });
+        if (pdf.buffer.length > 10 * 1024 * 1024) throw ApiError.conflict('核准报价附件超过 10 MB');
+        attachment = {
+            inquiryId: row._id, quotationId: new Types.ObjectId(selection.quotationId),
+            quotationNo: pdf.quotationNo, version: pdf.version, etag: pdf.etag,
+        };
+        const existing = await DevelopmentLetter.findOne({ ...scope, customerId: row.customerId, requestKey: key });
+        if (existing) {
+            if (existing.status !== 'draft' || existing.recipientEmail.toLowerCase() !== body.contact.email.toLowerCase()) {
+                throw ApiError.conflict('询盘草稿状态或收件人已变化，请复核原草稿');
+            }
+            if (existing.attachmentIds?.length) throw ApiError.conflict('请先移除草稿的其他文件附件，再添加核准报价');
+            if (existing.quotationAttachment?.etag !== attachment.etag) {
+                const changed = await DevelopmentLetter.updateOne({
+                    ...scope, customerId: row.customerId, _id: existing._id, status: 'draft', updatedAt: existing.updatedAt,
+                }, { $set: { quotationAttachment: attachment }, $unset: { review: 1, outreachStep: 1 } });
+                if (!changed.modifiedCount) throw ApiError.conflict('草稿已变化，请刷新后重试');
+            }
+            return { letterId: existing.id, customerId: String(row.customerId), status: 'draft', url: '/customers/' + row.customerId + '#letters' };
+        }
+    }
     const subject = 'Re: Your inquiry from ' + body.site.name;
     const paragraphs = ['Dear ' + body.contact.name + ',', 'Thank you for your inquiry. We have received your requirements and will review them with our team.', body.products.length ? 'We will review your interest in ' + body.products.map(p => p.name).join(', ') + '.' : 'Please share any additional application or specification details you would like us to consider.', 'We will confirm product suitability, availability and commercial terms separately before making a proposal.'];
     const content = paragraphs.map(s => '<p>' + escape(s) + '</p>').join('');
-    const saved = await sendLetter({ customerId: String(row.customerId), subject: subject.slice(0, 300), content, recipientEmail: body.contact.email, saveAsDraft: true, markAsDeveloped: false, mailKind: 'inbound_reply', requestKey: 'globalsite_inquiry_' + row._id }, actor);
+    const saved = await sendLetter({ customerId: String(row.customerId), subject: subject.slice(0, 300), content,
+        recipientEmail: body.contact.email, saveAsDraft: true, markAsDeveloped: false, mailKind: 'inbound_reply', requestKey: key }, actor, attachment);
+    if (attachment && (saved.letter.quotationAttachment?.quotationId !== String(attachment.quotationId) ||
+            saved.letter.quotationAttachment?.version !== attachment.version)) {
+        throw ApiError.conflict('询盘草稿已被同时建立，请刷新后重新选择报价');
+    }
     return { letterId: saved.letter.id, customerId: String(row.customerId), status: 'draft', url: '/customers/' + row.customerId + '#letters' };
 }

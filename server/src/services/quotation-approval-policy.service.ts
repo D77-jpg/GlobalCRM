@@ -24,7 +24,9 @@ export function isOfficialQuotationStatus(status?: QuotationStatus): boolean {
   return status === 'sent' || status === 'negotiating' || status === 'accepted';
 }
 
-export async function quotationApprovalPolicy(projectId: Types.ObjectId, quote: ApprovalQuote, session?: ClientSession) {
+export async function quotationApprovalPolicy(
+  projectId: Types.ObjectId, quote: ApprovalQuote, session?: ClientSession, organizationId = currentOrganizationId(),
+) {
   const productIds = [...new Set(quote.items.flatMap(item => item.productId ? [String(item.productId)] : []))];
   const skus = [...new Set(quote.items.map(item => normalizedSku(item.sku)).filter(Boolean))];
   const names = [...new Set(quote.items.flatMap(item => !item.productId ? [item.productName.trim()] : []))];
@@ -33,7 +35,6 @@ export async function quotationApprovalPolicy(projectId: Types.ObjectId, quote: 
     ...(skus.length ? [{ sku: { $in: skus } }] : []),
     ...(names.length ? [{ name: { $in: names } }] : []),
   ];
-  const organizationId = currentOrganizationId();
   const products = filters.length && organizationId ? await Product.find({ projectId, organizationId, $or: filters })
     .select('sku name floorPrice floorPriceCurrency unitCost unitCostCurrency targetMarginPct').session(session ?? null).lean() : [];
   const byId = new Map(products.map(product => [String(product._id), product]));

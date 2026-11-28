@@ -1,11 +1,14 @@
 import { before, after, beforeEach, test, mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
+import { Types } from 'mongoose';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import yaml from 'js-yaml';
 import Ajv from 'ajv';
 import addFormats from 'ajv-formats';
+import nodemailer from 'nodemailer';
+import { simpleParser } from 'mailparser';
 import { inquiryFixture } from './fixtures/integration-inquiry';
 let f: Awaited<ReturnType<typeof inquiryFixture>>;
 before(async () => { f = await inquiryFixture(); });
@@ -15,6 +18,11 @@ const spec = yaml.load(readFileSync(join(__dirname, '../../docs/integration/inte
 const ajv = new Ajv({ strict: false, allErrors: true });
 addFormats(ajv);
 function check(r: any) { const s = spec.paths['/inquiries'].post.responses[r.status]?.content?.['application/json']?.schema; assert(s, 'Undocumented status ' + r.status); const v = ajv.compile({ ...s, components: spec.components }); assert(v(r.body), ajv.errorsText(v.errors)); }
+function assertInboxSchema(path: string, method: 'get' | 'post', body: unknown) {
+    const schema = spec.paths[path][method].responses['200'].content['application/json'].schema;
+    const valid = ajv.compile({ ...schema, components: spec.components });
+    assert(valid(body), ajv.errorsText(valid.errors));
+}
 function body(extra: any = {}) { return { schemaVersion: '1.0', sourceSystem: 'globalsite', externalInquiryId: randomUUID(), site: { id: 'fixture-site', name: 'Fictional Site' }, submittedAt: new Date().toISOString(), contact: { name: 'Fictional Buyer', email: randomUUID() + '@example.invalid', phone: '', company: 'Fictional Buyer Company', country: 'Germany' }, products: [{ globalSiteProductId: 'fixture-product', crmProductId: String(f.product._id), name: 'Fixture Pump' }], quantity: 12, message: 'Please discuss product options for our purchasing project.', attachments: [], source: { pageUrl: 'https://fixture.example.invalid/products/', referrer: null, utm: { source: 'fixture', medium: null, campaign: null, term: null, content: null }, device: 'desktop', firstVisitAt: null }, spamScore: 0, ...extra }; }
 test('C3 HTTP contract: required scope, project binding, strict lengths, valid response, request logs redact body', async () => {
     for (const [payload, opts, status] of [[body(), { token: f.limited.token }, 403], [body(), { project: String(f.other._id) }, 404], [body(), { project: String(f.another._id) }, 404], [body({ message: 'x'.repeat(8001) }), {}, 422], [body({ unexpected: 'no' }), {}, 422]] as any[]) {
@@ -168,6 +176,209 @@ test('P0-4 preserves archived business records and sends fresh website inquiries
     const events = await f.asA(() => f.m.AuditLog.find({ targetId: customerId, action: { $in: ['customer.delete', 'customer.restore'] } }));
     assert.deepEqual(events.map(event => event.action).sort(), ['customer.delete', 'customer.restore']);
 });
+
+test('approved quotation is pinned to an inquiry draft and reviewed before the real queue path sends it', async () => {
+    const contact = { name: 'Fictional quotation buyer', email: randomUUID() + '@quote.inquiries.invalid', phone: '', company: '', country: '' };
+    const first = await f.request('/inquiries', body({ contact }));
+    const another = await f.request('/inquiries', body({ contact }));
+    assert.equal(first.status, 201);
+    assert.equal(another.body.data.customerId, first.body.data.customerId);
+    const { customerId, inquiryId } = first.body.data;
+    const deal = await f.asA(() => f.m.Deal.findOne({ accountId: customerId, source: 'globalsite', sourceKey: another.body.data.inquiryId }));
+    assert(deal);
+    const headers = f.headers(f.tokenFor(f.manager));
+    async function request(path: string, method: string, payload?: unknown) {
+        return fetch(f.base + '/api' + path, { headers, method, body: payload === undefined ? undefined : JSON.stringify(payload) });
+    }
+    async function approvedQuote(title: string) {
+        const created = await f.userRequest('/customers/' + customerId + '/quotations', {
+            title, currency: 'USD', items: [{ productName: 'Fictional shipping kit', quantity: 25, unitPrice: 8.4 }],
+        });
+        assert.equal(created.status, 201);
+        const id = created.body.data.id;
+        assert.equal((await f.userRequest('/quotations/' + id + '/submit-approval', {})).status, 200);
+        const reviewed = await f.userRequest('/quotations/' + id + '/review-approval', { decision: 'approved' });
+        assert.equal(reviewed.status, 200);
+        return reviewed.body.data;
+    }
+    const quote = await approvedQuote('Fictional reply quotation');
+    const unrelated = await approvedQuote('Fictional unrelated Deal quotation');
+    assert.equal((await request('/accounts/' + customerId + '/deals/' + deal.id + '/quotations/' + unrelated.id, 'PUT')).status, 200);
+    const inboxPath = '/inbox/inquiries/' + inquiryId;
+    const available = await f.userRequest(inboxPath + '/quotations');
+    assert.equal(available.status, 200);
+    assertInboxSchema('/inbox/inquiries/{inquiryId}/quotations', 'get', available.body);
+    const inquiry = await f.userRequest(inboxPath + '?customerId=' + customerId);
+    assert.equal(inquiry.status, 200);
+    assertInboxSchema('/inbox/inquiries/{inquiryId}', 'get', inquiry.body);
+    assert.equal(inquiry.body.data.items[0].id, inquiryId);
+    assert.equal((await f.userRequest('/globalsite-inquiries?inquiryId=' + inquiryId)).status, 422);
+    assert.deepEqual(available.body.data.items.map((value: { id: string }) => value.id), [quote.id]);
+    const reply = inboxPath + '/reply-draft';
+    const selection = { quotation: { quotationId: quote.id, version: quote.version } };
+    assert.equal((await f.userRequest(reply, {})).status, 422);
+    assert.equal((await f.userRequest(reply, { quotation: { quotationId: unrelated.id, version: unrelated.version } })).status, 404);
+    assert.equal((await f.userRequest(reply, selection, f.viewer)).status, 403);
+    const oldReplyPath = '/globalsite-inquiries/' + inquiryId + '/reply-draft';
+    assert.equal((await f.userRequest(oldReplyPath, selection)).status, 422);
+    const preexisting = await f.userRequest(oldReplyPath, {});
+    const draft = await f.userRequest(reply, selection);
+    assert.equal(draft.status, 200);
+    assertInboxSchema('/inbox/inquiries/{inquiryId}/reply-draft', 'post', draft.body);
+    assert.equal(draft.body.data.letterId, preexisting.body.data.letterId);
+    assert.equal((await f.userRequest(reply, selection)).body.data.letterId, draft.body.data.letterId);
+    const letter = '/letters/' + draft.body.data.letterId;
+    const detail = await f.userRequest(letter);
+    assert.deepEqual(detail.body.data.quotationAttachment, {
+        quotationId: quote.id, quotationNo: quote.quotationNo, version: quote.version,
+    });
+    const preview = await request(letter + '/quotation', 'GET');
+    assert.equal(preview.status, 200);
+    const expectedPdf = Buffer.from(await preview.arrayBuffer());
+    assert.ok(expectedPdf.subarray(0, 4).equals(Buffer.from('%PDF')));
+    assert.ok(!expectedPdf.includes(Buffer.from('DRAFT')));
+    assert.equal((await f.userRequest(letter + '/resend', {})).status, 409);
+    assert.equal((await f.userRequest(letter + '/review', { decision: 'approve' })).status, 409);
+    assert.equal((await f.userRequest(letter + '/resend', selection)).status, 409);
+    const firstPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGM4wcAAAAJcAMlDyBJGAAAAAElFTkSuQmCC';
+    const secondPng = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYDgBAADMAMkncsFaAAAAAElFTkSuQmCC';
+    const content = '<p>Fixture specifications</p><table><tbody><tr><td>Material</td><td>Canvas</td></tr></tbody></table>'
+        + '<p><img src="data:image/png;base64,' + firstPng + '" alt="Fixture sample">'
+        + '<img src="https://fixture.example.invalid/tracker.png"><img src="data:image/png;base64,AAAA"></p>';
+    const rendered = await f.userRequest('/letters/preview', {
+        customerId, subject: 'Re: Fixture specifications', content, mailKind: 'inbound_reply',
+    });
+    assert.equal(rendered.status, 200);
+    assert.match(rendered.body.data.html, /<table[^>]*>[\s\S]*Material[\s\S]*Canvas/);
+    assert.ok(rendered.body.data.html.includes(firstPng));
+    assert.ok(!rendered.body.data.html.includes('tracker.png'));
+    assert.ok(!rendered.body.data.html.includes('base64,AAAA'));
+    assert.match(rendered.body.data.text, /Material \| Canvas/);
+    const approved = await f.userRequest(letter + '/review', { decision: 'approve', ...selection, content });
+    assert.equal(approved.status, 200);
+    const changedImage = { ...selection, content: content.replace(firstPng, secondPng) };
+    assert.equal((await f.userRequest(letter + '/resend', changedImage)).status, 409);
+    const scheduled = await f.userRequest(letter + '/resend', { scheduledAt: new Date(Date.now() + 300000).toISOString(), ...selection });
+    assert.equal(scheduled.status, 201);
+    await f.asA(() => f.m.DevelopmentLetter.updateOne({ _id: draft.body.data.letterId }, { $set: { nextAttemptAt: new Date(0) } }));
+    const { processMailJob } = await import('../src/services/mail-queue.service');
+    let sent = 0;
+    await f.tenant.runWithTenant({ bypass: true }, () => processMailJob(draft.body.data.letterId, async payload => {
+        sent++;
+        const transport = nodemailer.createTransport({ streamTransport: true, buffer: true });
+        const mime = await transport.sendMail({ from: 'sender@fixture.invalid', to: payload.to,
+            subject: payload.subject, html: payload.html, text: payload.text, attachments: payload.attachments });
+        const email = await simpleParser(mime.message, { skipImageLinks: true });
+        const pdf = email.attachments.find(part => part.contentType === 'application/pdf');
+        const product = email.attachments.find(part => part.contentId?.includes('product-'));
+        assert.deepEqual(pdf?.content, expectedPdf);
+        assert.deepEqual(product?.content, Buffer.from(firstPng, 'base64'));
+        assert(product?.cid && email.html && email.html.includes('cid:' + product.cid));
+        assert.match(email.html, /Material[\s\S]*Canvas/);
+        assert.ok(!email.html.includes('tracker.png'));
+        assert.match(email.text ?? '', /Material \| Canvas/);
+        return { accepted: true, channel: 'mock', durationMs: 1 };
+    }));
+    assert.equal(sent, 1);
+    assert.equal((await f.m.DevelopmentLetter.findById(draft.body.data.letterId))?.status, 'sent');
+    assert.equal((await f.userRequest(letter + '/resend', changedImage)).status, 409);
+
+    const otherDraft = await f.userRequest('/inbox/inquiries/' + another.body.data.inquiryId + '/reply-draft', {
+        quotation: { quotationId: unrelated.id, version: unrelated.version },
+    });
+    assert.equal(otherDraft.status, 200);
+    const otherLetterId = otherDraft.body.data.letterId;
+    const otherLetter = '/letters/' + otherLetterId;
+    const otherSelection = { quotation: { quotationId: unrelated.id, version: unrelated.version } };
+    assert.equal((await f.userRequest(otherLetter + '/review', { decision: 'approve', ...otherSelection })).status, 200);
+    assert.equal((await f.userRequest(otherLetter + '/resend', { scheduledAt: new Date(Date.now() + 300000).toISOString(), ...otherSelection })).status, 201);
+    assert.equal((await request('/customers/' + customerId + '/quotations/' + unrelated.id, 'PUT', { title: 'Edited fixture quotation' })).status, 200);
+    await f.asA(() => f.m.DevelopmentLetter.updateOne({ _id: otherLetterId }, { $set: { nextAttemptAt: new Date(0) } }));
+    await f.tenant.runWithTenant({ bypass: true }, () => processMailJob(otherLetterId, async () => {
+        sent++;
+        return { accepted: true, channel: 'mock', durationMs: 1 };
+    }));
+    assert.equal(sent, 1);
+    assert.equal((await f.m.DevelopmentLetter.findById(otherLetterId))?.status, 'failed');
+    assert.equal((await request(otherLetter + '/quotation', 'GET')).status, 409);
+});
+
+test('private inbox searches each authorized source, keeps old links and pages across equal timestamps', async () => {
+    const marker = 'Fictional inbox pallet RFQ ' + randomUUID();
+    const submittedAt = new Date().toISOString();
+    const reply = await f.request('/inquiries', body({ submittedAt, message: marker }));
+    assert.equal(reply.status, 201);
+    const { customerId, inquiryId } = reply.body.data;
+    const { MailMessage } = await import('../src/models/MailMessage');
+    const { PersonalSentMessage } = await import('../src/models/PersonalSentMessage');
+    const { ChannelConversation } = await import('../src/models/ChannelConversation');
+    const { ChannelMessage } = await import('../src/models/ChannelMessage');
+    const scope = { organizationId: f.org._id, projectId: f.project._id, customerId, sentAt: new Date(submittedAt) };
+    const email = await f.asA(() => MailMessage.create({
+        ...scope, from: 'fictional@inbox.invalid', mailboxUserId: f.manager._id,
+        mailAccountId: new Types.ObjectId(), messageId: '<' + randomUUID() + '@inbox.invalid>',
+        subject: 'Fictional inbox subject', text: marker, threadId: randomUUID(), dedupKey: randomUUID(), readBy: [f.manager.id],
+    }));
+    await f.asA(() => MailMessage.create({
+        ...scope, from: 'other@inbox.invalid', mailboxUserId: f.viewer._id,
+        subject: 'Fictional unrelated private subject', text: marker, threadId: randomUUID(), dedupKey: randomUUID(),
+    }));
+    const channel = await f.asA(() => ChannelConversation.create({
+        organizationId: f.org._id, projectId: f.project._id, customerId, ownerId: f.manager._id,
+        channel: 'whatsapp', externalContactId: randomUUID(), lastMessageAt: submittedAt,
+        lastMessageDirection: 'inbound', contactName: 'Fictional recent contact',
+    }));
+    await ChannelMessage.collection.insertOne({
+        organizationId: f.org._id, projectId: f.project._id, conversationId: channel._id, channel: 'whatsapp',
+        direction: 'inbound', sentAt: new Date(submittedAt), text: marker,
+    });
+    const draft = await f.userRequest('/letters', {
+        customerId, subject: 'Fictional inbox draft', content: '<p>' + marker + '</p>', requestKey: randomUUID(), saveAsDraft: true,
+    });
+    assert.equal(draft.status, 201);
+
+    const searchPath = '/inbox?search=' + encodeURIComponent(marker);
+    const uri = searchPath + '&limit=2';
+    const first = await f.userRequest(uri);
+    assert.equal(first.status, 200);
+    assertInboxSchema('/inbox', 'get', first.body);
+    assert.equal(first.body.data.items.length, 2);
+    assert(first.body.data.nextCursor);
+    const second = await f.userRequest(uri + '&cursor=' + first.body.data.nextCursor);
+    assert.equal(second.status, 200);
+    assert.equal(second.body.data.nextCursor, null);
+    const rows = [...first.body.data.items, ...second.body.data.items];
+    assert.deepEqual(new Set(rows.map(row => row.source)), new Set(['mail', 'channels', 'inquiries', 'drafts']));
+    assert.equal(rows.find(row => row.source === 'mail').id, email.id);
+    assert.equal(rows.find(row => row.source === 'mail').unread, false);
+    assert.equal(rows.find(row => row.source === 'inquiries').id, inquiryId);
+    assert(!JSON.stringify(rows).includes(marker));
+    assert(rows.find(row => row.source === 'mail').href.includes('/mail?'));
+    assert(rows.find(row => row.source === 'channels').href.includes('/channels?'));
+    assert.equal((await f.userRequest(uri, undefined, f.outsider, String(f.other._id))).body.data.items.length, 0);
+    const pending = await f.userRequest(searchPath + '&filter=reply&limit=10');
+    assert(pending.body.data.items.some((row: { id: string }) => row.id === email.id));
+    const sent = {
+        ...scope, to: [email.from], inReplyTo: email.messageId,
+    };
+    await PersonalSentMessage.collection.insertOne({ ...sent, dedupKey: randomUUID(), mailAccountId: email.mailAccountId, mailboxUserId: f.viewer._id });
+    const privateMatch = await f.userRequest(searchPath + '&filter=reply&limit=10');
+    assert(privateMatch.body.data.items.some((row: { id: string }) => row.id === email.id));
+    const personalReply = await PersonalSentMessage.collection.insertOne({
+        ...sent, dedupKey: randomUUID(), mailAccountId: email.mailAccountId, mailboxUserId: f.manager._id,
+    });
+    const externallyAnswered = await f.userRequest(searchPath + '&filter=reply&limit=10');
+    assert.equal(externallyAnswered.status, 200);
+    assert(!externallyAnswered.body.data.items.some((row: { id: string }) => row.id === email.id));
+    await PersonalSentMessage.collection.deleteOne({ _id: personalReply.insertedId });
+    await f.m.DevelopmentLetter.collection.insertOne({
+        organizationId: f.org._id, projectId: f.project._id, customerId: email.customerId, replyToMailId: email._id, status: 'sent',
+    });
+    const answered = await f.userRequest(searchPath + '&filter=reply&limit=10');
+    assert(!answered.body.data.items.some((row: { id: string }) => row.id === email.id));
+    assert.equal((await f.userRequest(uri + '&cursor=invalid')).status, 400);
+});
+
 test('attachment failure does not roll back inquiry; subsequent download is bounded, hashed and private', async () => {
     const bytes = Buffer.from('%PDF-1.7\nFictional fixture\n%%EOF'), attachment = { id: randomUUID(), fileName: 'fictional.pdf', downloadUrl: 'https://files.example.invalid/signed', expiresAt: new Date(Date.now() + 3600000).toISOString(), mime: 'application/pdf', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
     const r = await f.request('/inquiries', body({ attachments: [attachment] }));

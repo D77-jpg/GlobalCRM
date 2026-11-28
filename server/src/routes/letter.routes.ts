@@ -17,6 +17,7 @@ import {
 } from '../validators/letter.validator';
 import { z } from 'zod';
 import { objectIdSchema } from '../validators/common';
+import { previewLetterQuotation } from '../services/letter.service';
 import {
   bulkDeleteLettersHandler,
   deleteLetterHandler,
@@ -38,6 +39,7 @@ const previewSchema = z.object({
   customerId: objectIdSchema,
   subject: z.string().trim().max(300).default(''),
   content: z.string().max(100000).default(''),
+  mailKind: z.literal('inbound_reply').optional(),
   recipientEmail: z
     .string()
     .trim()
@@ -60,6 +62,13 @@ router.post('/', validate({ body: sendLetterSchema }), sendLetterHandler);
 
 /* ---------- 单条操作 ---------- */
 router.get('/:id', validate({ params: idParamsSchema }), getLetterHandler);
+router.get('/:id/quotation', validate({ params: idParamsSchema }), asyncHandler(async (req, res) => {
+  const pdf = await previewLetterQuotation(req.params.id, req.user!);
+  res.set({
+    'Content-Type': 'application/pdf', 'Cache-Control': 'private, no-store', ETag: pdf.etag,
+    'Content-Disposition': `attachment; filename="${pdf.asciiFilename}"`,
+  }).send(pdf.buffer);
+}));
 router.post('/:id/resend', validate({ params: idParamsSchema, body: resendLetterSchema }), resendLetterHandler);
 router.post('/:id/review', validate({ params: idParamsSchema, body: reviewLetterSchema }), reviewLetterHandler);
 router.delete('/:id', validate({ params: idParamsSchema }), deleteLetterHandler);

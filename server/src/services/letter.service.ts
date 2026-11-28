@@ -14,6 +14,8 @@ import { prepareTrackedHtml, trackingSummary, type TrackingSummary } from './mai
 import { MailMessage } from '../models/MailMessage';
 import { resolveSenderIdentity } from './mail-account.service';
 import { hasOutreachReplySince } from './outreach-followup.service';
+import type { QuotationLetterAttachment } from '../models/DevelopmentLetter';
+import { renderLockedQuotationPdf } from './quotation-pdf.service';
 /**
  * 开发信业务逻辑
  * ------------------------------------------------------------------
@@ -141,6 +143,7 @@ export interface LetterDto {
   tracking?: TrackingSummary;
   aiSnapshot?: { subject: string; contentText: string; at: Date };
   attachmentIds?: string[];
+  quotationAttachment?: { quotationId: string; quotationNo: string; version: number };
   mailKind?: 'outreach' | 'inbound_reply' | 'transactional';
 }
 
@@ -220,8 +223,13 @@ export async function renderLetter(
     : null;
   const signature = resolveProjectSalesProfile(project).signature;
   const withSignature = ensureSignature(content, values.senderName, signature, true);
-  const renderedHtml = safeMailHtml(renderTemplate(withSignature, values, { escape: true }));
-  const renderedText = htmlToPlainText(renderTemplate(withSignature, values, { escape: false }));
+  const renderedHtml = safeMailHtml(renderTemplate(withSignature, values, { escape: true }), {
+    allowInlineRaster: options?.mailKind === 'inbound_reply',
+  });
+  const textSource = renderTemplate(withSignature, values, { escape: false });
+  const renderedText = htmlToPlainText(options?.mailKind === 'inbound_reply'
+    ? textSource.replace(/<\/(td|th)>(?=\s*<(td|th)\b)/gi, '$& | ')
+    : textSource);
   // A plain-text composer output must stay text-only. Its visible opt-out is
   // carried in the text part and in the List-Unsubscribe header.
   const isHtmlContent = /<[a-z][\s\S]*>/i.test(content);
@@ -349,10 +357,14 @@ function toCustomerSummary(value: unknown): LetterCustomerSummary | undefined {
   };
 }
 
-/** 审核指纹：主题 + 纯文本正文，二者任一变化审核即失效。 */
-function reviewContentHash(subject: string, contentText: string, recipientEmail?: string, copies?: CopyRecipients): string {
+/** 报价回复还绑定收件人、PDF 版本和完整渲染正文。 */
+function reviewContentHash(
+  subject: string, contentText: string, recipientEmail?: string, copies?: CopyRecipients,
+  quotation?: QuotationLetterAttachment, html?: string,
+): string {
   const envelope = copies?.cc.length || copies?.bcc.length ? [recipientEmail, copies.cc, copies.bcc] : [];
-  return createHash('sha256').update(JSON.stringify([subject, contentText, ...envelope])).digest('hex');
+  const attachment = quotation ? [recipientEmail, String(quotation.quotationId), quotation.version, quotation.etag, html] : [];
+  return createHash('sha256').update(JSON.stringify([subject, contentText, ...envelope, ...attachment])).digest('hex');
 }
 
 interface CopyRecipients { cc: string[]; bcc: string[] }
@@ -467,10 +479,33 @@ function toLetterDto(doc: Record<string, unknown>, actorId?: string): LetterDto 
     ...(Array.isArray(doc.attachmentIds) && doc.attachmentIds.length
       ? { attachmentIds: (doc.attachmentIds as unknown[]).map((id) => String(id)) }
       : {}),
+    ...(doc.quotationAttachment ? {
+      quotationAttachment: quotationAttachmentSummary(doc.quotationAttachment as QuotationLetterAttachment),
+    } : {}),
     ...(doc.mailKind ? { mailKind: doc.mailKind as 'outreach' | 'inbound_reply' | 'transactional' } : {}),
     createdAt: doc.createdAt as Date,
     updatedAt: doc.updatedAt as Date,
   };
+}
+
+function quotationAttachmentSummary(attachment: QuotationLetterAttachment) {
+  return { quotationId: String(attachment.quotationId), quotationNo: attachment.quotationNo, version: attachment.version };
+}
+
+function requireQuotationVersion(attachment: QuotationLetterAttachment, reviewed?: { quotationId: string; version: number }) {
+  if (!reviewed || reviewed.quotationId.toLowerCase() !== String(attachment.quotationId) || reviewed.version !== attachment.version) {
+    throw ApiError.conflict('请在支持报价附件的页面核对当前报价版本');
+  }
+}
+
+export async function previewLetterQuotation(id: string, actor: AuthUser) {
+  const letter = await DevelopmentLetter.findOne({ _id: id, ...projectScope(actor) });
+  if (!letter?.quotationAttachment || !actor.organizationId) throw ApiError.notFound('邮件没有可预览的核准报价');
+  await getCustomerByIdOrThrow(String(letter.customerId), actor);
+  return renderLockedQuotationPdf({
+    projectId: String(letter.projectId), organizationId: actor.organizationId, customerId: String(letter.customerId),
+    attachment: letter.quotationAttachment,
+  });
 }
 
 export async function listLetters(
@@ -532,8 +567,8 @@ export async function getLetter(id: string, actor?: AuthUser): Promise<LetterDto
     try{
       const fullCustomer=await getCustomerByIdOrThrow(result.customerId,actor);
       const rendered=await renderLetter(fullCustomer,result.subject,result.template||result.content,result.recipientEmail,await signerNameFor(fullCustomer,actor?.id),{ mailKind: result.mailKind });
-      result.reviewStale=result.review.contentHash!==reviewContentHash(rendered.subject,rendered.text,rendered.recipientEmail,copyRecipients(rendered.recipientEmail,doc.cc,doc.bcc));
-    }catch{result.reviewStale=false;}
+      result.reviewStale=result.review.contentHash!==reviewContentHash(rendered.subject,rendered.text,rendered.recipientEmail,copyRecipients(rendered.recipientEmail,doc.cc,doc.bcc),doc.quotationAttachment,rendered.html);
+    }catch{result.reviewStale=Boolean(doc.quotationAttachment);}
   }
   return result;
 }
@@ -616,6 +651,8 @@ async function persistAndSend(options: {
   countAsOutreach?: boolean;
   /** 可选随信发送的客户资料附件 */
   attachmentIds?: Types.ObjectId[];
+  quotationAttachment?: QuotationLetterAttachment;
+  quotationReview?: IDevelopmentLetter['review'];
   /** 邮件业务类型：回复客户主动来信时省略营销退订尾部和 List-Unsubscribe 头 */
   mailKind?: 'outreach' | 'inbound_reply' | 'transactional';
 }): Promise<SendLetterResult> {
@@ -698,6 +735,13 @@ async function persistAndSend(options: {
     throw ApiError.badRequest('抄送与密送仅用于人工回复客户来信');
   }
   const copies = copyRecipients(rendered.recipientEmail, options.cc, options.bcc, mailboxAddress);
+  if (options.quotationAttachment && !saveAsDraft) {
+    const review = options.quotationReview;
+    const fingerprint = reviewContentHash(rendered.subject, rendered.text, rendered.recipientEmail, copies, options.quotationAttachment, rendered.html);
+    if (review?.decision !== 'approved' || review.contentHash !== fingerprint) {
+      throw ApiError.conflict('附核准报价的回复须按当前正文和附件重新审核');
+    }
+  }
   const envelope = hasCopies(copies) ? copies : {};
   const replySource = replyToMailId ? { replyToMailId } : {};
 
@@ -743,6 +787,7 @@ async function persistAndSend(options: {
       references,
       sentBy: userId ? new Types.ObjectId(userId) : undefined,
       ...(options.attachmentIds?.length ? { attachmentIds: options.attachmentIds } : {}),
+      ...(options.quotationAttachment ? { quotationAttachment: options.quotationAttachment } : {}),
       ...(options.requestKey ? { requestKey: options.requestKey } : {}),
     };
     let draft;
@@ -852,6 +897,7 @@ async function persistAndSend(options: {
         markAsDeveloped,
         sentBy: userId ? new Types.ObjectId(userId) : undefined,
         ...(options.attachmentIds ? { attachmentIds: options.attachmentIds } : {}),
+        ...(options.quotationAttachment ? { quotationAttachment: options.quotationAttachment } : {}),
         needsReview: false,
         effectsPending: false,
         ...(prepared.tracking ? { tracking: prepared.tracking } : {}),
@@ -887,6 +933,8 @@ async function persistAndSend(options: {
         scheduledAt: options.scheduledAt, nextAttemptAt: due, markAsDeveloped,
         sentBy: userId ? new Types.ObjectId(userId) : undefined,
         ...(options.attachmentIds?.length ? { attachmentIds: options.attachmentIds } : {}),
+        ...(options.quotationAttachment ? { quotationAttachment: options.quotationAttachment } : {}),
+        ...(options.quotationReview ? { review: options.quotationReview } : {}),
         ...(prepared.tracking ? { tracking: prepared.tracking } : {}),
         history: [{ at: new Date(), status: options.scheduledAt ? 'scheduled' : 'queued' }],
       } }, { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }).select('+bcc');
@@ -927,7 +975,9 @@ async function persistAndSend(options: {
 }
 
 /** 发送新开发信 */
-export async function sendLetter(input: SendLetterInput, actor?: AuthUser): Promise<SendLetterResult> {
+export async function sendLetter(
+  input: SendLetterInput, actor?: AuthUser, quotationAttachment?: QuotationLetterAttachment,
+): Promise<SendLetterResult> {
   if (!input.customerId) {
     throw ApiError.badRequest('缺少 customerId，无法确定收件客户');
   }
@@ -1025,6 +1075,8 @@ export async function sendLetter(input: SendLetterInput, actor?: AuthUser): Prom
     scheduledAt: input.scheduledAt,
     requestKey: input.requestKey,
     attachmentIds: verifiedAttachmentIds,
+    quotationAttachment,
+    countAsOutreach: input.mailKind === 'inbound_reply' ? false : undefined,
     mailKind: input.mailKind,
   });
 }
@@ -1048,6 +1100,13 @@ export async function resendLetter(
 
   // 归属校验：业务员只能重发自己名下客户的开发信
   const customer = await getCustomerByIdOrThrow(String(original.customerId), actor);
+  if (original.quotationAttachment && input.recipientEmail && input.recipientEmail.toLowerCase() !== original.recipientEmail.toLowerCase()) {
+    throw ApiError.conflict('附核准报价的询盘回复须使用原收件人');
+  }
+  if (original.quotationAttachment && !input.saveAsDraft) requireQuotationVersion(original.quotationAttachment, input.quotation);
+  if (original.quotationAttachment && (input.attachmentIds?.length || original.attachmentIds?.length)) {
+    throw ApiError.conflict('附核准报价的回复只允许锁定的报价 PDF 和正文图片');
+  }
   if (['queued', 'scheduled', 'sending', 'retrying'].includes(original.status) || original.needsReview || original.partialDelivery) throw ApiError.conflict('任务进行中、结果待核实或已部分投递，不能整封重发');
   const copies = await editedReplyCopies(original, input, actor);
   const editingGroup = hasCopies(original) || hasCopies(copies);
@@ -1075,7 +1134,7 @@ export async function resendLetter(
       ...(organizationId ? { organizationId } : {}),
     },$unset:{review:1,'knowledgeReview.manualApprovedAt':1,'knowledgeReview.manualApprovedBy':1}};
     const saved = await DevelopmentLetter.findOneAndUpdate({ _id: original._id, projectId: customer.projectId, status: 'draft',
-      ...(original.replyToMailId ? { updatedAt: original.updatedAt } : {}),
+      ...(original.replyToMailId || original.quotationAttachment ? { updatedAt: original.updatedAt } : {}),
     }, update, { new: true }).select('+bcc');
     if (!saved) throw ApiError.conflict('草稿状态已变化，请刷新后重试');
     return {letter:toLetterDto(saved.toObject() as unknown as Record<string,unknown>,actor?.id),customer:customer.toJSON() as unknown as ICustomer & {id:string},
@@ -1083,10 +1142,13 @@ export async function resendLetter(
   }
 
   // 审核结论是发送前的硬约束：不通过的稿和审核后又被改动的稿都不能直接发出。
+  if (original.quotationAttachment && priorReview?.decision !== 'approved') {
+    throw ApiError.conflict('附核准报价的回复须先通过邮件草稿审核');
+  }
   if (original.status === 'draft' && priorReview) {
     if (priorReview.decision === 'rejected') throw ApiError.conflict('草稿已标记为不通过，请先审核通过再发送');
     const current = await renderLetter(customer, subjectTemplate, contentTemplate, input.recipientEmail ?? original.recipientEmail, signerName, { mailKind: originalMailKind });
-    if (priorReview.contentHash !== reviewContentHash(current.subject, current.text, current.recipientEmail, copies)) {
+    if (priorReview.contentHash !== reviewContentHash(current.subject, current.text, current.recipientEmail, copies, original.quotationAttachment, current.html)) {
       throw ApiError.conflict('审核后内容已变化，请重新审核后再发送');
     }
   }
@@ -1136,7 +1198,7 @@ export async function resendLetter(
     agentTaskId:original.agentTaskId,
     automationCampaignId: automation?.campaignId,
     automationEnrollmentId: automation?.enrollmentId,
-    draftVersion: automation || original.replyToMailId ? original.updatedAt : undefined,
+    draftVersion: automation || original.replyToMailId || original.quotationAttachment ? original.updatedAt : undefined,
     // A draft is promoted in place; a sent record keeps its historical draft
     // association when a new resend row is created.
     agentDraftId:original.agentDraftId??(original.status!=='draft'?original._id:undefined),
@@ -1157,6 +1219,8 @@ export async function resendLetter(
     references,
     countAsOutreach: false,
     attachmentIds: verifiedAttachmentIds,
+    quotationAttachment: original.quotationAttachment,
+    quotationReview: original.quotationAttachment ? priorReview : undefined,
     mailKind: originalMailKind,
   });
 }
@@ -1214,7 +1278,8 @@ export async function reviewLetter(id: string, input: ReviewLetterInput, actor?:
   if (letter.status !== 'draft') throw ApiError.conflict('只有尚未发送的草稿可以审核');
   const customer = await getCustomerByIdOrThrow(String(letter.customerId), actor);
   const copies = await editedReplyCopies(letter, input.decision === 'approve' ? input : {}, actor);
-  const draftFilter = { _id: letter._id, status: 'draft', ...(letter.replyToMailId ? { updatedAt: letter.updatedAt } : {}) };
+  const draftFilter = { _id: letter._id, status: 'draft',
+    ...(letter.replyToMailId || letter.quotationAttachment ? { updatedAt: letter.updatedAt } : {}) };
 
   if (input.decision === 'clear') {
     const cleared = await DevelopmentLetter.findOneAndUpdate(draftFilter, { $unset: { review: 1, 'knowledgeReview.manualApprovedAt': 1, 'knowledgeReview.manualApprovedBy': 1 } }, { new: true }).select('+bcc');
@@ -1230,6 +1295,17 @@ export async function reviewLetter(id: string, input: ReviewLetterInput, actor?:
   if (input.decision === 'approve') {
     const blocker = knowledgeReviewHardBlocker(letter.knowledgeReview);
     if (blocker) throw ApiError.conflict(`这封草稿不能通过审核：${blocker} 请按最新依据重新生成后再审核。`);
+    if (letter.quotationAttachment) {
+      if (!actor?.organizationId) throw ApiError.forbidden();
+      requireQuotationVersion(letter.quotationAttachment, input.quotation);
+      if (input.recipientEmail && input.recipientEmail.toLowerCase() !== letter.recipientEmail.toLowerCase()) {
+        throw ApiError.conflict('附核准报价的询盘回复须使用原收件人');
+      }
+      await renderLockedQuotationPdf({
+        projectId: String(letter.projectId), organizationId: actor.organizationId, customerId: String(letter.customerId),
+        attachment: letter.quotationAttachment,
+      });
+    }
   }
 
   const decision = input.decision === 'approve' ? ('approved' as const) : ('rejected' as const);
@@ -1244,7 +1320,7 @@ export async function reviewLetter(id: string, input: ReviewLetterInput, actor?:
 
   let update: Record<string, unknown>;
   if (decision === 'rejected') {
-    update = { $set: { review: { ...base, contentHash: reviewContentHash(letter.subject, letter.contentText, letter.recipientEmail, copies) } } };
+    update = { $set: { review: { ...base, contentHash: reviewContentHash(letter.subject, letter.contentText, letter.recipientEmail, copies, letter.quotationAttachment, letter.content) } } };
   } else {
     const contentTemplate = input.content ?? letter.template ?? letter.content;
     const rendered = await renderLetter(
@@ -1282,7 +1358,7 @@ export async function reviewLetter(id: string, input: ReviewLetterInput, actor?:
         recipientEmail: rendered.recipientEmail,
         recipientName: rendered.recipientName,
         ...(hasCopies(letter) || hasCopies(copies) ? copies : {}),
-        review: { ...base, contentHash: reviewContentHash(rendered.subject, rendered.text, rendered.recipientEmail, copies) },
+        review: { ...base, contentHash: reviewContentHash(rendered.subject, rendered.text, rendered.recipientEmail, copies, letter.quotationAttachment, rendered.html) },
         ...knowledgeApproval,
       },
     };
@@ -1391,9 +1467,10 @@ export async function previewLetter(
   content: string,
   recipientEmail?: string,
   actor?: AuthUser,
+  mailKind?: 'inbound_reply',
 ): Promise<RenderedLetter> {
   const customer = await getCustomerByIdOrThrow(customerId, actor);
-  return renderLetter(customer, subject, content, recipientEmail, await signerNameFor(customer, actor?.id));
+  return renderLetter(customer, subject, content, recipientEmail, await signerNameFor(customer, actor?.id), { mailKind });
 }
 
 export interface LetterStats {
