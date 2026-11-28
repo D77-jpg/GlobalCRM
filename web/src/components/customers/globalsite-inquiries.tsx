@@ -53,19 +53,17 @@ type ReplyQuote = { id: string; quotationNo: string; title: string; currency: st
 function InquiryQuotationPicker({ row, onSaved }: { row: Row; onSaved: (letterId: string) => void }) {
     const { t } = useI18n();
     const [offset, setOffset] = React.useState(0);
-    const [chosen, setChosen] = React.useState('');
     const [error, setError] = React.useState('');
-    const [busy, setBusy] = React.useState(false);
+    const [savingId, setSavingId] = React.useState<string | null>(null);
+    const busy = savingId !== null;
     const inquiryUrl = '/inbox/inquiries/' + row.id;
     const quotationUrl = inquiryUrl + '/quotations';
     const results = useAsync(() => apiGet<{ items: ReplyQuote[]; nextOffset: number | null }>(quotationUrl, {
         params: { offset },
     }), [offset, quotationUrl]);
-    async function save() {
-        const quote = results.data?.items.find(value => value.id === chosen);
-        if (!quote) return;
+    async function save(quote: ReplyQuote) {
         setError('');
-        setBusy(true);
+        setSavingId(quote.id);
         try {
             const draft = await apiPost<{ letterId: string }>(inquiryUrl + '/reply-draft', {
                 quotation: { quotationId: quote.id, version: quote.version },
@@ -73,29 +71,25 @@ function InquiryQuotationPicker({ row, onSaved }: { row: Row; onSaved: (letterId
             onSaved(draft.letterId);
         } catch (reason) {
             setError(toErrorMessage(reason));
-        } finally { setBusy(false); }
+        } finally { setSavingId(null); }
     }
     return <div className="space-y-3 rounded-md border bg-muted/30 p-3">
         {(error || results.error) && <p role="alert" className="text-sm text-destructive">{error || results.error}</p>}
         {results.loading && <p role="status">{t('common.loading')}</p>}
         {results.data && results.data.items.length === 0 && <p className="text-sm text-muted-foreground">{t('inbox.noQuotes')}</p>}
-        {Boolean(results.data?.items.length) && <label className="block space-y-1 text-sm">
-            <span>{t('inbox.selectQuote')}</span>
-            <select className="min-h-11 w-full min-w-0 rounded-md border bg-background px-2 focus-visible:ring-2 focus-visible:ring-ring"
-                value={chosen} disabled={busy || results.loading} onChange={event => setChosen(event.target.value)}>
-                <option value="">{t('account.unset')}</option>
-                {results.data?.items.map(quote => <option key={quote.id} value={quote.id}>
-                    {quote.quotationNo} · {quote.title} · {formatMoney(quote.totalAmount, quote.currency)}
-                </option>)}
-            </select>
-        </label>}
+        {Boolean(results.data?.items.length) && <ul aria-label={t('inbox.selectQuote')} className="divide-y divide-border">
+            {results.data?.items.map(quote => <li key={quote.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <span className="min-w-0 text-sm">{quote.quotationNo} · {quote.title} · {formatMoney(quote.totalAmount, quote.currency)}</span>
+                <Button type="button" variant="outline" className="min-h-11" disabled={busy || results.loading}
+                    aria-label={t('inbox.saveDraft') + ' · ' + quote.quotationNo} loading={savingId === quote.id}
+                    onClick={() => void save(quote)}>{t('inbox.saveDraft')}</Button>
+            </li>)}
+        </ul>}
         <div className="flex flex-wrap gap-2">
             {offset > 0 && <Button type="button" variant="outline" className="min-h-11" disabled={busy || results.loading}
-                onClick={() => { setOffset(offset - 20); setChosen(''); }}>{t('account.previous')}</Button>}
+                onClick={() => setOffset(offset - 20)}>{t('account.previous')}</Button>}
             {results.data?.nextOffset != null && <Button type="button" variant="outline" className="min-h-11" disabled={busy || results.loading}
-                onClick={() => { setOffset(results.data!.nextOffset!); setChosen(''); }}>{t('account.next')}</Button>}
-            {Boolean(results.data?.items.length) && <Button type="button" className="min-h-11" disabled={!chosen || results.loading}
-                loading={busy} onClick={() => void save()}>{t('inbox.saveDraft')}</Button>}
+                onClick={() => setOffset(results.data!.nextOffset!)}>{t('account.next')}</Button>}
         </div>
     </div>;
 }

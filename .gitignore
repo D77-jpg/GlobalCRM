@@ -66,6 +66,7 @@ __pycache__/
 # ---- Local agent workspace (screenshots, scratch scripts, tool caches) ----
 .dsh/
 deliverables/
+/outputs/
 docs/*-results/*.png
 docs/*-results/*.json
 server/evaluation/outreach/reports/

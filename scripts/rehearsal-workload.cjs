@@ -132,8 +132,7 @@ function percentile(samples, portion) {
   return Math.round(sorted[Math.ceil(sorted.length * portion) - 1]);
 }
 
-async function run(scheduledSeconds) {
-  const { request, origin, project } = await connect('staging');
+async function run(scheduledSeconds, { request, origin, project }) {
   const runId = randomUUID();
   const receipts = { projectId: project, customers: [], inquiries: [], mail: [] };
   const latencies = [];
@@ -209,11 +208,11 @@ async function run(scheduledSeconds) {
       const inbox = await request('GET', `/globalsite-inquiries?customerId=${row.customerId}`, 200);
       assert.equal(inbox.items.filter(item => item.id === row.inquiryId && item.read === false).length, 1);
     }
-    console.log(JSON.stringify({
+    return {
       runId, scheduledAt, scheduledEpochMs: Date.parse(scheduledAt),
       customers: receipts.customers.length, inquiries: receipts.inquiries.length, mail: receipts.mail.length,
       inquiryRequests: latencies.length, inquiryP95ms: percentile(latencies, 0.95),
-    }));
+    };
   } finally {
     fs.writeFileSync(path.join(output, `receipts-${runId}.json`), JSON.stringify(receipts), { flag: 'wx', mode: 0o600 });
     await request('POST', `${credentials}/${issued.credential.id}/revoke`, 200, {});
@@ -229,7 +228,7 @@ async function main() {
   } else if (command === 'run') {
     const seconds = Number(argument ?? 180);
     assert.ok(Number.isSafeInteger(seconds) && seconds >= 30 && seconds <= 900);
-    await run(seconds);
+    console.log(JSON.stringify(await run(seconds, await connect('staging'))));
   } else {
     assert.ok(command === 'verify' && /^[0-9a-f-]{36}$/.test(argument ?? '') && ['scheduled', 'sent'].includes(expected),
       'Usage: rehearsal-workload.cjs <tag> seed [customers-per-project] | run [schedule-seconds] | verify <run-id> <scheduled|sent>');
@@ -241,7 +240,11 @@ async function main() {
   }
 }
 
-main().catch(error => {
-  console.error(error.message);
-  process.exitCode = 1;
-});
+if (require.main === module) {
+  main().catch(error => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
+
+module.exports = { run };

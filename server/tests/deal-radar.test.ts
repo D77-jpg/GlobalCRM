@@ -178,3 +178,27 @@ test('adds the customs window for a confirmed buyer and excludes accepted or rec
   await models.Customer.updateOne({ _id: customerId }, { $set: { archivedAt: new Date() } });
   assert.equal(await read(), undefined);
 });
+
+test('retires buyer-level intent and stale feedback when a second deal opens', async () => {
+  const { customerId, dealId } = await buyer('Two active orders', 'negotiating');
+  await mail(customerId, 'Quote request', 'Please send a quotation.');
+  const card = (await get()).intent.find((row: { dealId: string }) => row.dealId === String(dealId));
+  assert.ok(card);
+  const sibling = await models.Deal.create({ ...scope, accountId: customerId, source: 'inquiry',
+    sourceKey: 'second-order', title: 'Another order', stage: 'quoting' });
+  assert.equal((await get()).intent.filter((row: { accountId: string }) => row.accountId === String(customerId)).length, 0);
+  const feedback = await fetch(origin + endpoint + '/feedback', { method: 'PUT', headers: owner,
+    body: JSON.stringify({ dealId, suggestionKey: card.suggestionKey, outcome: 'accepted' }) });
+  assert.equal(feedback.status, 404);
+  await models.Deal.updateOne({ _id: sibling._id }, { $set: { stage: 'won' } });
+  assert.ok((await get()).intent.some((row: { dealId: string }) => row.dealId === String(dealId)));
+});
+
+test('a stop-contact reply before a later silent quote still inhibits a follow-up suggestion', async () => {
+  const { customerId, dealId } = await buyer('Buyer opted out', 'negotiating');
+  await mail(customerId, 'Unsubscribe', 'Please unsubscribe me.');
+  const { MailMessage } = await import('../src/models/MailMessage');
+  await MailMessage.updateOne({ customerId }, { $set: { sentAt: ago(12) } });
+  await quote(customerId, dealId, 'sent');
+  assert.ok(!(await get()).silence.some((row: { dealId: string }) => row.dealId === String(dealId)));
+});

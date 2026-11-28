@@ -93,6 +93,12 @@ const brands = [
 
 test('three-brand source offsets, conflicting specifications, numeric units and missing products stay grounded', async () => {
   const { attachExactSpecEvidence, extractInboundSpecs, inboundSpecsToRfq } = await import('../src/services/inbox-specifications');
+  const expected = [
+    ['Arcadia Drawstring Pouch', 'Velvet', '120 x 160 mm', '500', 'Gold foil', 'Black', 'No print', 'Drawstring', 'Cotton pad', 'Kraft carton'],
+    ['Boreal Folding Box', 'Kraft', '200 x 130 x 40 mm', '1500', 'Emboss', 'Brown', 'Black', 'Magnetic', 'Cardboard', 'Carton'],
+    ['Cirrus Steel Pullup Bar', '碳钢', '900 x 140 mm', '800', '贴标', '哑黑', '白色丝印', '螺栓式', '纸托', '独立纸箱'],
+  ];
+  const fields = ['product', 'material', 'size', 'qty', 'logo', 'color', 'print', 'closure', 'insert', 'packaging'] as const;
   let manual = 0;
   for (const [index, text] of brands.entries()) {
     const evidence = { id: String(index), title: 'Synthetic inquiry', text };
@@ -100,7 +106,7 @@ test('three-brand source offsets, conflicting specifications, numeric units and 
     assert.equal(Object.keys(line.fields).length, 10);
     const [rfq] = inboundSpecsToRfq([line]);
     assert.equal(rfq.pricingStatus, 'pending');
-    manual += rfq.qty ? 0 : 1;
+    manual += fields.filter((field, column) => rfq[field] !== expected[index][column]).length;
     for (const field of Object.values(line.fields)) {
       const span = field.evidence[0];
       assert.equal(text.slice(span.start, span.end), span.quote);

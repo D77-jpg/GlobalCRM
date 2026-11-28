@@ -32,15 +32,22 @@ function getScope(actor: AuthUser): Scope {
 }
 
 async function getOpenDeals(scope: Scope, actor: AuthUser, only?: string) {
-  return Deal.aggregate<DealRow>([
-    { $match: { ...scope, stage: { $in: openStages }, ...(only ? { _id: new Types.ObjectId(only) } : {}) } },
-    { $lookup: { from: Customer.collection.name, localField: 'accountId', foreignField: '_id', as: 'buyer', pipeline: [
-      { $match: { ...salesCustomerScope(actor), ...scope, archivedAt: null, publicPoolEnteredAt: null, status: { $ne: 'lost' } } },
-      { $project: { name: 1, company: 1, customsCompanyId: 1 } },
-    ] } },
-    { $unwind: '$buyer' },
-    { $project: { title: 1, accountId: 1, buyer: 1, stage: 1 } },
-  ]).option({ maxTimeMS: 8000 });
+  const filter = { ...scope, stage: { $in: openStages } };
+  // Feedback must see sibling deals too, so its attribution decision matches the dashboard.
+  const target = only && await Deal.findOne({ ...filter, _id: only }).select('accountId').lean();
+  if (only && !target) return [];
+  const rows = await Deal.find({ ...filter, ...(target ? { accountId: target.accountId } : {}) })
+    .select('title accountId stage').lean<Omit<DealRow, 'buyer'>[]>().maxTimeMS(8000);
+  if (!rows.length) return [];
+  const accountIds = [...new Set(rows.map(row => String(row.accountId)))];
+  const buyers = await Customer.find({ ...salesCustomerScope(actor), ...scope, _id: { $in: accountIds },
+    archivedAt: null, publicPoolEnteredAt: null, status: { $ne: 'lost' } })
+    .select('name company customsCompanyId').lean().maxTimeMS(8000);
+  const byAccount = new Map(buyers.map(buyer => [String(buyer._id), buyer]));
+  return rows.flatMap(row => {
+    const buyer = byAccount.get(String(row.accountId));
+    return buyer ? [{ ...row, buyer }] : [];
+  });
 }
 
 async function recentSignals(scope: Scope, actor: AuthUser, customers: Types.ObjectId[], from: Date, now: Date) {
@@ -151,17 +158,24 @@ async function cards(actor: AuthUser, scope: Scope, now: Date, dealId?: string) 
   if (!deals.length) return [];
   const from = new Date(+now - PILOT.historyDays * DAY);
   const customerIds = [...new Map(deals.map(deal => [String(deal.accountId), deal.accountId])).values()];
+  const openByAccount = new Map<string, number>();
+  for (const { accountId } of deals) {
+    const key = String(accountId);
+    openByAccount.set(key, (openByAccount.get(key) ?? 0) + 1);
+  }
   const [signals, windows, quotes] = await Promise.all([
     recentSignals(scope, actor, customerIds, from, now), customsWindows(scope, deals, now), latestQuotes(scope, deals),
   ]);
   const out: RadarCard[] = [];
   for (const deal of deals) {
     const id = String(deal._id);
+    if (dealId && id !== dealId) continue;
     const accountId = String(deal.accountId);
     if (quotes.accepted.has(id)) continue;
     const activity = signals.get(accountId) ?? [];
     const lastStop = activity.reduce((latest, row) => row.stopsContact ? Math.max(latest, +row.at) : latest, 0);
-    const positive = activity.filter(row => row.positive && +row.at > lastStop);
+    // Mail, chats and website inquiries identify the buyer, not which of several orders they concern.
+    const positive = openByAccount.get(accountId) === 1 ? activity.filter(row => row.positive && +row.at > lastStop) : [];
     const reasons = positive.length ? scoreReasons(positive, windows.get(accountId)) : [];
     if (positive.length && deal.stage !== 'inquiry') reasons.push({ type: deal.stage, points: deal.stage === 'negotiating' ? 20 : 10 });
     const score = Math.min(100, reasons.reduce((sum, reason) => sum + reason.points, 0));
@@ -172,6 +186,7 @@ async function cards(actor: AuthUser, scope: Scope, now: Date, dealId?: string) 
       [deal.stage, score, reasons, positive.map(row => row.id).sort()]) });
 
     const quote = quotes.latest.get(id);
+    if (lastStop && !activity.some(row => row.positive && +row.at > lastStop)) continue;
     if (!quote?.globalSiteSentAt || !['sent', 'negotiating'].includes(quote.status) ||
         ['pending_approval', 'rejected'].includes(quote.approvalStatus ?? '') || (quote.validityDate && quote.validityDate <= now)) continue;
     // The first sent mark establishes a lower bound. Later edits and status changes restart the observation window.
