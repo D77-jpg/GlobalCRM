@@ -320,6 +320,7 @@ export async function getQuotation(id: string, actor?: AuthUser): Promise<Quotat
   const doc = await Quotation.findOne({ _id: id, ...projectScope(actor) }).populate('customerId', 'name company email status ownerId projectId');
   if (!doc) throw ApiError.notFound(`报价单不存在或已被删除（id=${id}）`);
   const customer = doc.customerId as unknown as { ownerId?: unknown } | null;
+  if (!customer) throw ApiError.notFound('报价单不存在或已被移入回收站');
   assertCustomerAccess(actor, customer?.ownerId, doc.projectId);
   return toDto(doc);
 }
@@ -662,6 +663,7 @@ export async function submitQuotationApproval(id: string, note: string | undefin
     .populate('customerId', 'ownerId projectId');
   if (!existing) throw ApiError.notFound('报价单不存在或无权访问');
   const cust = existing.customerId as unknown as { ownerId?: unknown } | null;
+  if (!cust) throw ApiError.notFound('报价单不存在或已被移入回收站');
   assertCustomerAccess(actor, cust?.ownerId, existing.projectId);
 
   existing.approvalStatus = 'pending_approval';

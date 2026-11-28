@@ -18,7 +18,7 @@ import {
 import { runWithTenant } from '../models/tenant-context';
 import type { AuthUser } from '../types/express';
 import { ApiError } from '../utils/ApiError';
-import { requireProjectId } from '../utils/access';
+import { archivedCustomerIds, requireProjectId } from '../utils/access';
 import { getCustomerByIdOrThrow } from './customer.service';
 import { decryptChannelCredential, encryptChannelCredential } from './credential-crypto';
 import { translateLetter } from './agent/translation.service';
@@ -422,6 +422,8 @@ export async function listChannelConversations(
   const projectId = requireProjectId(actor);
   const projectOid = new Types.ObjectId(projectId);
   const baseFilter: Record<string, unknown> = { projectId: projectOid };
+  const hiddenCustomers = await archivedCustomerIds(actor);
+  if (hiddenCustomers.length) baseFilter.customerId = { $nin: hiddenCustomers };
   if (actor.role !== 'admin' && actor.role !== 'project_admin') {
     baseFilter.$or = [{ ownerId: new Types.ObjectId(actor.id) }, { ownerId: { $exists: false } }, { ownerId: null }];
   }
@@ -567,6 +569,9 @@ async function getConversationOrThrow(id: string, actor: AuthUser): Promise<Chan
   const projectId = requireProjectId(actor);
   const conv = await ChannelConversation.findOne({ _id: id, projectId });
   if (!conv) throw ApiError.notFound('会话不存在');
+  if (conv.customerId && await Customer.exists({ _id: conv.customerId, projectId, archivedAt: { $type: 'date' } })) {
+    throw ApiError.notFound('会话不存在');
+  }
   if (actor.role !== 'admin' && actor.role !== 'project_admin' && conv.ownerId && String(conv.ownerId) !== actor.id) {
     throw ApiError.forbidden('无权访问该会话');
   }

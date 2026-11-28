@@ -5,6 +5,7 @@
  */
 import { Router } from 'express';
 import { validate } from '../middleware/validate.middleware';
+import { optionalObjectIdSchema, paginationQuerySchema } from '../validators/common';
 import { requireAuth, requireRole } from '../middleware/auth.middleware';
 import {
   bulkDeleteSchema,
@@ -51,6 +52,8 @@ import {
   checkDuplicatesHandler,
   importCustomersHandler,
   listCustomersHandler,
+  listArchivedCustomersHandler,
+  restoreCustomerHandler,
   listCountriesHandler,
   listIndustriesHandler,
   listOwnersHandler,
@@ -105,7 +108,7 @@ const router = Router();
 router.use(requireAuth);
 
 /* ---------- 静态路径（必须在 /:id 之前） ---------- */
-router.get('/export', validate({ query: listCustomersQuerySchema }), exportCustomersHandler);
+router.get('/export', requireRole('admin', 'project_admin'), validate({ query: listCustomersQuerySchema }), exportCustomersHandler);
 router.get('/template', downloadTemplateHandler);
 router.get('/countries', listCountriesHandler);
 router.get('/industries', listIndustriesHandler);
@@ -114,13 +117,15 @@ router.get('/tags', listTagsHandler);
 router.get('/owners', requireRole('admin'), listOwnersHandler);
 // 查重预检：新建客户前先问一句「库里是不是已经有了」
 router.get('/duplicates', validate({ query: duplicateCheckQuerySchema }), checkDuplicatesHandler);
+router.get('/recycle-bin', requireRole('admin', 'project_admin'), validate({ query: paginationQuerySchema.extend({ id: optionalObjectIdSchema }) }), listArchivedCustomersHandler);
+router.post('/recycle-bin/:id/restore', requireRole('admin', 'project_admin'), validate({ params: idParamsSchema }), restoreCustomerHandler);
 
 /* ---------- 集合级操作 ---------- */
 router.get('/', validate({ query: listCustomersQuerySchema }), listCustomersHandler);
 router.post('/', validate({ body: createCustomerSchema }), createCustomerHandler);
 router.post('/import', validate({ body: importCustomersSchema }), importCustomersHandler);
 router.post('/bulk/status', validate({ body: bulkUpdateStatusSchema }), bulkStatusHandler);
-router.post('/bulk/delete', validate({ body: bulkDeleteSchema }), bulkDeleteHandler);
+router.post('/bulk/delete', requireRole('admin', 'project_admin'), validate({ body: bulkDeleteSchema }), bulkDeleteHandler);
 router.post('/bulk/tags/add', validate({ body: bulkAddTagsSchema }), bulkAddTagsHandler);
 router.post('/bulk/tags/remove', validate({ body: bulkRemoveTagsSchema }), bulkRemoveTagsHandler);
 // 分配负责人是管理员专属：严格分配制下业务员不能转移客户归属

@@ -59,9 +59,10 @@ export function GlobalSiteNotifications() {
         load(); const timer = setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30000); return () => { live = false; clearInterval(timer); }; }, [projectId]);
     return <DropdownMenu><DropdownMenuTrigger asChild><Button variant="ghost" size="sm" className="relative min-h-11 min-w-11 px-2" aria-label={t('j1.notifications')}><Bell className="h-4 w-4" aria-hidden/>{data.count > 0 ? <Badge className="absolute -right-1 -top-1 px-1 text-[10px]">{data.count}</Badge> : null}</Button></DropdownMenuTrigger><DropdownMenuContent align="end" className="max-w-[calc(100vw-2rem)]"><DropdownMenuLabel>{t('j1.notifications')}</DropdownMenuLabel>{data.items.length ? data.items.map(r => <DropdownMenuItem key={r.id} asChild><Link className="max-w-xs whitespace-normal break-words" to={r.url}>{t('j1.from')} · {r.siteName}</Link></DropdownMenuItem>) : <DropdownMenuLabel className="text-muted-foreground">{t('j1.noNotices')}</DropdownMenuLabel>}</DropdownMenuContent></DropdownMenu>;
 }
-export function GlobalSiteInquiries({ customerId, onDraft }: {
+export function GlobalSiteInquiries({ customerId, onDraft, archived }: {
     customerId: string;
-    onDraft: () => void;
+    onDraft?: () => void;
+    archived?: boolean;
 }) {
     const projectId = useProjectStore(s => s.activeProject?.id), role = useAuthStore(s => s.user?.role), { t } = useI18n(), [items, setItems] = React.useState<Row[]>([]), [cursor, setCursor] = React.useState<string | null>(null), [loading, setLoading] = React.useState(true), [error, setError] = React.useState<string>(''), [busy, setBusy] = React.useState<string | null>(null), [notice, setNotice] = React.useState<string>('');
     const load = React.useCallback(async (next?: string) => { setError(''); if (!next) setLoading(true); try {
@@ -82,7 +83,7 @@ export function GlobalSiteInquiries({ customerId, onDraft }: {
         await apiPost('/globalsite-inquiries/' + row.id + (draft ? '/reply-draft' : '/read'), {});
         if (draft) {
             setNotice(t('j1.draftSaved'));
-            onDraft();
+            onDraft?.();
         }
         await load();
     }
@@ -93,9 +94,9 @@ export function GlobalSiteInquiries({ customerId, onDraft }: {
         setBusy(null);
     } }
     return <Card id="globalsite-inquiries"><CardHeader><CardTitle className="flex items-center gap-2"><Mail className="h-5 w-5" aria-hidden/>{t('j1.title')}</CardTitle></CardHeader><CardContent className="space-y-5">
- <p className="text-sm text-muted-foreground">{t('j1.draftHint')}</p>{error ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive"><span>{error}</span><Button type="button" size="sm" variant="outline" onClick={() => void load()}>重试</Button></div> : null}{notice ? <p role="status">{notice} <a href="#letters" className="underline">{t('j1.openDraft')}</a></p> : null}
+ {!archived && <p className="text-sm text-muted-foreground">{t('j1.draftHint')}</p>}{error ? <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive"><span>{error}</span><Button type="button" size="sm" variant="outline" onClick={() => void load()}>重试</Button></div> : null}{notice ? <p role="status">{notice} <a href="#letters" className="underline">{t('j1.openDraft')}</a></p> : null}
  {loading && !items.length ? <p className="text-sm text-muted-foreground">{t('common.loading')}</p> : !items.length && !error ? <p className="text-sm text-muted-foreground">{t('j1.empty')}</p> : null}
- {items.map(row => <article key={row.id} className="space-y-3 rounded-lg border p-4 [overflow-wrap:anywhere]"><div className="flex flex-wrap items-center justify-between gap-3"><div><Badge variant="muted">{t('j1.from')}</Badge><h3 className="mt-2 font-semibold">{row.site.name}</h3><p className="text-sm text-muted-foreground">{new Date(row.submittedAt).toLocaleString()}</p></div>{role !== 'viewer' ? <Button className="min-h-11" disabled={busy !== null} onClick={() => void action(row, true)}>{busy === row.id ? t('common.loading') : t('j1.reply')}</Button> : null}</div>
+ {items.map(row => <article key={row.id} className="space-y-3 rounded-lg border p-4 [overflow-wrap:anywhere]"><div className="flex flex-wrap items-center justify-between gap-3"><div><Badge variant="muted">{t('j1.from')}</Badge><h3 className="mt-2 font-semibold">{row.site.name}</h3><p className="text-sm text-muted-foreground">{new Date(row.submittedAt).toLocaleString()}</p></div>{!archived && role !== 'viewer' ? <Button className="min-h-11" disabled={busy !== null} onClick={() => void action(row, true)}>{busy === row.id ? t('common.loading') : t('j1.reply')}</Button> : null}</div>
  <p>{row.contact.name} · {row.contact.company} · {row.contact.email}</p><p className="whitespace-pre-wrap">{row.message}</p>{row.products.length ? <p>{t('j1.products')}: {row.products.map(p => p.name).join(', ')}</p> : null}{row.quantity !== null ? <p>{t('j1.quantity')}: {row.quantity}</p> : null}
  <a className="block text-sm underline" href={row.source.pageUrl} target="_blank" rel="noreferrer">{t('j1.page')}: {row.source.pageUrl}</a>
  <details><summary className="min-h-11 cursor-pointer py-3 text-sm">{t('j1.source')}</summary><dl className="grid gap-2 text-sm"><dt>{t('j1.referrer')}</dt><dd>{row.source.referrer || '—'}</dd><dt>UTM</dt><dd>{Object.entries(row.source.utm).filter(([, v]) => v).map(([k, v]) => k + ': ' + v).join(' · ') || '—'}</dd><dt>{t('j1.score')}</dt><dd>{row.spamScore}</dd></dl></details>

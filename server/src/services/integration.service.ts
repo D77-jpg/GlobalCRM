@@ -103,7 +103,8 @@ async function findByExternalRef(
   sourceSystem: string,
   externalId: string,
 ): Promise<CustomerDocument | null> {
-  return Customer.findOne({ projectId, externalSystem: sourceSystem, externalId });
+  const filter = { projectId, externalSystem: sourceSystem, externalId };
+  return await Customer.findOne(filter) ?? Customer.findOne({ ...filter, archivedAt: { $type: 'date' } });
 }
 
 const IDEMPOTENCY_LEASE_MS = 30_000;
@@ -261,7 +262,8 @@ export async function upsertCustomer(input: {
       // 未关联：邮箱辅助判重（仅同项目）
       let customer: CustomerDocument | null = null;
       if (body.email) {
-        customer = await findIntegrationCustomerByEmail(projectId, body.email);
+        customer = await findIntegrationCustomerByEmail(projectId, body.email)
+          ?? await Customer.findOne({ projectId, email: body.email, archivedAt: { $type: 'date' } });
       }
 
       if (customer) {

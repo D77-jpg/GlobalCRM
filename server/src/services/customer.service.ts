@@ -1,23 +1,23 @@
-import { prepareMailDeletion, purgeCustomerMail } from './mail-cleanup.service';
 /**
  * 客户业务逻辑
  * ------------------------------------------------------------------
  * 所有数据库访问都收敛在这里，controller 只做「参数 → 调用 → 响应」。
  */
-import { Types, type AnyKeys, type ClientSession, type FilterQuery } from 'mongoose';
-import { AgentCustomerAnalysis, AgentMailThreadAnalysis, Customer, CustomerEvent, DevelopmentLetter, FollowUp, KnowledgeFeedback, Project, Quotation, User, type CustomerDocument, type ICustomer } from '../models';
+import mongoose, { Types, type AnyKeys, type ClientSession, type FilterQuery } from 'mongoose';
+import { Customer, CustomerEvent, DevelopmentLetter, OutreachAutomationEnrollment, Project, User, type CustomerDocument, type ICustomer } from '../models';
 import { MailMessage } from '../models/MailMessage';
 import { CUSTOMER_STATUS, type CustomerStatus, type CustomerSource } from '../constants';
 import { ApiError } from '../utils/ApiError';
 import { buildPaginated, parsePagination, sortableFields, type Paginated } from '../utils/pagination';
 import { countryAliasList, normalizeCountry, resolveCountry } from '../utils/country';
-import { assertNoCustomerDuplicate, buildDuplicateIndex, describeDuplicate, findCustomerDuplicates, lookupDuplicate } from './customer-duplicate';
+import { assertNoCustomerDuplicate, buildDuplicateIndex, canDiscloseDuplicate, describeDuplicate, findCustomerDuplicates, lookupDuplicate, websiteHost } from './customer-duplicate';
+import { businessEmailDomain } from '../utils/business-email-domain';
 import { escapeRegExp } from '../utils/text';
-import { assertCustomerAccess, customerScope, isAdmin, projectScope, requireProjectId } from '../utils/access';
+import { assertCustomerAccess, customerScope, isAdmin, isProjectManager, projectScope, requireProjectId } from '../utils/access';
 import { createLogger } from '../config/logger';
 import { importRowSchema } from '../validators/customer.validator';
 import { recordCustomerChanges } from './timeline.service';
-import { purgeCustomerAttachments } from './attachment.service';
+import { recordAudit } from './audit.service';
 import type { AuthUser } from '../types/express';
 import type {
   CreateCustomerInput,
@@ -231,8 +231,11 @@ export async function createCustomer(
   await assertNoCustomerDuplicate(
     requireProjectId(actor),
     { email: input.email, website: input.website, company: input.company, name: input.name, phone: input.phone },
-    { strictDomain: false },
+    { strictDomain: false, actor },
   );
+  if (input.email && await Customer.exists({ projectId: requireProjectId(actor), email: input.email, archivedAt: { $type: 'date' } }).session(options?.session ?? null)) {
+    throw ApiError.conflict('邮箱对应的客户已移入回收站，请联系管理员核对与恢复');
+  }
   const payload: Record<string, unknown> = {
     ...input,
     // 客户状态由系统根据开发信、回复和报价推进；新建一律从待开发开始。
@@ -380,27 +383,74 @@ export async function handoffCustomer(
   return getCustomer(id, actor);
 }
 
-/** 删除客户，同时级联清理其开发信 / 跟进记录 / 活动事件 / 报价单 */
-export async function deleteCustomer(id: string, actor?: AuthUser): Promise<{ id: string; deletedLetters: number }> {
-  const customer = await getCustomerByIdOrThrow(id, actor);
-  const childScope = { projectId: customer.projectId, customerId: customer._id };
-  // 先级联清理附件（DB 记录 + 磁盘文件），再删其余从属资源与客户本身
-  await prepareMailDeletion([customer._id], customer.projectId);
-  await purgeCustomerMail([customer._id], customer.projectId);
-  await purgeCustomerAttachments(customer._id);
-  const [letterResult] = await Promise.all([
-    DevelopmentLetter.deleteMany(childScope),
-    FollowUp.deleteMany(childScope),
-    CustomerEvent.deleteMany(childScope),
-    // 报价单追加在末尾，letterResult 仍为 index 0
-    Quotation.deleteMany(childScope),
-    AgentCustomerAnalysis.deleteMany(childScope),
-    AgentMailThreadAnalysis.deleteMany(childScope),
-    KnowledgeFeedback.deleteMany(childScope),
+async function requireRecycleTransactions(): Promise<void> {
+  const hello = await mongoose.connection.db?.admin().command({ hello: 1 });
+  if (!hello?.setName && hello?.msg !== 'isdbgrid') {
+    throw ApiError.conflict('回收站操作需要支持事务的 MongoDB 副本集');
+  }
+}
+
+async function archiveCustomers(ids: string[], actor: AuthUser, batch: boolean, requestId?: string): Promise<number> {
+  const projectId = requireProjectId(actor);
+  if (actor.role === 'viewer' || (batch && !isProjectManager(actor))) throw ApiError.forbidden();
+  await requireRecycleTransactions();
+  return mongoose.connection.transaction(async session => {
+    const scope = { ...customerScope(actor), _id: { $in: ids.map(id => new Types.ObjectId(id)) }, archivedAt: null };
+    const rows = await Customer.find(scope).select('_id').session(session).lean();
+    if (!rows.length) throw ApiError.notFound('所选客户不存在、已移入回收站或无权访问');
+    const customerIds = rows.map(row => row._id);
+    const related = { projectId, customerId: { $in: customerIds } };
+    if (await DevelopmentLetter.exists({ ...related, $or: [{ status: 'sending' }, { needsReview: true }] }).session(session)) {
+      throw ApiError.conflict('客户有发送中或投递结果待核实的任务，请先确认投递结果');
+    }
+    const now = new Date();
+    await Customer.updateMany({ ...scope, _id: { $in: customerIds } }, { $set: { archivedAt: now, archivedBy: actor.id } }, { session });
+    await DevelopmentLetter.updateMany({ ...related, status: { $in: ['queued', 'scheduled', 'retrying'] } }, {
+      $set: { status: 'cancelled', cancelOrigin: 'manual', error: '关联客户已移入回收站' },
+      $push: { history: { $each: [{ at: now, status: 'cancelled' }], $slice: -50 } },
+    }, { session });
+    await OutreachAutomationEnrollment.updateMany({ ...related, $or: [{ status: 'active' }, { status: 'paused', pauseOrigin: { $ne: 'manual' } }] }, {
+      $set: { status: 'paused', pauseOrigin: 'manual', pausedAt: now, pausedReason: '关联客户已移入回收站' },
+      $unset: { recoveryContinuation: 1 },
+    }, { session });
+    await recordAudit({ actor: { id: actor.id, role: actor.role }, projectId: String(projectId), requestId,
+      action: batch ? 'customer.bulk_delete' : 'customer.delete', targetType: 'customer',
+      ...(!batch ? { targetId: String(customerIds[0]) } : {}), detail: { archived: customerIds.length, customerIds, requested: ids.length },
+    }, session);
+    return customerIds.length;
+  });
+}
+
+export async function deleteCustomer(id: string, actor: AuthUser, requestId?: string): Promise<{ id: string; deletedLetters: number }> {
+  await archiveCustomers([id], actor, false, requestId);
+  return { id, deletedLetters: 0 };
+}
+
+export async function listArchivedCustomers(query: Pick<ListCustomersQuery, 'page' | 'limit'> & { id?: string }, actor: AuthUser) {
+  if (!isProjectManager(actor)) throw ApiError.forbidden();
+  const { page, limit, skip } = parsePagination(query as Record<string, unknown>, { allowedSortFields: new Set(), defaultSortBy: 'archivedAt' });
+  const filter = { ...projectScope(actor), archivedAt: { $type: 'date' as const }, ...(query.id ? { _id: query.id } : {}) };
+  const [rows, total] = await Promise.all([
+    Customer.find(filter).select('name company +archivedAt').sort({ archivedAt: -1, _id: -1 }).skip(skip).limit(limit).lean(),
+    Customer.countDocuments(filter),
   ]);
-  await Customer.deleteOne({ _id: customer._id, projectId: customer.projectId });
-  logger.info(`删除客户: ${customer.name}，级联删除 ${letterResult.deletedCount ?? 0} 封开发信及其跟进记录 / 活动事件 / 报价单 / 附件`);
-  return { id, deletedLetters: letterResult.deletedCount ?? 0 };
+  return buildPaginated(rows.map(row => ({ id: String(row._id), name: row.name, company: row.company, archivedAt: row.archivedAt })), total, page, limit);
+}
+
+export async function restoreCustomer(id: string, actor: AuthUser, requestId?: string) {
+  if (!isProjectManager(actor)) throw ApiError.forbidden();
+  const projectId = requireProjectId(actor);
+  await requireRecycleTransactions();
+  return mongoose.connection.transaction(async session => {
+    const restored = await Customer.updateOne({ _id: id, projectId, archivedAt: { $type: 'date' } }, {
+      $unset: { archivedAt: 1, archivedBy: 1 },
+    }, { session });
+    if (!restored.modifiedCount) throw ApiError.notFound('回收站中不存在该客户');
+    await recordAudit({ actor: { id: actor.id, role: actor.role }, projectId: String(projectId), requestId,
+      action: 'customer.restore', targetType: 'customer', targetId: id,
+    }, session);
+    return { id };
+  });
 }
 
 /** 批量修改状态 */
@@ -412,42 +462,8 @@ export async function bulkUpdateStatus(
   throw ApiError.badRequest('客户状态由系统根据开发信、回复和报价自动维护，不能批量修改');
 }
 
-/** 批量删除（含开发信 / 跟进记录 / 活动事件级联） */
-export async function bulkDelete(ids: string[], actor?: AuthUser): Promise<{ deleted: number; deletedLetters: number }> {
-  const objectIds = ids.map((id) => new Types.ObjectId(id));
-  // 严格分配制：先把范围收敛到「业务员可见的客户」，避免级联误删他人的开发信 / 跟进 / 事件
-  const visible = await Customer.find({ _id: { $in: objectIds }, ...customerScope(actor) })
-    .select('_id')
-    .lean();
-  const deletableIds = (visible as unknown as { _id: Types.ObjectId }[]).map((d) => d._id);
-  if (deletableIds.length === 0) {
-    return { deleted: 0, deletedLetters: 0 };
-  }
-  // 先级联清理这些客户的附件（DB 记录 + 磁盘文件）
-  const projectId = requireProjectId(actor);
-  await prepareMailDeletion(deletableIds, projectId);
-  await purgeCustomerMail(deletableIds, projectId);
-  await purgeCustomerAttachments(deletableIds);
-  const childScope = { ...projectScope(actor), customerId: { $in: deletableIds } };
-  // 级联删除开发信 / 跟进记录 / 活动事件 / 客户本身 / 报价单。
-  // Promise.all 结果按数组顺序对应，用「空位」跳过跟进(index 1)与事件(index 2)的结果，
-  // 只取开发信(index 0)与客户(index 3)的删除数——避免解构错位（曾把跟进删除数
-  // 误当成客户删除数返回，导致删除无跟进记录的客户时 bulk/delete 误报 NOT_FOUND）。
-  // 报价单删除追加在末尾(index 4)，不参与解构，故不影响上述位置。
-  const [letterResult, , , customerResult] = await Promise.all([
-    DevelopmentLetter.deleteMany(childScope),
-    FollowUp.deleteMany(childScope),
-    CustomerEvent.deleteMany(childScope),
-    Customer.deleteMany({ _id: { $in: deletableIds }, ...projectScope(actor) }),
-    Quotation.deleteMany(childScope),
-    AgentCustomerAnalysis.deleteMany(childScope),
-    AgentMailThreadAnalysis.deleteMany(childScope),
-    KnowledgeFeedback.deleteMany(childScope),
-  ]);
-  return {
-    deleted: customerResult.deletedCount ?? 0,
-    deletedLetters: letterResult.deletedCount ?? 0,
-  };
+export async function bulkDelete(ids: string[], actor: AuthUser, requestId?: string): Promise<{ deleted: number; deletedLetters: number }> {
+  return { deleted: await archiveCustomers(ids, actor, true, requestId), deletedLetters: 0 };
 }
 
 /**
@@ -685,7 +701,8 @@ export async function importCustomers(input: ImportCustomersInput, actor?: AuthU
       name: row.name,
       phone: row.phone,
     })),
-    customerScope(actor),
+    {},
+    { includeEmailDomains: true },
   );
 
   // 1) 先把库里已存在的邮箱捞出来，构建 email -> _id 映射
@@ -711,6 +728,7 @@ export async function importCustomers(input: ImportCustomersInput, actor?: AuthU
 
   // 2) 逐行判定：新增 / 更新 / 跳过；同时处理「批次内重复」
   const seenInBatch = new Map<string, number>(); // key -> 首次出现的行号
+  const seenDomains = new Map<string, number>();
 
   validRows.forEach(({ row, index }) => {
     const label: RowLabel = { row: rowLabel(row, index), name: row.name, email: row.email };
@@ -737,18 +755,31 @@ export async function importCustomers(input: ImportCustomersInput, actor?: AuthU
       }
       return;
     }
+    const emailConflict = email ? duplicateIndex.emails.get(email) : undefined;
+    if (emailConflict) {
+      failures.push({ ...label, reason: `${describeDuplicate(emailConflict, actor)}，已跳过` });
+      return;
+    }
 
     // 没有邮箱撞库，但网站或公司名已经在库里 → 提醒（不拦，导完人工核对）
     const nearDuplicate = lookupDuplicate(
       duplicateIndex,
-      { email: undefined, website: row.website, company: row.company, name: row.name, phone: row.phone },
+      { website: row.website || businessEmailDomain(row.email), company: row.company, name: row.name, phone: row.phone },
       { strictDomain: false },
     ).soft;
-    if (nearDuplicate) {
+    const alternativeDomain = duplicateIndex.hosts.get(businessEmailDomain(row.email));
+    const match = nearDuplicate?.matched === 'website' ? nearDuplicate : alternativeDomain ?? nearDuplicate;
+    const domains = [...new Set([websiteHost(row.website), businessEmailDomain(row.email)].filter(Boolean))];
+    const priorRow = domains.map(domain => seenDomains.get(domain)).find(rowNumber => rowNumber !== undefined);
+    for (const domain of domains) if (!seenDomains.has(domain)) seenDomains.set(domain, label.row as number);
+    if (match || priorRow !== undefined) {
       warnings.push({
         ...label,
         level: 'warn',
-        reason: `${describeDuplicate(nearDuplicate)}，导入后请核对是否同一家`,
+        reason: match ? canDiscloseDuplicate(match, actor)
+          ? `${describeDuplicate(match, actor)}，导入后请核对是否同一家`
+          : describeDuplicate(match, actor)
+          : `与第 ${priorRow} 行使用相同公司域名，请核对客户归属`,
       });
     }
 
@@ -814,7 +845,7 @@ export async function importCustomers(input: ImportCustomersInput, actor?: AuthU
   if (toUpdate.length > 0) {
     const ops = toUpdate.map((item) => ({
       updateOne: {
-        filter: { _id: item.id, ...projectScope(actor) },
+        filter: { _id: item.id, ...projectScope(actor), archivedAt: null },
         update: { $set: item.patch },
       },
     }));
@@ -902,6 +933,7 @@ export function buildPatchFromRow(row: ImportRow, _defaultStatus: CustomerStatus
 
 /** 导出用：不分页拉取（有硬上限保护） */
 export async function exportCustomers(query: ListCustomersQuery, actor?: AuthUser, hardLimit = 20000): Promise<ICustomer[]> {
+  if (!isProjectManager(actor)) throw ApiError.forbidden();
   const filter = { ...buildCustomerFilter(query), ...customerScope(actor) };
   const docs = await Customer.find(filter).sort({ updatedAt: -1 }).limit(hardLimit).lean();
   return docs as unknown as ICustomer[];
@@ -1087,20 +1119,28 @@ export async function migrateMailCustomerLastContact(): Promise<number> {
 
 /**
  * 新建 / 编辑客户前的查重预检（只查不写）。
- * 业务员的口径与自己名下的客户一致，管理员可看全项目。
+ * 全项目查重，仅向有客户阅读权限的角色披露联系人资料。
  */
 export async function checkCustomerDuplicates(
   actor: AuthUser | undefined,
   input: { email?: string; website?: string; company?: string; name?: string; phone?: string; excludeId?: string },
 ) {
   const report = await findCustomerDuplicates(requireProjectId(actor), input, { strictDomain: false });
-  const toItem = (item: (typeof report.hard)[number]) => ({
-    id: item.id,
-    name: item.name,
-    company: item.company ?? null,
-    email: item.email ?? null,
-    matched: item.matched,
-    reason: describeDuplicate(item),
-  });
-  return { hard: report.hard.map(toItem), soft: report.soft.map(toItem) };
+  const toItems = (items: typeof report.hard) => {
+    const masked = new Set<string>();
+    return items.flatMap(item => {
+      const visible = canDiscloseDuplicate(item, actor);
+      if (!visible && masked.has(item.matched)) return [];
+      if (!visible) masked.add(item.matched);
+      return [{
+        id: visible ? item.id : '',
+        name: visible ? item.name : '',
+        company: visible ? item.company ?? null : null,
+        email: visible ? item.email ?? null : null,
+        matched: item.matched,
+        reason: describeDuplicate(item, actor),
+      }];
+    });
+  };
+  return { hard: toItems(report.hard), soft: toItems(report.soft) };
 }

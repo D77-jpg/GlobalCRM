@@ -5,9 +5,10 @@
  * 数据与条件全部托管在 useCustomerStore，页面只负责「组装」与「交互反馈」。
  */
 import * as React from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {useUiStore} from '@/store/ui.store';
 import { toast } from 'sonner';
-import { Download, FileSpreadsheet, Columns3, Table2, UserPlus } from 'lucide-react';
+import { Download, FileSpreadsheet, Columns3, Table2, Trash2, UserPlus } from 'lucide-react';
 import { CustomerKanban } from '@/components/customers/customer-kanban';
 import { PageHeader } from '@/components/common/page-header';
 import { DataPagination } from '@/components/common/data-pagination';
@@ -16,6 +17,7 @@ import { Card } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { CustomerTable } from '@/components/customers/customer-table';
 import { CustomerPreviewPanel } from '@/components/customers/customer-preview-panel';
+import { CustomerRecycleBin } from '@/components/customers/customer-recycle-bin';
 import type { CustomerQuickEditPatch } from '@/components/customers/customer-quick-edit';
 import { CustomerFilters, type CustomerFilterValues } from '@/components/customers/customer-filters';
 import { BulkActionsBar } from '@/components/customers/bulk-actions-bar';
@@ -37,13 +39,25 @@ import { selectIsAdmin, useAuthStore } from '@/store/auth.store';
 import { toErrorMessage } from '@/lib/api';
 import { downloadFile, stampedFilename } from '@/lib/download';
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/i18n';
 import type { Customer, SendLetterResult } from '@/types';
 
 export function CustomersPage(): React.JSX.Element {
   usePageTitle('客户管理');
+  const { t } = useI18n();
+  const [params, setParams] = useSearchParams();
+  const recycle = params.get('recycle');
+  const recycleCustomerId = /^[a-f0-9]{24}$/.test(recycle ?? '') ? recycle! : undefined;
 
   // 严格分配制：负责人相关 UI（筛选 / 列 / 批量分配）仅管理员可见
   const isAdmin = useAuthStore(selectIsAdmin);
+  const canManageCustomerData = useAuthStore(state => state.user?.role === 'admin' || state.user?.role === 'project_admin');
+  function setRecycleOpen(open: boolean) {
+    const next = new URLSearchParams(params);
+    if (open) next.set('recycle', '1');
+    else next.delete('recycle');
+    setParams(next);
+  }
 
   /* ---------------------------- store 订阅 ---------------------------- */
 
@@ -225,16 +239,12 @@ export function CustomersPage(): React.JSX.Element {
     if (!deleting) return;
     try {
       const result = await deleteCustomer(deleting.id);
-      if (result) {
-        toast.success('客户已删除', {
-          description: `同时清理了该客户的开发信记录`,
-        });
-      }
+      if (result) toast.success(t('customers.archived'));
       setDeleting(null);
     } catch (caught) {
       toast.error('删除失败', { description: caught instanceof Error ? caught.message : String(caught) });
     }
-  }, [deleting, deleteCustomer]);
+  }, [deleting, deleteCustomer, t]);
 
   const confirmBulkDelete = React.useCallback(async () => {
     if (selectedIds.length === 0) return;
@@ -243,24 +253,17 @@ export function CustomersPage(): React.JSX.Element {
       const result = await bulkDelete(selectedIds);
       if (result) {
         const skipped = Math.max(0, (result.requested ?? requested) - result.deleted);
-        const parts: string[] = [];
-        if (result.deletedLetters > 0) parts.push(`同时清理了 ${result.deletedLetters} 条开发信记录`);
-        if (skipped > 0) parts.push(`另有 ${skipped} 位已跳过（可能已移除或无权限）`);
         if (skipped > 0) {
-          toast.warning(`已删除 ${result.deleted} 位客户，跳过 ${skipped} 位`, {
-            description: parts.join('；'),
-          });
+          toast.warning(t('customers.bulkArchivedWithSkipped', { count: result.deleted, skipped }));
         } else {
-          toast.success(`已删除 ${result.deleted} 位客户`, {
-            description: parts.join('；') || undefined,
-          });
+          toast.success(t('customers.bulkArchived', { count: result.deleted }));
         }
       }
       setBulkDeleteOpen(false);
     } catch (caught) {
       toast.error('批量删除客户失败', { description: toErrorMessage(caught, '请稍后重试') });
     }
-  }, [selectedIds, bulkDelete]);
+  }, [selectedIds, bulkDelete, t]);
 
   // 标签 / 负责人 / 跟进时间：统一由 BulkActionDialog 确认后回调到这里
   const handleBulkAction = React.useCallback(
@@ -359,7 +362,7 @@ export function CustomersPage(): React.JSX.Element {
               <FileSpreadsheet className="h-4 w-4" aria-hidden />
               导入 Excel
             </Button>
-            <Button
+            {canManageCustomerData && <Button
               type="button"
               variant="outline"
               size="sm"
@@ -369,7 +372,10 @@ export function CustomersPage(): React.JSX.Element {
             >
               {!exporting ? <Download className="h-4 w-4" aria-hidden /> : null}
               导出 Excel
-            </Button>
+            </Button>}
+            {canManageCustomerData && <Button variant="outline" size="sm" onClick={() => setRecycleOpen(true)}>
+              <Trash2 className="h-4 w-4" aria-hidden />{t('customers.recycleBin')}
+            </Button>}
             <Button type="button" size="sm" onClick={openCreate}>
               <UserPlus className="h-4 w-4" aria-hidden />
               新建客户
@@ -480,7 +486,7 @@ export function CustomersPage(): React.JSX.Element {
         onAssignOwner={() => setBulkKind('assignOwner')}
         onManageTags={() => setBulkKind('addTags')}
         onSetFollowUp={() => setBulkKind('setFollowUp')}
-        onDelete={() => setBulkDeleteOpen(true)}
+        onDelete={canManageCustomerData ? () => setBulkDeleteOpen(true) : undefined}
         onClear={clearSelection}
       />
 
@@ -537,16 +543,19 @@ export function CustomersPage(): React.JSX.Element {
         onSent={handleSent}
       />
 
+      {canManageCustomerData && <CustomerRecycleBin open={recycle === '1' || Boolean(recycleCustomerId)} customerId={recycleCustomerId}
+        onOpenChange={setRecycleOpen} onRestored={() => { if (recycleCustomerId) setRecycleOpen(false); void fetchList(); }} />}
+
       <ConfirmDialog
         open={Boolean(deleting)}
         onOpenChange={(open) => !open && setDeleting(null)}
-        title="删除客户"
+        title={t('customers.archive')}
         description={
           deleting
-            ? `确定要删除「${deleting.name}」吗？该客户的 ${deleting.letterCount} 条开发信记录也会一并删除，且无法恢复。`
+            ? t('customers.archiveConfirm', { name: deleting.name })
             : undefined
         }
-        confirmText="删除"
+        confirmText={t('customers.archive')}
         variant="destructive"
         loading={mutating}
         onConfirm={confirmDelete}
@@ -555,9 +564,9 @@ export function CustomersPage(): React.JSX.Element {
       <ConfirmDialog
         open={bulkDeleteOpen}
         onOpenChange={setBulkDeleteOpen}
-        title={`删除 ${selectedIds.length} 位客户`}
-        description="这些客户及其全部开发信记录都会被删除，且无法恢复。"
-        confirmText="全部删除"
+        title={t('customers.bulkArchive', { count: selectedIds.length })}
+        description={t('customers.bulkArchiveConfirm')}
+        confirmText={t('customers.archive')}
         variant="destructive"
         loading={mutating}
         onConfirm={confirmBulkDelete}

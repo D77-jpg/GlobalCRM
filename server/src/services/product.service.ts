@@ -2,25 +2,29 @@ import {Types,type FilterQuery} from 'mongoose';
 import {Product,type IProduct,type ProductPriceTier,type ProductSpec} from '../models';
 import {ApiError} from '../utils/ApiError';
 import {buildPaginated,parsePagination,type Paginated} from '../utils/pagination';
-import {requireProjectId} from '../utils/access';
+import {isProjectManager,requireProjectId} from '../utils/access';
 import type {AuthUser} from '../types/express';
 import type {CreateProductInput,ImportProductsInput,ListProductsQuery,UpdateProductInput} from '../validators/product.validator';
 
 export interface ProductDto{
   id:string;sku:string;name:string;category?:string;description?:string;status:IProduct['status'];
   specs:ProductSpec[];priceTiers:ProductPriceTier[];moq?:string;leadTime?:string;imageUrl?:string;unitCost?:number;targetMarginPct?:number;notes?:string;source?:string;
+  floorPrice?:number;floorPriceCurrency?:NonNullable<IProduct['floorPriceCurrency']>;
   effectiveFrom?:Date;effectiveUntil?:Date;createdAt:Date;updatedAt:Date;
 }
 
 const PRODUCT_SORTS=new Set(['updatedAt','createdAt','name','sku','category']);
 
-function toDto(row:IProduct & {_id:Types.ObjectId}):ProductDto{
+function toDto(row:IProduct & {_id:Types.ObjectId},actor:AuthUser):ProductDto{
+  const canSeeCost = isProjectManager(actor);
   return {
     id:String(row._id),sku:row.sku,name:row.name,category:row.category,description:row.description,status:row.status,
     specs:row.specs??[],priceTiers:row.priceTiers??[],moq:row.moq,leadTime:row.leadTime,
     ...(row.imageUrl?{imageUrl:row.imageUrl}:{}),
-    ...(row.unitCost!==undefined?{unitCost:row.unitCost}:{}),
-    ...(row.targetMarginPct!==undefined?{targetMarginPct:row.targetMarginPct}:{}),
+    ...(canSeeCost && row.unitCost!==undefined?{unitCost:row.unitCost}:{}),
+    ...(canSeeCost && row.targetMarginPct!==undefined?{targetMarginPct:row.targetMarginPct}:{}),
+    ...(actor.role !== 'viewer' && typeof row.floorPrice === 'number' && row.floorPriceCurrency
+      ? { floorPrice: row.floorPrice, floorPriceCurrency: row.floorPriceCurrency } : {}),
     notes:row.notes,source:row.source,
     effectiveFrom:row.effectiveFrom,effectiveUntil:row.effectiveUntil,createdAt:row.createdAt,updatedAt:row.updatedAt,
   };
@@ -42,7 +46,7 @@ export async function listProducts(query:ListProductsQuery,actor:AuthUser):Promi
     Product.find(filter).sort({[page.sortBy]:page.sortOrder}).skip(page.skip).limit(page.limit).lean(),
     Product.countDocuments(filter),
   ]);
-  return buildPaginated(rows.map(row=>toDto(row as unknown as IProduct & {_id:Types.ObjectId})),total,page.page,page.limit);
+  return buildPaginated(rows.map(row=>toDto(row,actor)),total,page.page,page.limit);
 }
 
 export async function getProduct(id:string,actor:AuthUser):Promise<ProductDto>{
@@ -50,14 +54,14 @@ export async function getProduct(id:string,actor:AuthUser):Promise<ProductDto>{
   if(!Types.ObjectId.isValid(id))throw ApiError.notFound('产品不存在');
   const row=await Product.findOne({_id:new Types.ObjectId(id),projectId:new Types.ObjectId(projectId)}).lean();
   if(!row)throw ApiError.notFound('产品不存在');
-  return toDto(row as unknown as IProduct & {_id:Types.ObjectId});
+  return toDto(row,actor);
 }
 
 export async function createProduct(input:CreateProductInput,actor:AuthUser):Promise<ProductDto>{
   requireAdmin(actor);const projectId=requireProjectId(actor);
   try{
     const row=await Product.create({...input,projectId:new Types.ObjectId(projectId),createdBy:new Types.ObjectId(actor.id)});
-    return toDto(row.toObject() as unknown as IProduct & {_id:Types.ObjectId});
+    return toDto(row,actor);
   }catch(error){
     if((error as {code?:number}).code===11000)throw ApiError.conflict('同一项目内 SKU 已存在');
     throw error;
@@ -74,7 +78,7 @@ export async function updateProduct(id:string,input:UpdateProductInput,actor:Aut
       {new:true,runValidators:true},
     );
     if(!row)throw ApiError.notFound('产品不存在');
-    return toDto(row.toObject() as unknown as IProduct & {_id:Types.ObjectId});
+    return toDto(row,actor);
   }catch(error){
     if((error as {code?:number}).code===11000)throw ApiError.conflict('同一项目内 SKU 已存在');
     throw error;
@@ -92,10 +96,10 @@ export async function importProducts(input:ImportProductsInput,actor:AuthUser):P
     const existing=await Product.findOne({projectId:new Types.ObjectId(projectId),sku:item.sku});
     if(existing){
       existing.set(item);existing.set('projectId',new Types.ObjectId(projectId));await existing.save();updated+=1;
-      products.push(toDto(existing.toObject() as unknown as IProduct & {_id:Types.ObjectId}));
+      products.push(toDto(existing,actor));
     }else{
       const row=await Product.create({...item,projectId:new Types.ObjectId(projectId),createdBy:new Types.ObjectId(actor.id)});
-      created+=1;products.push(toDto(row.toObject() as unknown as IProduct & {_id:Types.ObjectId}));
+      created+=1;products.push(toDto(row,actor));
     }
   }
   return {created,updated,products};
@@ -111,7 +115,7 @@ export async function activeProducts(actor:AuthUser):Promise<ProductDto[]>{
       {$or:[{effectiveUntil:{$exists:false}},{effectiveUntil:null},{effectiveUntil:{$gte:now}}]},
     ],
   }).sort({sku:1}).lean();
-  return rows.map(row=>toDto(row as unknown as IProduct & {_id:Types.ObjectId}));
+  return rows.map(row=>toDto(row,actor));
 }
 
 export function tierForQuantity(product:ProductDto,quantity?:number):ProductPriceTier|undefined{

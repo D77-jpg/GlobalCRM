@@ -7,7 +7,7 @@ import type { ImapFlow } from 'imapflow';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import type { MongoMemoryServer } from 'mongodb-memory-server';
+import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 
 // Explicit overrides ensure tests NEVER send mail or access a supplied .env inbox.
 process.env.NODE_ENV = 'test';
@@ -33,10 +33,11 @@ let tracking: typeof import('../src/services/mail-tracking.service');
 let config: Record<string, unknown>;
 let server: Server;
 let base: string;
-// 测试数据库自举：有 MONGODB_URI 用之（CI service container），否则启动 MongoMemoryServer。
+// 测试数据库自举：有 MONGODB_URI 用之（CI service container），否则启动本机测试副本集。
 // 绝不读取 tmp/test-db.json（开发 fixture 遗留），绝不连接开发/生产库。
 let mailTestMongoUri: string;
-let memoryServer: MongoMemoryServer | undefined;
+let memoryServer: MongoMemoryReplSet | undefined;
+let hasTransactions: boolean;
 let adminToken: string, salesToken: string, otherToken: string, ironSalesToken: string;
 let adminId: string, salesId: string, otherId: string, ironSalesId: string;
 let projectId: string, ironhueProjectId: string;
@@ -69,13 +70,15 @@ before(async () => {
   if (process.env.MONGODB_URI) {
     mailTestMongoUri = process.env.MONGODB_URI;
   } else {
-    const { MongoMemoryServer } = await import('mongodb-memory-server');
-    memoryServer = await MongoMemoryServer.create();
+    const { MongoMemoryReplSet } = await import('mongodb-memory-server');
+    memoryServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     mailTestMongoUri = memoryServer.getUri();
     process.env.MONGODB_URI = mailTestMongoUri; // 保证任何读取 env 的代码路径也指向自举实例
   }
   db = await import('mongoose');
   await db.default.connect(mailTestMongoUri, { dbName: `v21_mail_tests_${suffix}` });
+  const topology = await db.default.connection.db!.admin().command({ hello: 1 });
+  hasTransactions = Boolean(topology.setName || topology.msg === 'isdbgrid');
   models = await import('../src/models'); mailModels = await import('../src/models/MailMessage');
   sync = await import('../src/services/mail-sync.service'); queue = await import('../src/services/mail-queue.service'); security = await import('../src/services/mail-security'); tracking = await import('../src/services/mail-tracking.service');
   config = (await import('../src/config/env')).default as unknown as Record<string, unknown>;
@@ -283,7 +286,17 @@ test('34 IMAP sync persists UID cursor and isolates poison mail', async () => {
 });
 test('35 IMAP authentication errors are sanitized and lease released', async () => { const fake = { on() {}, close() {}, async connect() { throw { authenticationFailed: true, message: 'DO-NOT-LOG' }; } }; await sync.syncInbox(() => fake as unknown as ImapFlow); const state = await mailModels.MailSyncState.findById(sync.mailboxKey()); assert.match(state!.lastError!, /身份验证/); assert.ok(!state?.leaseOwner); config.IMAP_ENABLED = false; });
 test('36 worker disables a pending task for disabled sender', async () => { const id = await scheduled(); await models.User.updateOne({ _id: salesId }, { $set: { status: 'disabled' } }); await due(id); await queue.processMailJob(id, accepted); assert.equal((await models.DevelopmentLetter.findById(id))?.status, 'cancelled'); await models.User.updateOne({ _id: salesId }, { $set: { status: 'active' } }); });
-test('37 deleting a customer removes email content and prevents reimport', async () => { const c = await request('POST', '/customers', adminToken, { name: 'Delete mail', email: `delete.${suffix}@example.com`, ownerId: adminId }, 201); const source = mime(`delete-${suffix}`, `delete.${suffix}@example.com`, { attachment: true }); const doc = await sync.importMail(source, 'fixture'); await request('DELETE', `/customers/${c.id}`); await request('GET', `/mail/${doc._id}`, adminToken, undefined, 404); const tombstone = await sync.importMail(source, 'fixture'); assert.equal(tombstone.deleted, true); assert.equal(tombstone.html, ''); assert.equal(tombstone.attachments.length, 0); });
+test('37 customer archive preserves the original mail and deduplication key', async () => {
+  const c = await request('POST', '/customers', adminToken, { name: 'Archive mail', email: `archive.${suffix}@example.com`, ownerId: adminId }, 201);
+  const source = mime(`archive-${suffix}`, `archive.${suffix}@example.com`, { attachment: true });
+  const original = await sync.importMail(source, 'fixture');
+  await request('DELETE', `/customers/${c.id}`, adminToken, undefined, hasTransactions ? 200 : 409);
+  await request('GET', `/mail/${original._id}`, adminToken, undefined, hasTransactions ? 404 : 200);
+  const repeated = await sync.importMail(source, 'fixture');
+  assert.equal(repeated.id, original.id);
+  assert.equal(repeated.html, original.html);
+  assert.equal(repeated.attachments.length, original.attachments.length);
+});
 test('38 oversized message and missing sender fail independently', async () => { await assert.rejects(sync.importMail(Buffer.from('Subject: Broken\r\n\r\nNo sender'), 'fixture')); const prior = config.IMAP_MAX_MESSAGE_SIZE; config.IMAP_MAX_MESSAGE_SIZE = 4; await assert.rejects(sync.importMail(Buffer.alloc(5), 'fixture')); config.IMAP_MAX_MESSAGE_SIZE = prior; const d = await sync.importMail(mime(`valid-after-broken-${suffix}`), 'fixture'); assert.ok(d._id); });
 
 test('39 real Nodemailer SMTP protocol preserves headers and classifies 450/550', async () => {
@@ -451,10 +464,15 @@ test('46 administrator resolves uncertainty without automatic resend', async () 
   assert.equal((await models.DevelopmentLetter.findById(id))!.attempts, 1);
   await request('POST', `/mail/${id}/resolve`, adminToken, { outcome: 'not_sent' }, 409);
 });
-test('47 deleting scheduled customer cancels pending send and cleans mail', async () => {
-  const c = await request('POST', '/customers', salesToken, { name: 'Delete scheduled', email: `delete-task.${suffix}@example.com` }, 201);
-  const id = await scheduled({ customerId: c.id }); await request('DELETE', `/customers/${c.id}`, salesToken);
-  let sends = 0; await queue.processMailJob(id, async () => { sends++; return accepted(); }); assert.equal(sends, 0);
+test('47 archiving a customer cancels and retains the pending send', async () => {
+  const c = await request('POST', '/customers', salesToken, { name: 'Archive scheduled', email: `archive-task.${suffix}@example.com` }, 201);
+  const id = await scheduled({ customerId: c.id });
+  await request('DELETE', `/customers/${c.id}`, salesToken, undefined, hasTransactions ? 200 : 409);
+  assert.equal((await models.DevelopmentLetter.findById(id))?.status, hasTransactions ? 'cancelled' : 'scheduled');
+  if (hasTransactions) await due(id);
+  let sends = 0;
+  await queue.processMailJob(id, async () => { sends++; return accepted(); });
+  assert.equal(sends, 0);
 });
 test('48 real ImapFlow protocol imports raw MIME with durable UID and dedup', async () => {
   const source = mime(`protocol-imap-${suffix}`, email, { reply: sentMessageId });
@@ -1223,7 +1241,7 @@ test('P0-2 a concurrent quote and owner handoff invalidate a stale lost decision
   let interleaved = false;
   const race = mock.method(models.Customer, 'updateOne', async (...args: Parameters<typeof updateOne>) => {
     const [filter, change] = args;
-    if (String(filter?._id) === id && (change as { $set?: { status?: string } })?.$set?.status === 'lost') {
+    if (!interleaved && String(filter?._id) === id && (change as { $set?: { status?: string } })?.$set?.status === 'lost') {
       interleaved = true;
       await request('POST', `/customers/${id}/quotations`, salesToken, {
         title: 'Fictional concurrent quote', currency: 'USD', markCustomerAsQuoting: true,

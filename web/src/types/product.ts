@@ -32,6 +32,8 @@ export interface Product {
   imageUrl?: string;
   unitCost?: number;
   targetMarginPct?: number;
+  floorPrice?: number;
+  floorPriceCurrency?: ProductPriceTier['currency'];
   notes?: string;
   source?: string;
   effectiveFrom?: string | Date;

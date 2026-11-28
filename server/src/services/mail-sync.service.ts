@@ -7,6 +7,7 @@ import { simpleParser, type AddressObject } from 'mailparser';
 import env from '../config/env';
 import { MailMessage, MailSyncState } from '../models/MailMessage';
 import { PersonalSentMessage } from '../models/PersonalSentMessage';
+import { businessEmailDomain } from '../utils/business-email-domain';
 import { Customer, DevelopmentLetter, Project, User } from '../models';
 import { Prospect } from '../models/Prospect';
 import { attachmentAllowed, mailError, normalizeSubject, safeMailHtml } from './mail-security';
@@ -77,9 +78,6 @@ export async function findThread(customerId: unknown, subject: string, reference
 }
 
 /** Shared by real IMAP and MIME fixture tests. No credentials in this interface. */
-const FREE_MAIL_DOMAINS = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.jp', 'hotmail.com', 'outlook.com',
-  'qq.com', '163.com', '126.com', 'foxmail.com', 'aol.com', 'icloud.com', 'me.com', 'live.com', 'msn.com',
-  'proton.me', 'protonmail.com', 'mail.com', 'gmx.com', 'yandex.com', 'web.de']);
 
 /**
  * 给一封来信找归属：客户的邮箱精确匹配优先，其次线索池（邮箱精确 / 公司域名）。
@@ -97,9 +95,9 @@ async function matchMailOwner(projectId: string, from: string, mailboxUserId?: s
   }).limit(2).select('_id').lean();
   if (customerHits.length === 1) return { customerId: customerHits[0]._id as Types.ObjectId, prospectId: null };
   if (customerHits.length > 1) return { customerId: null, prospectId: null };
-  const domain = sender.split('@')[1] || '';
+  const domain = businessEmailDomain(sender);
   const or: Record<string, unknown>[] = [{ emails: sender }];
-  if (domain && !FREE_MAIL_DOMAINS.has(domain)) or.push({ domain });
+  if (domain) or.push({ domain });
   const prospectHits = await Prospect.find({ projectId, ...ownerScope, $or: or }).limit(2)
     .select('_id customerId').lean();
   if (prospectHits.length !== 1) return { customerId: null, prospectId: null };

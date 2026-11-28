@@ -9,7 +9,7 @@ import { reserveIdempotency, completeIdempotency, abandonIdempotency, fillEmptyF
 import { normalizeCountry } from '../utils/country';
 import type { InquiryInput } from '../validators/integration-inquiry.validator';
 import type { AuthUser } from '../types/express';
-import { customerScope, assertCustomerAccess } from '../utils/access';
+import { customerScope, assertCustomerAccess, isProjectManager } from '../utils/access';
 import { getCustomerByIdOrThrow } from './customer.service';
 import { isEmailSuppressed } from './mail-compliance.service';
 import { sendLetter } from './letter.service';
@@ -66,9 +66,14 @@ export async function receiveInquiry(input: {
                     const email = body.contact.email.toLowerCase();
                     let customer = await findIntegrationCustomerByEmail(input.projectId, email).where({ organizationId: scope.organizationId }).session(session);
                     if (!customer) {
-                        const matches = await Customer.find({ ...scope, email: new RegExp('^' + literal(email) + '$', 'i') }).limit(2).session(session);
+                        const exact = { ...scope, email: new RegExp('^' + literal(email) + '$', 'i') };
+                        const matches = await Customer.find(exact).limit(2).session(session);
                         if (matches.length === 1)
                             customer = matches[0];
+                        else if (!matches.length) {
+                            const archived = await Customer.find({ ...exact, archivedAt: { $type: 'date' } }).select('+archivedAt').limit(2).session(session);
+                            if (archived.length === 1) customer = archived[0];
+                        }
                     }
                     const domain = email.split('@')[1];
                     if (!customer && !publicMail.has(domain)) {
@@ -81,7 +86,7 @@ export async function receiveInquiry(input: {
                     if (!customer) {
                         [customer] = await Customer.create([{ ...scope, ...fields, status: 'pending', source: 'integration', externalSystem: 'globalsite', externalId: 'contact:' + hash(email), ...(owner ? { ownerId: owner._id } : {}), tags: ['globalsite'] }], { session });
                     }
-                    else {
+                    else if (!customer.archivedAt) {
                         fillEmptyFields(customer, fields);
                         await customer.save({ session });
                     }
@@ -92,7 +97,10 @@ export async function receiveInquiry(input: {
                     await customer.save({ session });
                     const inquiryId = new Types.ObjectId();
                     result = { inquiryId: String(inquiryId), customerId: String(customer._id), prospectId: null, customerUrl: '/customers/' + customer._id, projectId: input.projectId, action: created ? 'created' : 'linked', attachmentStatus: body.attachments.length ? 'pending' : 'none', sourceSystem: 'globalsite' };
-                    const notify = [...new Set([owner ? String(owner._id) : null, customer.ownerId ? String(customer.ownerId) : null].filter(Boolean))];
+                    const notify = [...new Set([
+                        owner ? String(owner._id) : null,
+                        !customer.archivedAt && customer.ownerId ? String(customer.ownerId) : null,
+                    ].filter(Boolean))];
                     await IntegrationInquiry.create([{ ...scope, _id: inquiryId, sourceSystem: 'globalsite', externalInquiryId: body.externalInquiryId, customerId: customer._id, requestHash, secret: encryptCredential(JSON.stringify({ organizationId: String(scope.organizationId), inquiryId: String(inquiryId), body })), submittedAt: new Date(body.submittedAt), siteName: body.site.name, notifyUserIds: notify, readBy: [], response: result }], { session });
                     for (const a of body.attachments)
                         await IntegrationInquiryAttachment.create([{ ...scope, inquiryId, attachmentId: a.id, status: 'pending', nextAttemptAt: new Date() }], { session });
@@ -119,7 +127,9 @@ export async function ownGlobalSiteInquiry(id: string, actor: AuthUser) {
     const row = await IntegrationInquiry.findOne({ ...scope, _id: id }).select('+secret');
     if (!row)
         throw ApiError.notFound('询盘不存在');
-    const c = await Customer.findOne({ ...scope, _id: row.customerId });
+    const target = { ...scope, _id: row.customerId };
+    const c = await Customer.findOne(target) ?? (isProjectManager(actor)
+        ? await Customer.findOne({ ...target, archivedAt: { $type: 'date' } }) : null);
     if (!c)
         throw ApiError.notFound('客户不存在');
     assertCustomerAccess(actor, c.ownerId, c.projectId);
@@ -131,7 +141,12 @@ export async function listGlobalSiteInquiries(actor: AuthUser, query: {
     limit: number;
 }) {
     const scope = inquiryScope(actor.projectId!);
-    const customers = await Customer.find({ ...scope, ...customerScope(actor), ...(query.customerId ? { _id: query.customerId } : {}) }).select('_id').lean();
+    const target = { ...scope, ...customerScope(actor), ...(query.customerId ? { _id: query.customerId } : {}) };
+    const customers = await Customer.find(target).select('_id').lean();
+    if (!customers.length && query.customerId && isProjectManager(actor)) {
+        const archived = await Customer.findOne({ ...target, archivedAt: { $type: 'date' } }).select('_id').lean();
+        if (archived) customers.push(archived);
+    }
     const rows = await IntegrationInquiry.find({ ...scope, customerId: { $in: customers.map(c => c._id) }, ...(query.cursor ? { _id: { $lt: query.cursor } } : {}) }).select('+secret').sort({ _id: -1 }).limit(query.limit + 1);
     const items = [];
     for (const row of rows.slice(0, query.limit)) {
@@ -142,10 +157,17 @@ export async function listGlobalSiteInquiries(actor: AuthUser, query: {
 }
 export async function inquiryNotifications(actor: AuthUser) {
     const scope = inquiryScope(actor.projectId!);
-    const customers = await Customer.find({ ...scope, ...customerScope(actor) }).select('_id').lean();
-    const filter = { ...scope, customerId: { $in: customers.map(c => c._id) }, notifyUserIds: actor.id, readBy: { $ne: actor.id } };
+    const target = { ...scope, ...customerScope(actor) };
+    const [customers, archived] = await Promise.all([
+        Customer.find(target).select('_id').lean(),
+        isProjectManager(actor) ? Customer.find({ ...target, archivedAt: { $type: 'date' } }).select('_id').lean() : [],
+    ]);
+    const recycle = new Set(archived.map(c => String(c._id)));
+    const filter = { ...scope, customerId: { $in: [...customers, ...archived].map(c => c._id) }, notifyUserIds: actor.id, readBy: { $ne: actor.id } };
     const [rows, count] = await Promise.all([IntegrationInquiry.find(filter).sort({ _id: -1 }).limit(20), IntegrationInquiry.countDocuments(filter)]);
-    return { items: rows.map(r => ({ id: String(r._id), customerId: String(r.customerId), url: '/customers/' + r.customerId + '#globalsite-inquiries', siteName: r.siteName, submittedAt: r.submittedAt.toISOString() })), count };
+    return { items: rows.map(r => ({ id: String(r._id), customerId: String(r.customerId),
+        url: recycle.has(String(r.customerId)) ? '/customers?recycle=' + r.customerId : '/customers/' + r.customerId + '#globalsite-inquiries',
+        siteName: r.siteName, submittedAt: r.submittedAt.toISOString() })), count };
 }
 export async function markInquiryRead(id: string, actor: AuthUser) {
     const row = await ownGlobalSiteInquiry(id, actor);

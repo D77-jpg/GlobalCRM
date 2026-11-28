@@ -521,6 +521,7 @@ export async function getLetter(id: string, actor?: AuthUser): Promise<LetterDto
 
   // 业务员只能查看自己名下客户的开发信（客户已删时 populated 为 null，同样拒绝）
   const customer = doc.customerId as unknown as { ownerId?: unknown } | null;
+  if (!customer) throw ApiError.notFound('开发信不存在或已被移入回收站');
   assertCustomerAccess(actor, customer?.ownerId, doc.projectId);
 
   const result=toLetterDto(doc.toObject({virtuals:false,depopulate:false}) as unknown as Record<string,unknown>,actor?.id);
@@ -1312,6 +1313,7 @@ export async function deleteLetter(id: string, actor?: AuthUser): Promise<{ id: 
 
   // populate 后 customerId 为对象，先取出裸 id 供计数器回退使用
   const populated = letter.customerId as unknown as { _id?: Types.ObjectId; ownerId?: unknown } | null;
+  if (!populated) throw ApiError.notFound('开发信不存在或已被移入回收站');
   const customerIdStr = String(populated?._id ?? letter.customerId);
   // 业务员只能删除自己名下客户的开发信
   assertCustomerAccess(actor, populated?.ownerId, letter.projectId);

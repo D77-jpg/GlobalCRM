@@ -297,8 +297,8 @@ export function CustomerFormDialog({
                 <AlertDescription>
                   <ul className="mt-1.5 space-y-1">
                     {duplicates.map((hit) => (
-                      <li key={hit.id} className="break-words">
-                        <a
+                      <li key={hit.id || hit.matched} className="break-words">
+                        {hit.id ? <><a
                           href={`/customers/${hit.id}`}
                           target="_blank"
                           rel="noreferrer"
@@ -306,13 +306,13 @@ export function CustomerFormDialog({
                         >
                           {hit.name || hit.company || hit.id}
                         </a>
-                        <span className="text-muted-foreground"> · {hit.reason}</span>
+                        <span className="text-muted-foreground"> · {hit.reason}</span></> : hit.reason}
                       </li>
                     ))}
                   </ul>
                   <p className="mt-1.5">
                     {duplicates.some((hit) => hit.matched === 'email')
-                      ? '邮箱已经占用，建议直接在上面那条客户里维护，或换一个邮箱再保存。'
+                      ? '邮箱已经占用，请联系负责人核对，或换一个邮箱再保存。'
                       : '如果确实是另一位联系人 / 另一家公司，再点「仍然保存」。'}
                   </p>
                 </AlertDescription>

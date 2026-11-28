@@ -95,6 +95,10 @@ export async function visibleCustomerIds(user?: AuthUser | null): Promise<Types.
   return (docs as unknown as { _id: Types.ObjectId }[]).map((d) => d._id);
 }
 
+export function archivedCustomerIds(user?: AuthUser | null): Promise<Types.ObjectId[]> {
+  return Customer.distinct('_id', { ...projectScope(user), archivedAt: { $type: 'date' } });
+}
+
 /**
  * 「按 customerId 关联」的从属资源（开发信 / 跟进 / 事件）的可见范围过滤片段。
  * 管理员不限制；业务员限定 customerId ∈ 自己名下客户，无客户时返回永不命中的条件。
@@ -102,7 +106,10 @@ export async function visibleCustomerIds(user?: AuthUser | null): Promise<Types.
 export async function customerRefScope(user?: AuthUser | null): Promise<Record<string, unknown>> {
   const project = projectScope(user);
   const ids = await visibleCustomerIds(user);
-  if (ids === null) return project;
+  if (ids === null) {
+    const archivedIds = await archivedCustomerIds(user);
+    return archivedIds.length ? { ...project, customerId: { $nin: archivedIds } } : project;
+  }
   if (ids.length === 0) return { ...project, customerId: new Types.ObjectId() };
   return { ...project, customerId: { $in: ids } };
 }

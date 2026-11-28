@@ -123,6 +123,8 @@ test('standard quotation with Incoterms, freight, margin check, historical ref, 
     leadTime: '20-25 days',
     unitCost: 26,
     targetMarginPct: 20,
+    floorPrice: 34,
+    floorPriceCurrency: 'USD',
     priceTiers: [
       { minQuantity: 50, maxQuantity: 99, unitPrice: 38, currency: 'USD' },
       { minQuantity: 100, unitPrice: 35, currency: 'USD' },
@@ -130,12 +132,30 @@ test('standard quotation with Incoterms, freight, margin check, historical ref, 
   });
   assert.equal(pRes.status, 201);
   const prod = (await pRes.json() as any).data;
+  assert.equal(prod.unitCost, 26);
+  assert.equal(prod.targetMarginPct, 20);
+  const salesProduct = await reqAs('sales', 'GET', `/products/${prod.id}`);
+  assert.equal(salesProduct.status, 200);
+  const salesData = (await salesProduct.json() as any).data;
+  assert.equal(salesData.unitCost, undefined);
+  assert.equal(salesData.targetMarginPct, undefined);
+  assert.equal(salesData.floorPrice, 34);
+  assert.equal(salesData.floorPriceCurrency, 'USD');
+  const salesList = (await (await reqAs('sales', 'GET', '/products?search=KNT-25108')).json() as any).data;
+  assert.equal(salesList.items[0].unitCost, undefined);
+  assert.equal(salesList.items[0].targetMarginPct, undefined);
+  assert.equal((await reqAs('admin', 'PUT', `/products/${prod.id}`, { floorPrice: 12 })).status, 422);
 
   // 2. Real-time quote-check detects low margin (< 20%)
-  const lowMargin = await reqAs('sales', 'POST', '/agent/quote-checks', {
+  const priceCheck = {
     customerId,
     items: [{ name: 'KNT-25108', quantity: 100, unitPrice: 28 }],
-  });
+  };
+  const salesCheck = await reqAs('sales', 'POST', '/agent/quote-checks', priceCheck);
+  assert.equal(salesCheck.status, 200);
+  const salesCheckBody = JSON.stringify(await salesCheck.json());
+  assert.doesNotMatch(salesCheckBody, /unitCost|targetMarginPct|marginPct|预计毛利率/);
+  const lowMargin = await reqAs('admin', 'POST', '/agent/quote-checks', priceCheck);
   assert.equal(lowMargin.status, 200);
   const lowData = (await lowMargin.json() as any).data;
   assert.equal(lowData.items[0].margin.belowTarget, true);
@@ -189,6 +209,38 @@ test('standard quotation with Incoterms, freight, margin check, historical ref, 
   assert.equal(pdfRes.headers.get('content-type'), 'application/pdf');
   const pdfBuf = Buffer.from(await pdfRes.arrayBuffer());
   assert.equal(pdfBuf.subarray(0, 5).toString('utf8'), '%PDF-');
+});
+
+test('P0-4 sales receive project-wide domain warnings without another owner customer data', async () => {
+  const { Customer, User } = await import('../src/models');
+  const admin = await User.findOne({ username: 'wbq-admin' });
+  assert.ok(admin);
+  const other = await Customer.create({ projectId, ownerId: admin.id, name: 'Fictional private decision maker',
+    company: 'Fictional private company label', email: 'private-contact@p04-domain.example.test', website: 'https://p04-domain.example.test/' });
+  const preflight = await reqAs('sales', 'GET', '/customers/duplicates?website=https%3A%2F%2Fwww.p04-domain.example.test%2Fbuy');
+  assert.equal(preflight.status, 200);
+  const preflightBody = await preflight.json() as any;
+  assert.deepEqual(preflightBody.data.soft, [{ id: '', name: '', company: null, email: null, matched: 'website', reason: '该客户或公司已由同事跟进' }]);
+  const create = await reqAs('sales', 'POST', '/customers', { name: 'Fictional alternate buyer', email: other.email });
+  assert.equal(create.status, 409);
+  const importResult = await reqAs('sales', 'POST', '/customers/import', {
+    customers: [
+      { name: 'Fictional new buyer', email: 'new-contact@p04-domain.example.test' },
+      { name: 'Fictional duplicate by email', email: other.email },
+    ], onDuplicate: 'update', dryRun: true,
+  });
+  assert.equal(importResult.status, 200);
+  const report = await importResult.json() as any;
+  assert.ok(report.data.warnings.some((warning: { reason: string }) => warning.reason === '该客户或公司已由同事跟进'));
+  assert.ok(report.data.failures.some((failure: { reason: string }) => failure.reason.includes('已由同事跟进')));
+  for (const data of [preflightBody, await create.json(), report]) {
+    const serialized = JSON.stringify(data);
+    assert.ok(!serialized.includes(other.id));
+    assert.ok(!serialized.includes(other.name));
+    assert.ok(!serialized.includes(other.company!));
+  }
+  assert.equal((await reqAs('sales', 'GET', '/customers/export')).status, 403);
+  assert.equal((await reqAs('sales', 'POST', '/customers/bulk/delete', { ids: [customerId] })).status, 403);
 });
 
 test('custom RFQ evaluates craft & US anti-dumping risks, exports xlsx, and converts to quotation', async () => {

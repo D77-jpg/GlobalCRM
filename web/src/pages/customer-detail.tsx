@@ -14,6 +14,7 @@ import { customerTextPatch } from '@/lib/customer-payload';
  */
 import * as React from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useI18n } from '@/i18n';
 import { toast } from 'sonner';
 import { apiGet, apiPost, toErrorMessage } from '@/lib/api';
 import { outreachComposerDraft } from '@/lib/outreach-composer';
@@ -259,6 +260,7 @@ function EditableCustomerName({
 }
 
 export function CustomerDetailPage(): React.JSX.Element {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const location = useLocation();
@@ -585,13 +587,13 @@ export function CustomerDetailPage(): React.JSX.Element {
     if (!id) return;
     try {
       await deleteCustomer(id);
-      toast.success('客户已删除', { description: '相关的开发信记录也一并清理' });
+      toast.success(t('customers.archived'));
       setDeleteCustomerOpen(false);
       navigate(ROUTES.customers, { replace: true });
     } catch (caught) {
       toast.error('删除失败', { description: caught instanceof Error ? caught.message : String(caught) });
     }
-  }, [id, deleteCustomer, navigate]);
+  }, [id, deleteCustomer, navigate, t]);
 
   /* ---------------------------- 渲染分支 ---------------------------- */
 
@@ -706,7 +708,7 @@ export function CustomerDetailPage(): React.JSX.Element {
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => setDeleteCustomerOpen(true)} className="text-destructive focus:text-destructive">
                   <Trash2 className="h-4 w-4" aria-hidden />
-                  删除客户
+                  {t('customers.archive')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -1903,9 +1905,9 @@ export function CustomerDetailPage(): React.JSX.Element {
       <ConfirmDialog
         open={deleteCustomerOpen}
         onOpenChange={setDeleteCustomerOpen}
-        title="删除客户"
-        description={`确定要删除「${customer.name}」吗？该客户的 ${customer.letterCount} 条开发信记录及其报价单也会一并删除，且无法恢复。`}
-        confirmText="删除客户"
+        title={t('customers.archive')}
+        description={t('customers.archiveConfirm', { name: customer.name })}
+        confirmText={t('customers.archive')}
         variant="destructive"
         loading={customerMutating}
         onConfirm={confirmDeleteCustomer}

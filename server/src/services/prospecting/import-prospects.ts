@@ -198,7 +198,7 @@ export async function importProspects(actor: AuthUser, input: ImportProspectsInp
     if (againstCustomers.hard) {
       failures.push({
         ...label,
-        reason: `已经是客户库里的客户（${describeDuplicate(againstCustomers.hard)}），跳过`,
+        reason: `已经是客户库里的客户（${describeDuplicate(againstCustomers.hard, actor)}），跳过`,
       });
       return;
     }
@@ -206,7 +206,7 @@ export async function importProspects(actor: AuthUser, input: ImportProspectsInp
       warnings.push({
         ...label,
         level: 'warn',
-        reason: `${describeDuplicate(againstCustomers.soft)}，可能是同一家，转客户前先核对`,
+        reason: `${describeDuplicate(againstCustomers.soft, actor)}，可能是同一家，转客户前先核对`,
       });
     }
 

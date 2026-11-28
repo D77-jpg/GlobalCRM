@@ -55,17 +55,26 @@ const productFieldsSchema=z.object({
   imageUrl:z.string().trim().max(600000).optional(),
   unitCost:z.coerce.number().min(0).max(1_000_000_000).optional(),
   targetMarginPct:z.coerce.number().min(0).max(99).optional(),
+  floorPrice:z.number().positive().max(1_000_000_000).nullable().optional(),
+  floorPriceCurrency:z.enum(QUOTATION_CURRENCY).nullable().optional(),
   notes:optionalText(4000),
   source:optionalText(500),
   effectiveFrom:isoDateSchema.optional(),
   effectiveUntil:isoDateSchema.optional(),
 }).strict();
 
+function hasCompleteFloorPrice(value: { floorPrice?: number | null; floorPriceCurrency?: string | null }) {
+  return (value.floorPrice === undefined) === (value.floorPriceCurrency === undefined)
+    && (value.floorPrice === null) === (value.floorPriceCurrency === null);
+}
+
+const floorPriceIssue = { path: ['floorPriceCurrency'], message: '请同时设置或清空销售底价与币种' };
+
 export const createProductSchema=productFieldsSchema.superRefine((value,ctx)=>{
   if(value.effectiveFrom&&value.effectiveUntil&&value.effectiveUntil<=value.effectiveFrom){
     ctx.addIssue({code:'custom',path:['effectiveUntil'],message:'失效时间必须晚于生效时间'});
   }
-});
+}).refine(hasCompleteFloorPrice, floorPriceIssue);
 
 const updateFieldsSchema=productFieldsSchema.omit({status:true,specs:true,priceTiers:true}).partial().extend({
   status:z.enum(['active','archived']).optional(),
@@ -95,7 +104,7 @@ export const updateProductSchema=updateFieldsSchema.refine(
 ).refine(
   value=>!value.effectiveFrom||!value.effectiveUntil||value.effectiveUntil>value.effectiveFrom,
   {path:['effectiveUntil'],message:'失效时间必须晚于生效时间'},
-);
+).refine(hasCompleteFloorPrice, floorPriceIssue);
 
 export const importProductsSchema=z.object({
   products:z.array(createProductSchema).min(1,'至少导入一个产品').max(500,'单次最多导入 500 个产品'),

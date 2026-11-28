@@ -89,6 +89,64 @@ test('private views enforce customer assignment and organization; reply draft us
     assert.equal((await f.userRequest('/globalsite-inquiries/' + id + '/reply-draft', {})).status, 409);
     assert.equal((await f.userRequest('/globalsite-inquiries/' + id + '/read', {})).status, 200);
 });
+
+test('P0-4 preserves archived business records and sends fresh website inquiries to the manager for review', async () => {
+    const payload = body({ contact: { name: 'Fictional Recycle Buyer', email: randomUUID() + '@recycle.invalid', phone: '', company: 'Fictional Recycle Company', country: '' } });
+    const initial = await f.request('/inquiries', payload);
+    assert.equal(initial.status, 201);
+    const { customerId } = initial.body.data;
+    const { MailMessage } = await import('../src/models/MailMessage');
+    const originalMail = await f.asA(() => MailMessage.create({ projectId: f.project._id, customerId,
+        dedupKey: randomUUID(), threadId: randomUUID(), from: payload.contact.email, subject: 'Fictional archived mail',
+        text: 'Fictional mail body must survive archive', visibility: 'project_shared', sentAt: new Date() }));
+    const letter = await f.userRequest('/letters', { customerId, subject: 'Fictional pending task', content: '<p>Fixture reply</p>',
+        requestKey: randomUUID(), scheduledAt: new Date(Date.now() + 3600000).toISOString(), markAsDeveloped: false });
+    assert.equal(letter.status, 201, JSON.stringify(letter.body));
+    const letterId = letter.body.data.letter.id;
+    const headers = f.headers(f.tokenFor(f.manager));
+    const archive = () => fetch(f.base + '/api/customers/' + customerId, { method: 'DELETE', headers });
+    const failAudit = mock.method(f.m.AuditLog.prototype, 'save', async function () { throw new Error('fixture audit interruption'); });
+    try {
+        assert.equal((await archive()).status, 500);
+        assert.equal((await f.userRequest('/customers/' + customerId)).status, 200);
+        assert.equal((await f.asA(() => f.m.DevelopmentLetter.findById(letterId)))?.status, 'scheduled');
+    } finally { failAudit.mock.restore(); }
+
+    assert.equal((await archive()).status, 200);
+    assert.equal((await f.userRequest('/customers/' + customerId)).status, 404);
+    assert.equal((await f.userRequest('/letters/' + letterId)).status, 404);
+    assert.equal((await f.userRequest('/mail/' + originalMail.id)).status, 404);
+    assert.equal((await f.userRequest('/customers/export', undefined, f.viewer)).status, 403);
+    assert.equal((await f.userRequest('/customers/recycle-bin', undefined, f.viewer)).status, 403);
+    assert.equal((await f.userRequest('/customers/recycle-bin/' + customerId + '/restore', {}, f.outsider, String(f.other._id))).status, 404);
+    assert.equal((await f.asA(() => f.m.DevelopmentLetter.findById(letterId)))?.status, 'cancelled');
+
+    const repeat = body({ contact: payload.contact, message: 'Another fictional website inquiry for the archived customer.' });
+    const received = await f.request('/inquiries', repeat);
+    assert.equal(received.status, 201);
+    check(received);
+    assert.equal(received.body.data.action, 'linked');
+    assert.equal(received.body.data.customerId, customerId);
+    const { inquiryId } = received.body.data;
+    assert.deepEqual((await f.request('/inquiries', repeat)).body.data, received.body.data);
+    assert.equal(await f.asA(() => f.m.IntegrationInquiry.countDocuments({ customerId })), 2);
+    assert.equal((await f.userRequest('/customers/' + customerId)).status, 404);
+    const managerNotices = await f.userRequest('/globalsite-inquiries/notifications');
+    assert.equal(managerNotices.body.data.items.find((item: { id: string }) => item.id === inquiryId)?.url, '/customers?recycle=' + customerId);
+    const inbox = await f.userRequest('/globalsite-inquiries?customerId=' + customerId);
+    assert.equal(inbox.body.data.items.find((item: { id: string }) => item.id === inquiryId)?.message, repeat.message);
+    assert.deepEqual((await f.userRequest('/globalsite-inquiries?customerId=' + customerId, undefined, f.viewer)).body.data.items, []);
+    assert.equal((await f.userRequest('/globalsite-inquiries/' + inquiryId + '/reply-draft', {})).status, 404);
+
+    const recycle = await f.userRequest('/customers/recycle-bin?id=' + customerId);
+    assert.deepEqual(recycle.body.data.items.map((item: { id: string }) => item.id), [customerId]);
+    assert.equal((await f.userRequest('/customers/recycle-bin/' + customerId + '/restore', {})).status, 200);
+    assert.equal((await f.userRequest('/customers/' + customerId)).status, 200);
+    assert.equal((await f.userRequest('/mail/' + originalMail.id)).body.data.mail.text, originalMail.text);
+    assert.equal((await f.userRequest('/letters/' + letterId)).body.data.status, 'cancelled');
+    const events = await f.asA(() => f.m.AuditLog.find({ targetId: customerId, action: { $in: ['customer.delete', 'customer.restore'] } }));
+    assert.deepEqual(events.map(event => event.action).sort(), ['customer.delete', 'customer.restore']);
+});
 test('attachment failure does not roll back inquiry; subsequent download is bounded, hashed and private', async () => {
     const bytes = Buffer.from('%PDF-1.7\nFictional fixture\n%%EOF'), attachment = { id: randomUUID(), fileName: 'fictional.pdf', downloadUrl: 'https://files.example.invalid/signed', expiresAt: new Date(Date.now() + 3600000).toISOString(), mime: 'application/pdf', bytes: bytes.length, sha256: createHash('sha256').update(bytes).digest('hex') };
     const r = await f.request('/inquiries', body({ attachments: [attachment] }));

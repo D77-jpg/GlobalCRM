@@ -16,6 +16,9 @@
 import { Types } from 'mongoose';
 import { Customer } from '../models/Customer';
 import { ApiError } from '../utils/ApiError';
+import { hasProjectWideScope } from '../utils/access';
+import type { AuthUser } from '../types/express';
+import { businessEmailDomain } from '../utils/business-email-domain';
 
 export type DuplicateField = 'email' | 'website' | 'company' | 'phone';
 
@@ -27,6 +30,7 @@ export interface DuplicateCandidate {
   website?: string;
   status?: string;
   matched: DuplicateField;
+  ownerId?: string;
 }
 
 export interface DuplicateCheckInput {
@@ -91,6 +95,7 @@ type LeanCustomer = {
   website?: string;
   phone?: string;
   status?: string;
+  ownerId?: unknown;
 };
 
 /** 纯匹配逻辑（导出供单测）：把候选客户和输入比对，产出 hard / soft */
@@ -114,6 +119,7 @@ export function matchDuplicates(candidates: LeanCustomer[], input: DuplicateChec
       email: candidate.email || undefined,
       website: candidate.website || undefined,
       status: candidate.status || undefined,
+      ownerId: candidate.ownerId ? String(candidate.ownerId) : undefined,
     };
 
     const candidateEmail = String(candidate.email ?? '').trim().toLowerCase();
@@ -155,7 +161,12 @@ export function matchDuplicates(candidates: LeanCustomer[], input: DuplicateChec
 }
 
 /** 把命中项翻译成一句人话 */
-export function describeDuplicate(candidate: DuplicateCandidate): string {
+export function canDiscloseDuplicate(candidate: DuplicateCandidate, actor?: AuthUser): boolean {
+  return !actor || hasProjectWideScope(actor) || candidate.ownerId === actor.id;
+}
+
+export function describeDuplicate(candidate: DuplicateCandidate, actor?: AuthUser): string {
+  if (!canDiscloseDuplicate(candidate, actor)) return '该客户或公司已由同事跟进';
   const target = candidate.name ? `「${candidate.name}」` : '已有一条记录';
   switch (candidate.matched) {
     case 'email':
@@ -200,7 +211,7 @@ export async function findCustomerDuplicates(
   if (or.length === 0) return { hard: [], soft: [] };
 
   const candidates = (await Customer.find({ projectId: new Types.ObjectId(String(projectId)), $or: or })
-    .select('name company email website phone status')
+    .select('name company email website phone status ownerId')
     .limit(50)
     .lean()) as unknown as LeanCustomer[];
 
@@ -221,15 +232,16 @@ export async function findCustomerDuplicates(
 export async function assertNoCustomerDuplicate(
   projectId: Types.ObjectId | string,
   input: DuplicateCheckInput,
-  options: { strictDomain?: boolean } = {},
+  options: { strictDomain?: boolean; actor?: AuthUser } = {},
 ): Promise<DuplicateReport> {
   const report = await findCustomerDuplicates(projectId, input, options);
   if (report.hard.length > 0) {
     const first = report.hard[0]!;
-    throw new ApiError(409, `${describeDuplicate(first)}，请勿重复添加`, 'CONFLICT', [
+    const details = canDiscloseDuplicate(first, options.actor) ? [
       { field: 'duplicateCustomerId', message: first.id },
       { field: 'duplicateCustomerName', message: first.name },
-    ]);
+    ] : undefined;
+    throw new ApiError(409, `${describeDuplicate(first, options.actor)}，请勿重复添加`, 'CONFLICT', details);
   }
   return report;
 }
@@ -255,6 +267,7 @@ function toCandidate(doc: LeanCustomer, matched: DuplicateField): DuplicateCandi
     email: doc.email || undefined,
     website: doc.website || undefined,
     status: doc.status || undefined,
+    ownerId: doc.ownerId ? String(doc.ownerId) : undefined,
     matched,
   };
 }
@@ -270,9 +283,10 @@ export async function buildDuplicateIndex(
   projectId: Types.ObjectId | string,
   rows: DuplicateCheckInput[],
   scopeFilter: Record<string, unknown> = {},
+  options: { includeEmailDomains?: boolean } = {},
 ): Promise<DuplicateIndex> {
   const emails = [...new Set(rows.map((row) => (row.email ?? '').trim().toLowerCase()).filter(Boolean))];
-  const hosts = [...new Set(rows.map((row) => websiteHost(row.website)).filter(Boolean))];
+  const hosts = [...new Set(rows.flatMap(row => [websiteHost(row.website), ...(options.includeEmailDomains ? [businessEmailDomain(row.email)] : [])]).filter(Boolean))];
   const keys = [
     ...new Set(rows.flatMap((row) => [companyKey(row.company), companyKey(row.name)]).filter((key) => key.length >= 2)),
   ];
@@ -285,15 +299,19 @@ export async function buildDuplicateIndex(
     ),
   ];
 
-  const base = { projectId: new Types.ObjectId(String(projectId)), ...scopeFilter };
+  const base = { ...scopeFilter, projectId: new Types.ObjectId(String(projectId)) };
   const queries: Record<string, unknown>[] = [];
   chunk(emails, 300).forEach((part) => queries.push({ ...base, email: { $in: part } }));
   chunk(hosts, 40).forEach((part) =>
     queries.push({
       ...base,
-      $or: part.map((host) => ({ website: { $regex: `(?:^|//)(?:www\\.)?${escapeRegex(host)}(?:[/:]|$)`, $options: 'i' } })),
+      $or: part.flatMap(host => [
+        { website: { $regex: `(?:^|//)(?:www\\.)?${escapeRegex(host)}(?:[/:?#]|$)`, $options: 'i' } },
+        ...(options.includeEmailDomains ? [{ email: { $regex: `@${escapeRegex(host)}$`, $options: 'i' } }] : []),
+      ]),
     }),
   );
+  const domainQueryCount = queries.length;
   chunk(tokens, 40).forEach((part) =>
     queries.push({
       ...base,
@@ -311,7 +329,12 @@ export async function buildDuplicateIndex(
   if (queries.length === 0) return index;
 
   const docs = (await Promise.all(
-    queries.map((query) => Customer.find(query).select('name company email website phone status').limit(2000).lean()),
+    queries.map((query, index) => {
+      const customers = Customer.find(query).select('name company email website phone status ownerId');
+      // Import warnings must cover every requested email/domain even when a batch has many existing matches.
+      if (!options.includeEmailDomains || index >= domainQueryCount) customers.limit(2000);
+      return customers.lean();
+    }),
   )).flat() as unknown as LeanCustomer[];
 
   const seen = new Set<string>();
@@ -321,8 +344,9 @@ export async function buildDuplicateIndex(
     seen.add(id);
     const email = String(doc.email ?? '').trim().toLowerCase();
     if (email) index.emails.set(email, toCandidate(doc, 'email'));
-    const host = websiteHost(doc.website);
-    if (host) index.hosts.set(host, toCandidate(doc, 'website'));
+    for (const host of [websiteHost(doc.website), ...(options.includeEmailDomains ? [businessEmailDomain(doc.email)] : [])]) {
+      if (host && !index.hosts.has(host)) index.hosts.set(host, toCandidate(doc, 'website'));
+    }
     [companyKey(doc.company), companyKey(doc.name)].forEach((key) => {
       if (key.length >= 2 && !index.companyKeys.has(key)) index.companyKeys.set(key, toCandidate(doc, 'company'));
     });

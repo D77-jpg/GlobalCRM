@@ -41,6 +41,9 @@ export interface IProduct{
   unitCost?:number;
   /** Target gross margin percentage (e.g. 20 means 20%). */
   targetMarginPct?:number;
+  /** Manually set sales floor. The amount and currency are set or cleared together. */
+  floorPrice?:number|null;
+  floorPriceCurrency?:QuotationCurrency|null;
   notes?:string;
   source?:string;
   effectiveFrom?:Date;
@@ -85,6 +88,8 @@ const ProductSchema=new Schema<IProduct>({
   imageUrl:{type:String,trim:true,maxlength:600000},
   unitCost:{type:Number,min:0},
   targetMarginPct:{type:Number,min:0,max:99},
+  floorPrice:{type:Number,min:0.000001},
+  floorPriceCurrency:{type:String,enum:[...QUOTATION_CURRENCY,null]},
   notes:{type:String,trim:true,maxlength:4000},
   source:{type:String,trim:true,maxlength:500},
   effectiveFrom:Date,
