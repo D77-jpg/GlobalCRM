@@ -1,5 +1,6 @@
 import { getWritingReleaseStatus, updateWritingRelease } from '../services/agent/writing-release.service';
 import { acceptsAiEvents, sendAiEvents } from '../utils/ai-event-stream';
+import { controlledSalesActionInput, decideControlledSalesAction, listControlledSalesActions, listCustomerSalesMemory, proposeControlledSalesAction } from '../services/agent/controlled-sales-actions';
 import {governanceOverview,versionDiff,previewDisable,commitDisable,bulkInput,draftEvidence} from '../services/agent/knowledge-governance';
 import {agreementInput,listCustomerAgreements,saveCustomerAgreement,disableCustomerAgreement} from '../services/agent/customer-agreement.service';
 import {regenerateKnowledgeDraft,recheckKnowledgeDraft} from '../services/agent/knowledge-draft.service';
@@ -157,6 +158,18 @@ router.get('/actions/:id', validate({ params: agentSessionParamsSchema }), async
   sendSuccess(res, await getAgentActionDetail(req.params.id, req.user!));
 }));
 router.get('/approvals', asyncHandler(async (req, res) => sendSuccess(res, await listAgentActions(req.user!))));
+router.get('/controlled-actions', asyncHandler(async (req, res) => sendSuccess(res, await listControlledSalesActions(req.user!))));
+router.post('/controlled-actions', messageLimiter, validate({ body: controlledSalesActionInput }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await proposeControlledSalesAction(req.body, req.user!), 201);
+}));
+router.post('/controlled-actions/:id/decision', requireRole('admin', 'project_admin'), messageLimiter, validate({ params: agentSessionParamsSchema,
+  body: z.object({ decision: z.enum(['approve', 'reject']), proposalDigest: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+}), asyncHandler(async (req, res) => {
+  sendSuccess(res, await decideControlledSalesAction(req.params.id, req.body.proposalDigest, req.body.decision, req.user!));
+}));
+router.get('/customer-memory/:id', validate({ params: agentSessionParamsSchema }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await listCustomerSalesMemory(req.params.id, req.user!));
+}));
 
 router.get('/admin/diagnostics', requireRole('admin'), validate({ query: agentDiagnosticsQuerySchema }), asyncHandler(async (req, res) => {
   sendSuccess(res, await getAgentDiagnostics(req.user!, req.query.days as unknown as number));

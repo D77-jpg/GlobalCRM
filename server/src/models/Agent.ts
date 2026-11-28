@@ -79,6 +79,10 @@ export interface IAgentAction {
   approvalStatus: 'not_required' | 'pending' | 'approved' | 'rejected';
   executionStatus: 'pending' | 'succeeded' | 'failed' | 'rejected';
   resultSummary?: string;
+  requestKey?: string;
+  proposalDigest?: string;
+  businessKey?: string;
+  resultId?: Types.ObjectId;
   approvedBy?: Types.ObjectId;
   approvedAt?: Date;
   executedAt?: Date;
@@ -170,6 +174,10 @@ const agentActionSchema = new Schema<IAgentAction>(
     approvalStatus: { type: String, enum: ['not_required', 'pending', 'approved', 'rejected'], required: true },
     executionStatus: { type: String, enum: ['pending', 'succeeded', 'failed', 'rejected'], required: true },
     resultSummary: { type: String, maxlength: 300 },
+    requestKey: { type: String, maxlength: 128 },
+    proposalDigest: { type: String, maxlength: 64 },
+    businessKey: { type: String, maxlength: 64 },
+    resultId: Schema.Types.ObjectId,
     approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     approvedAt: Date,
     executedAt: Date,
@@ -178,6 +186,12 @@ const agentActionSchema = new Schema<IAgentAction>(
 );
 agentActionSchema.index({ projectId: 1, userId: 1, createdAt: -1 });
 agentActionSchema.index({ projectId: 1, userId: 1, approvalStatus: 1, createdAt: -1 });
+agentActionSchema.index({ organizationId: 1, projectId: 1, userId: 1, requestKey: 1 }, {
+  unique: true, partialFilterExpression: { requestKey: { $type: 'string' } }, name: 'agent_action_controlled_request',
+});
+agentActionSchema.index({ organizationId: 1, projectId: 1, businessKey: 1 }, {
+  unique: true, partialFilterExpression: { businessKey: { $type: 'string' } }, name: 'agent_action_controlled_business',
+});
 
 const agentQuotaBucketSchema = new Schema<IAgentQuotaBucket>(
   {

@@ -1,5 +1,6 @@
 import {customerBrief,isCustomerBriefRequest} from './customer-brief';
 import type { AiProgress } from '../../utils/ai-event-stream';
+import { proposeControlledSalesAction } from './controlled-sales-actions';
 import {knowledgeForModel,mergeKnowledgeBundles,type KnowledgeBundle} from './knowledge-types';
 import {verifyGroundedEmail,providerFactVerifier,verifyLanguageTransform} from './fact-verifier';
 import {buildKnowledgeBundle,needsKnowledge,isBusinessMailCommand,languageOnly} from './knowledge-grounding';
@@ -341,6 +342,20 @@ export async function sendAgentMessage(
   let reservation: AgentQuotaReservation | undefined;
 
   try {
+    const quoteRfq = /^(?:请|帮我|please\s+)?(?:用|基于|根据|from)\s*(?:核价单|RFQ)\s*([a-f\d]{24})\s*(?:生成|起草|draft)\s*(?:报价草稿|报价|a quotation draft)[。.!]?$/i.exec(content.trim());
+    const followup = /^(?:请|帮我)?(?:根据|用)\s*(?:待办|工作台条目)\s*([a-f\d]{24})\s*(?:安排|登记)跟进\s+(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?(?:Z|[+-]\d\d:\d\d))[。.!]?$/i.exec(content.trim());
+    if ((quoteRfq || followup) && session.context.type === 'customer' && session.context.resourceId) {
+      const customerId = session.context.resourceId;
+      const requestKey = `agent-chat-action:${userMessage.id}`;
+      const input = quoteRfq
+        ? { kind: 'quotation' as const, customerId, sourceId: quoteRfq[1], requestKey }
+        : { kind: 'followup' as const, customerId, sourceId: followup![1], dueAt: new Date(followup![2]).toISOString(), requestKey };
+      const proposal = await proposeControlledSalesAction(input, actor);
+      const assistantMessage = await AgentMessage.create({ ...identifiers, sessionId: session._id, role: 'assistant',
+        content: `已提交内部操作建议。请在审核记录中核对来源与审批状态。审核编号 ${proposal.id}。`, status: 'completed', replyToMessageId: userMessage._id });
+      await AgentRun.updateOne({ _id: run._id, ...identifiers }, { $set: { status: 'completed', durationMs: Date.now() - startedAt } });
+      return { userMessage: messageDto(userMessage), assistantMessage: messageDto(assistantMessage), degraded: false, idempotent: false };
+    }
     if(isBatchOutreachCommand(content)){
       const batch=await proposeBatchFromCommand(session.id,content,`chat-batch-${userMessage.id}`,actor);
       const assistantMessage=await AgentMessage.create({...identifiers,sessionId:session._id,role:'assistant',content:`已选出 ${batch.rows.length} 位候选客户，批量计划等待你核对确认。确认后逐家准备草稿，不会自动发送。`,status:'completed',replyToMessageId:userMessage._id,batchId:new Types.ObjectId(batch.id)});

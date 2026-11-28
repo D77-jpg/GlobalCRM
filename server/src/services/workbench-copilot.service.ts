@@ -1,4 +1,4 @@
-import { Types } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import zlib from 'node:zlib';
 import {
   CustomerWorkbenchItem,
@@ -113,11 +113,12 @@ export async function createCustomerWorkbenchItem(
     sourceAnalysisId?: string;
   },
   actor: AuthUser,
+  session?: ClientSession,
 ): Promise<WorkbenchItemDto> {
   if (!Types.ObjectId.isValid(input.customerId)) throw ApiError.badRequest('客户 ID 格式不正确');
   await getCustomerByIdOrThrow(input.customerId, actor);
   const projectId = requireProjectId(actor);
-  const doc = await CustomerWorkbenchItem.create({
+  const doc = await new CustomerWorkbenchItem({
     projectId,
     customerId: new Types.ObjectId(input.customerId),
     kind: input.kind,
@@ -132,7 +133,7 @@ export async function createCustomerWorkbenchItem(
     sourceMailId: input.sourceMailId?.trim() || undefined,
     sourceAnalysisId: input.sourceAnalysisId?.trim() || undefined,
     createdBy: new Types.ObjectId(actor.id),
-  });
+  }).save({ session });
   return toItemDto(doc);
 }
 

@@ -59,6 +59,7 @@ export type QuotationApprovalStatus = 'none' | 'pending_approval' | 'approved' |
 
 export interface IQuotation {
   dealId?: Types.ObjectId;
+  rfqSourceId?: Types.ObjectId;
   organizationId?: Types.ObjectId;
   globalSiteSentAt?: Date;
   projectId: Types.ObjectId;
@@ -218,6 +219,7 @@ const QuotationSchema = new Schema<IQuotation>(
       index: true,
     },
     dealId: { type: Schema.Types.ObjectId, ref: 'Deal', select: false },
+    rfqSourceId: { type: Schema.Types.ObjectId, ref: 'CustomerRfq', select: false },
     title: {
       type: String,
       required: [true, '报价标题为必填项'],
@@ -301,6 +303,8 @@ QuotationSchema.pre('validate', function recalcAmounts(next) {
 
 // 报价编号唯一（入库前已 trim + uppercase，故普通唯一索引即可防重）
 QuotationSchema.index({ projectId: 1, quotationNo: 1 }, { unique: true });
+QuotationSchema.index({ organizationId: 1, projectId: 1, rfqSourceId: 1 }, { unique: true, name: 'quotation_rfq_source',
+  partialFilterExpression: { rfqSourceId: { $type: 'objectId' } } });
 // 客户详情页按创建时间倒序拉取报价
 QuotationSchema.index({ projectId: 1, customerId: 1, createdAt: -1 });
 QuotationSchema.index({ organizationId: 1, projectId: 1, customerId: 1, dealId: 1, _id: -1 }, {

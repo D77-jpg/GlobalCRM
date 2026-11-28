@@ -1,11 +1,11 @@
-import { Types } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import * as XLSX from 'xlsx';
-import { Customer, CustomerRfq, type CustomerRfqDocument, type ICustomerRfq, type IRfqLine, type RfqStatus } from '../models';
+import { Customer, CustomerRfq, Quotation, type CustomerRfqDocument, type ICustomerRfq, type IRfqLine, type RfqStatus } from '../models';
 import type { AuthUser } from '../types/express';
 import { ApiError } from '../utils/ApiError';
 import { customerRefScope, requireProjectId } from '../utils/access';
 import { getCustomerByIdOrThrow } from './customer.service';
-import { createQuotation } from './quotation.service';
+import { createQuotation, getQuotation } from './quotation.service';
 import type { ProjectTradePack, RfqTradeField } from '../models/Project';
 import { findProjectTradePack, legacyRfqRules } from './project-trade-pack.service';
 
@@ -323,14 +323,19 @@ export async function exportRfqCostingXlsx(id: string, actor: AuthUser): Promise
   return { filename: `${doc.rfqNo}-costing.xlsx`, buffer };
 }
 
-export async function convertRfqToQuotation(id: string, actor: AuthUser) {
+export async function convertRfqToQuotation(id: string, actor: AuthUser, options?: { session: ClientSession; updatedAt: Date }) {
   if (!Types.ObjectId.isValid(id)) throw ApiError.badRequest('RFQ ID 格式不正确');
   const projectId = requireProjectId(actor);
-  const doc = await CustomerRfq.findOne({ _id: id, projectId });
+  const doc = await CustomerRfq.findOne({ _id: id, projectId }).session(options?.session ?? null);
   if (!doc) throw ApiError.notFound('RFQ 核价单不存在');
   await getCustomerByIdOrThrow(String(doc.customerId), actor);
+  if (options && (doc.quotationId || Number(doc.updatedAt) !== Number(options.updatedAt))) throw ApiError.conflict('核价单已更新或已生成报价');
+  const quotationSource = { projectId, customerId: doc.customerId, rfqSourceId: doc._id };
+  if (!options && doc.quotationId) {
+    return { rfq: toRfqDto(doc, await findProjectTradePack(projectId)), quotation: await getQuotation(String(doc.quotationId), actor) };
+  }
   if (doc.lines.length === 0) throw ApiError.badRequest('RFQ 至少需要一行规格才能生成报价单');
-  if (doc.rfqNo.startsWith('RFQ-IN-') && doc.lines.some(line => !parseQtyList(line.qty).length)) {
+  if ((options || doc.rfqNo.startsWith('RFQ-IN-')) && doc.lines.some(line => !parseQtyList(line.qty).length)) {
     throw ApiError.conflict('请核对并填写来信规格中缺失的数量后再生成报价草稿');
   }
 
@@ -355,7 +360,7 @@ export async function convertRfqToQuotation(id: string, actor: AuthUser) {
   const incotermMatch = /\b(EXW|FOB|CIF|CFR|DDP|DDU|DAP)\b/i.exec(doc.incoterm || '');
   const parsedIncoterm = incotermMatch?.[1]?.toUpperCase() as 'EXW' | 'FOB' | 'CIF' | 'CFR' | 'DDP' | 'DDU' | 'DAP' | undefined;
 
-  const created = await createQuotation(
+  const write = () => createQuotation(
     String(doc.customerId),
     {
       title: `${doc.title} (${doc.rfqNo})`,
@@ -371,11 +376,18 @@ export async function convertRfqToQuotation(id: string, actor: AuthUser) {
       markCustomerAsQuoting: false,
     },
     actor,
-    doc.dealId ? { dealId: String(doc.dealId) } : undefined,
+    { dealId: doc.dealId?.toString(), rfqSourceId: doc._id, session: options?.session },
   );
+
+  const created = await write().catch(async error => {
+    if (options) throw error;
+    const existing = await Quotation.findOne(quotationSource).select('_id').lean();
+    if (!existing) throw error;
+    return getQuotation(String(existing._id), actor);
+  });
 
   doc.quotationId = new Types.ObjectId(created.id);
   doc.status = 'quoted';
-  await doc.save();
+  await doc.save({ session: options?.session });
   return { rfq: toRfqDto(doc, await findProjectTradePack(projectId)), quotation: created };
 }

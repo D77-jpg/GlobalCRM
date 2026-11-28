@@ -377,12 +377,12 @@ export async function createQuotation(
   customerId: string,
   input: CreateQuotationInput,
   actor?: AuthUser,
-  options?: { dealId: string },
+  options?: { dealId?: string; rfqSourceId?: Types.ObjectId; session?: ClientSession },
 ): Promise<QuotationDto> {
   if (!Types.ObjectId.isValid(customerId)) {
     throw ApiError.badRequest('客户 ID 格式不正确');
   }
-  const customer = await Customer.findOne({ _id: customerId, ...projectScope(actor) }).select('_id status ownerId projectId');
+  const customer = await Customer.findOne({ _id: customerId, ...projectScope(actor) }).select('_id status ownerId projectId').session(options?.session ?? null);
   if (!customer) {
     throw ApiError.notFound(`客户不存在或已被删除（id=${customerId}）`);
   }
@@ -393,11 +393,12 @@ export async function createQuotation(
   const dealId = options?.dealId && actor ? (await dealQuotationScope(customerId, options.dealId, actor)).dealId : undefined;
   const exchangeRate = activeExchangeRate(await getProjectExchangeRate(projectId));
   assertExpectedExchangeRate(input.expectedExchangeRateVersion, exchangeRate);
-  const approval = await quotationApprovalPolicy(projectId, { items, currency: input.currency, exchangeRate });
+  const approval = await quotationApprovalPolicy(projectId, { items, currency: input.currency, exchangeRate }, options?.session);
   const status = approval.required && isOfficialQuotationStatus(input.status) ? 'draft' : input.status;
   const fields: Partial<IQuotation> = {
     projectId,
     ...(dealId ? { dealId } : {}),
+    ...(options?.rfqSourceId ? { rfqSourceId: options.rfqSourceId } : {}),
     exchangeRate,
     customerId: customer._id,
     title: input.title,
@@ -431,10 +432,11 @@ export async function createQuotation(
   for (let attempt = 0; attempt < MAX_AUTO_NUMBER_ATTEMPTS; attempt++) {
     const quotationNo = provided ?? await generateQuotationNo(actor);
     try {
-      doc = await Quotation.create({ ...fields, quotationNo });
+      doc = await new Quotation({ ...fields, quotationNo }).save({ session: options?.session });
       break;
     } catch (error) {
       const keyPattern = (error as { keyPattern?: Record<string, number> })?.keyPattern;
+      if (options?.session) throw error;
       if (provided || !isDuplicateKeyError(error) || keyPattern?.quotationNo !== 1 || keyPattern.projectId !== 1) {
         mapWriteError(error);
       }

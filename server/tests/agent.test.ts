@@ -63,6 +63,7 @@ after(async () => {
 test('tool registry exposes read-only tools only', () => {
   const registered = tools.listAgentTools();
   assert.deepEqual(registered.map((tool) => tool.name).sort(), [
+    'get_buyer_preferences',
     'get_current_customer',
     'get_customer_followups',
     'get_customer_quotations',
@@ -267,7 +268,7 @@ test('status is safe to expose and never contains the API key', async () => {
   assert.equal(status.readOnly, false);
   assert.equal(status.toolsReadOnly, true);
   assert.equal(status.automaticEmailSending, false);
-  assert.equal(status.toolCount, 11);
+  assert.equal(status.toolCount, 12);
   assert.equal('apiKey' in status, false);
   assert.equal(serialized.includes('OPENAI_API_KEY'), false);
   assert.equal(serialized.includes('Bearer '), false);

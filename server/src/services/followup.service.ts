@@ -49,14 +49,14 @@ export async function createFollowUp(
   input: CreateFollowUpInput,
   userId?: string,
   projectId?: string,
-  options?: { agentActionKey?: string },
+  options?: { agentActionKey?: string; session?: import('mongoose').ClientSession },
 ): Promise<FollowUpDto> {
   if (!Types.ObjectId.isValid(customerId)) {
     throw ApiError.badRequest('客户 ID 格式不正确');
   }
   if (!projectId || !Types.ObjectId.isValid(projectId)) throw ApiError.notFound('项目不存在或无权访问');
   const projectOid = new Types.ObjectId(projectId);
-  const customer = await Customer.findOne({ _id: customerId, projectId: projectOid }).select('_id');
+  const customer = await Customer.findOne({ _id: customerId, projectId: projectOid }).select('_id').session(options?.session ?? null);
   if (!customer) {
     throw ApiError.notFound(`客户不存在或已被删除（id=${customerId}）`);
   }
@@ -78,21 +78,21 @@ export async function createFollowUp(
       followUp = await FollowUp.findOneAndUpdate(
         { projectId: projectOid, agentActionKey: options.agentActionKey },
         { $setOnInsert: payload },
-        { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true },
+        { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true, session: options.session },
       ) as FollowUpDocument;
     } catch (error) {
-      if ((error as { code?: number }).code !== 11000) throw error;
+      if (options.session || (error as { code?: number }).code !== 11000) throw error;
       const existing = await FollowUp.findOne({ projectId: projectOid, agentActionKey: options.agentActionKey }).select('+agentActionKey');
       if (!existing) throw error;
       followUp = existing;
     }
   } else {
-    followUp = await FollowUp.create(payload);
+    followUp = await new FollowUp(payload).save({ session: options?.session });
   }
 
   // 跟进时填了下一次跟进时间，就同步到客户主档（列表 / 详情 / Dashboard 口径一致）
   if (input.nextFollowUpAt) {
-    await Customer.updateOne({ _id: customer._id }, { $set: { nextFollowUpAt: input.nextFollowUpAt } });
+    await Customer.updateOne({ _id: customer._id }, { $set: { nextFollowUpAt: input.nextFollowUpAt } }, { session: options?.session });
   }
 
   logger.info(`新增跟进记录: customer=${customerId} method=${input.method} result=${input.result}`);

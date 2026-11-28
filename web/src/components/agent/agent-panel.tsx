@@ -60,6 +60,7 @@ import { AgentTasks, type AgentTask } from './agent-tasks';
 import { taskCounts } from '@/lib/agent-workflow';
 import { AgentMessageContent } from './agent-message-content';
 import { AgentActionDetail } from './agent-action-detail';
+import { ControlledActions } from './controlled-actions';
 import { ScratchpadCustomerPreviewView } from './scratchpad-customer-preview';
 import { CustomerAnalysisView } from './customer-analysis';
 import { MailThreadAnalysisView } from './mail-thread-analysis';
@@ -841,11 +842,13 @@ export function AgentPanel(): React.JSX.Element | null {
             <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">处理次数</p><p className="mt-1 text-xl font-semibold tabular-nums">{usage.runs}</p></div>
             <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">已完成</p><p className="mt-1 text-xl font-semibold tabular-nums">{usage.completed}</p></div>
           </div>
+          <ControlledActions key={contextKey} customerId={activeContext.type === 'customer' ? activeContext.resourceId : undefined}
+            canApprove={user.role === 'admin' || user.role === 'project_admin'} canPropose={user.role !== 'viewer'} />
           <div className="mt-5 flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">操作与确认记录</h3><Button type="button" variant="outline" size="sm" onClick={() => { setRecordsError(''); void loadRecords().catch((reason) => setRecordsError(toErrorMessage(reason, '运行记录加载失败'))); }}>刷新记录</Button></div>
           {recordsError && <p role="alert" className="mt-3 text-sm text-destructive">{recordsError}</p>}
           <div className="mt-3 space-y-2">
             {actions.length === 0 && <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">还没有操作记录</div>}
-            {actions.map((action) => (
+            {actions.filter(action => action.toolName !== 'controlled_sales_proposal').map((action) => (
               <button key={action.id} type="button" onClick={() => setSelectedActionId(action.id)} aria-label={`查看记录：${actionLabel(action.toolName)}`} className="w-full rounded-lg border p-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                 <div className="flex items-start justify-between gap-3"><p className="text-sm font-medium">{actionLabel(action.toolName)}</p><Badge variant={action.executionStatus === 'succeeded' ? 'developed' : action.executionStatus === 'failed' ? 'failed' : 'muted'}>{action.executionStatus === 'succeeded' ? '成功' : action.executionStatus === 'failed' ? '失败' : action.executionStatus === 'rejected' ? '已取消' : '处理中'}</Badge></div>
                 <p className="mt-1 text-xs text-muted-foreground">{action.resultSummary || '等待执行'} · {action.approvalStatus === 'not_required' ? action.riskLevel === 'read' ? '资料查询' : '已委托处理' : action.approvalStatus === 'approved' ? '用户已确认' : '用户已取消'}</p>
