@@ -75,6 +75,16 @@ export async function listProjectPolicies(
   return filtered.map((r) => toPolicyDto(r as IProjectPolicy & { _id: Types.ObjectId }));
 }
 
+/** Current policy text may guide a draft; it is never a structured price or trade fact. */
+export async function listConfirmedExternalPolicies(actor: AuthUser) {
+  const projectId = requireProjectId(actor);
+  const project = await Project.findOne({ _id: projectId, ...(actor.organizationId ? { organizationId: actor.organizationId } : {}) })
+    .select('organizationId').lean();
+  if (!project) return [];
+  return ProjectPolicy.find({ projectId, organizationId: project.organizationId ?? null, confirmed: true, external: true })
+    .sort({ code: 1 }).select('code topic category scope valueZh valueEn confirmed external version updatedAt').lean();
+}
+
 export async function createProjectPolicy(
   input: {
     code: string;

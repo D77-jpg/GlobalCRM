@@ -16,6 +16,7 @@ let server: Server;
 let base = '';
 let projectId = '';
 let customerId = '';
+let organizationId = '';
 let cookieJar: Record<string, string> = {};
 
 function mergeCookies(response: Response, previous: Record<string, string> = {}): Record<string, string> {
@@ -56,6 +57,7 @@ before(async () => {
     limits: { users: 10, projects: 5, monthlyEmails: 10000, monthlyAiTokens: 2_000_000, storageBytes: 5 * 1024 ** 3 },
     subscriptionStatus: 'active',
   });
+  organizationId = org.id;
   const project = await models.Project.create({
     organizationId: org._id, name: 'WB Analytics Project', slug: 'wb-analytics-project', code: 'WBA',
     companyName: 'WB Analytics Co', mailProfileKey: 'default',
@@ -166,4 +168,34 @@ test('knowledge QA returns linked product card & policies; markdown import rejec
     files: [{ path: '../etc/passwd.md', content: 'malicious content test' }],
   });
   assert.equal(traversal.status, 400);
+});
+
+test('workbench pricing guards exclude pending and expired quotes, internal notes and mismatched currencies', async () => {
+  const { Quotation } = await import('../src/models');
+  const create = (quotationNo: string, unitPrice: number, fields: object = {}) => Quotation.create({
+    projectId, organizationId, customerId, quotationNo, title: 'Synthetic pricing approval',
+    status: 'sent', currency: 'USD', validityDate: new Date(Date.now() + 86400_000),
+    items: [{ productName: 'Fixture Zipper Pouch', quantity: 500, unitPrice, amount: unitPrice * 500 }],
+    totalAmount: unitPrice * 500, ...fields,
+  });
+  await create('P3-Q-DRAFT', 3.19, { status: 'draft' });
+  await create('P3-Q-PENDING', 4.27, { approvalStatus: 'pending_approval' });
+  await create('P3-Q-EXPIRED', 5.16, { validityDate: new Date(1) });
+  await create('P3-Q-ISSUED', 6.28, { notes: 'Internal expense USD 7.84' });
+
+  async function denied(currency: string, amount: number) {
+    const draft = await req('POST', '/workbench/rewrite', {
+      customerId, tone: 'professional', body: `Fixture Zipper Pouch is ${currency} ${amount} each for 500 pcs.`,
+      inboundText: `Can you do ${currency} ${amount} for 500 pcs of Fixture Zipper Pouch?`,
+    });
+    assert.equal(draft.status, 200);
+    return draft.json.data.score.checks.some((check: { code: string }) => check.code === 'unapproved_amount');
+  }
+  for (const amount of [3.19, 4.27, 5.16, 7.84]) assert.equal(await denied('USD', amount), true);
+  assert.equal(await denied('EUR', 6.28), true);
+  assert.equal(await denied('USD', 6.28), false);
+
+  await create('P3-Q-CONFLICT', 9.43);
+  assert.equal(await denied('USD', 6.28), true);
+  assert.equal(await denied('USD', 9.43), true);
 });

@@ -38,6 +38,7 @@ export interface DeterministicGuardContext {
   policies?: Pick<IProjectPolicy, 'code' | 'topic' | 'valueZh' | 'valueEn' | 'external' | 'confirmed'>[];
   redlines?: RedlinePresetItem[];
   approvedQuotes?: ApprovedQuoteRecord[];
+  requireApprovedAmounts?: boolean;
   inboundText?: string;
   threadText?: string;
   contactName?: string;
@@ -89,7 +90,7 @@ const R34_RULES: [RegExp, string][] = [
   [/(caused|damaged) (by|during|in) (the )?(shipping|transit|carrier|courier)/i, '投诉 R3/R4：调查前不归咎运输方'],
 ];
 
-const MONEY_RE = /(?:US\$|USD|EUR|GBP|RMB|CNY|NOK|AUD|CAD|[$€£¥])\s?(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s?(?:USD|EUR|GBP|RMB|CNY|NOK|dollars|euros)\b/gi;
+const MONEY_RE = /(?:US\$|USD|EUR|GBP|RMB|CNY|NOK|AUD|CAD|JPY|CHF|HKD|SGD|AED|NZD|[$€£¥])\s?(\d[\d,]*(?:\.\d+)?)|(\d[\d,]*(?:\.\d+)?)\s?(?:USD|EUR|GBP|RMB|CNY|NOK|AUD|CAD|JPY|CHF|HKD|SGD|AED|NZD|dollars|euros)\b/gi;
 const TIMES_RE = /(\d+(?:\.\d+)?)\s?(?:[–\-~]|to)\s?(\d+(?:\.\d+)?)\s?(?:working |business |calendar )?(days?|weeks?|months?)|(?<![\d.–\-])(\d+(?:\.\d+)?)\s?(?:working |business |calendar )?(days?|weeks?)\b/gi;
 const PCT_RE = /(\d+(?:\.\d+)?)\s?%/g;
 const ATTACH_RE = /\b(please find (?:the |our )?(?:attached|enclosed|formal quotation|quotation|quote)|(?:i|we)(?:'ve| have)? (?:attached|enclosed)|(?:i|we)(?:'m| am| are) (?:attaching|enclosing|sending you the attached)|attached (?:is|are|please find|you will find|herewith)|enclosed (?:is|are|please find)|(?:see|find) (?:the |our )?(?:attached|enclosed) (?:quotation|quote|pi|proforma|catalogue|catalog|price ?list|file|drawing|offer|sheet))\b/i;
@@ -142,7 +143,7 @@ function tokenize(text: string): Set<string> {
   return tokens;
 }
 
-export function extractAllowedAmounts(records?: ApprovedQuoteRecord[]): { allowed: Set<string>; hasPendingLine: boolean } {
+export function extractAllowedAmounts(records?: ApprovedQuoteRecord[], currency?: string): { allowed: Set<string>; hasPendingLine: boolean } {
   const allowed = new Set<string>();
   let hasPendingLine = false;
   for (const rec of records ?? []) {
@@ -150,6 +151,7 @@ export function extractAllowedAmounts(records?: ApprovedQuoteRecord[]): { allowe
     let approvedSubtotal = 0;
     let hasApproved = false;
     for (const line of rec.lines ?? []) {
+      if (currency && line.currency !== currency) continue;
       const st = line.status ?? 'approved';
       if (st === 'pending') {
         hasPendingLine = true;
@@ -170,7 +172,7 @@ export function extractAllowedAmounts(records?: ApprovedQuoteRecord[]): { allowe
     if (hasApproved) {
       allowed.add(normAmount((Math.round(approvedSubtotal * 100) / 100).toFixed(2)));
     }
-    if (rec.content) {
+    if (!currency && rec.content) {
       for (const m of rec.content.matchAll(MONEY_RE)) {
         const num = m[1] || m[2];
         if (num) allowed.add(normAmount(num));
@@ -370,11 +372,19 @@ export function runDeterministicGuard(subject: string, body: string, ctx: Determ
   const { allowed: quoteAmounts, hasPendingLine } = extractAllowedAmounts(ctx.approvedQuotes);
   const inboundNumbers = numbersIn(ctx.inboundText || '');
   const badMoney = new Set<string>();
+  const currencyAliases: Record<string, string> = { '$': 'USD', 'US$': 'USD', DOLLARS: 'USD', '€': 'EUR', EUROS: 'EUR', '£': 'GBP', RMB: 'CNY' };
+  const allowedByCurrency = new Map<string, Set<string>>();
   for (const m of text.matchAll(MONEY_RE)) {
     const rawNum = m[1] || m[2];
     if (!rawNum) continue;
     const norm = normAmount(rawNum);
-    if (!quoteAmounts.has(norm) && !inboundNumbers.has(norm)) {
+    const token = m[0].replace(rawNum, '').trim().toUpperCase();
+    const currency = currencyAliases[token] ?? token;
+    if (ctx.requireApprovedAmounts && !allowedByCurrency.has(currency)) {
+      allowedByCurrency.set(currency, extractAllowedAmounts(ctx.approvedQuotes, currency).allowed);
+    }
+    const supported = ctx.requireApprovedAmounts ? allowedByCurrency.get(currency)?.has(norm) : quoteAmounts.has(norm) || inboundNumbers.has(norm);
+    if (!supported) {
       badMoney.add(m[0].trim());
     }
   }
@@ -394,7 +404,7 @@ export function runDeterministicGuard(subject: string, body: string, ctx: Determ
   }
 
   // 5. Time & percentage whitelist (from external policies + confirmed quotes + thread)
-  const externalPolicies = (ctx.policies ?? []).filter((p) => p.external);
+  const externalPolicies = (ctx.policies ?? []).filter((p) => p.external && p.confirmed);
   const sourceBlob = [
     ...externalPolicies.map((p) => `${p.valueEn || ''} ${p.valueZh || ''}`),
     ...(ctx.approvedQuotes ?? []).filter((r) => r.external !== false).map((r) => r.content || ''),
@@ -737,7 +747,7 @@ export function composeDeterministicKbReply(ctx: DeterministicGuardContext): KbC
     if (rule.policyCodes && rule.policyCodes.length > 0) {
       const matchedPolicies = rule.policyCodes
         .map((c) => policyMap.get(c))
-        .filter((p): p is NonNullable<typeof p> => Boolean(p && p.external && p.valueEn.trim()));
+        .filter((p): p is NonNullable<typeof p> => Boolean(p && p.external && p.confirmed && p.valueEn.trim()));
       if (matchedPolicies.length > 0) {
         answerText = matchedPolicies.map((p) => p.valueEn.trim()).join(' ');
       } else {
@@ -762,7 +772,7 @@ export function composeDeterministicKbReply(ctx: DeterministicGuardContext): KbC
   const fullCtx = `${inbound} ${ctx.threadText || ''} ${ctx.destination || ''}`;
   if (/paper (shopping |gift |carrier )?bags?/i.test(inbound) && /\b(usa?|united states|america|u\.s\.)\b/i.test(fullCtx)) {
     const usPolicy = policyMap.get('P-US-PAPERBAG');
-    if (usPolicy?.external && usPolicy.valueEn.trim() && !paragraphs.includes(usPolicy.valueEn.trim())) {
+    if (usPolicy?.external && usPolicy.confirmed && usPolicy.valueEn.trim() && !paragraphs.includes(usPolicy.valueEn.trim())) {
       paragraphs.unshift(`${usPolicy.valueEn.trim()} We can quote fabric or box alternatives so you can compare.`);
     }
   }

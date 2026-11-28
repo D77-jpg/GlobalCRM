@@ -14,8 +14,9 @@ export interface KnowledgeTerm {
 export interface KnowledgeSource {
   index?:{scores?:Record<string,number>;selection:'explicit'|'semantic';generation:string;model:string;modelName:string;revision:string;dimension:number;manifest:string;chunks:{id:string;contentHash:string;location:Record<string,unknown>;sourceRefs:Record<string,unknown>[]}[]};
   publication?:{contentHash:string;location:Record<string,unknown>;sourceRefs:Record<string,unknown>[]};
-  sourceId: string; knowledgeId?: string; quotationId?: string; agreementId?:string;customerId?:string; version: number; title: string;
-  category: KnowledgeCategory; kind: 'knowledge'|'quotation'|'agreement'; content: string; source: string;
+  sourceId: string; knowledgeId?: string; quotationId?: string; agreementId?:string; policyId?:string; customerId?:string; version: number; title: string;
+  category: KnowledgeCategory; kind: 'knowledge'|'quotation'|'agreement'|'policy'; content: string; source: string;
+  accessScope?: 'admins' | 'project';
   applicability: string; products: string[]; validFrom: string; validUntil?: string; terms: KnowledgeTerm[];
 }
 export interface KnowledgeIssue { code: string; message: string; sourceIds?: string[]; topic?: PolicyTopic }

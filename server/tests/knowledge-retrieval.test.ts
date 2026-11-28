@@ -11,14 +11,17 @@ import {MongoMemoryServer} from 'mongodb-memory-server';
 import mongoose,{Types} from 'mongoose';
 import {Project} from '../src/models/Project';
 import {User} from '../src/models/User';
+import {Organization} from '../src/models/Organization';
+import {ProjectPolicy} from '../src/models/ProjectPolicy';
 import {AgentKnowledge} from '../src/models/AgentKnowledge';
 import {KnowledgeIndexGeneration as Gen,KnowledgeIndexItem as Item} from '../src/models/KnowledgeIndex';
 import {appendKnowledge,archiveKnowledge,retrieveKnowledge,productApplies} from '../src/services/agent/knowledge.service';
 import {embeddingIdentity,localEmbedding} from '../src/services/knowledge/embedding';
 import {requestIndex,processKnowledgeIndex} from '../src/services/knowledge/index.service';
+import {knowledgeFreshness} from '../src/services/agent/knowledge-grounding';
 import type {AuthUser} from '../src/types/express';
 process.env.NODE_ENV='test';process.env.AI_PROVIDER='mock';process.env.MAIL_CHANNEL='mock';process.env.KNOWLEDGE_RETRIEVAL_MODE='semantic';
-const project=new Types.ObjectId(),foreign=new Types.ObjectId(),adminId=new Types.ObjectId(),salesId=new Types.ObjectId();
+const project=new Types.ObjectId(),foreign=new Types.ObjectId(),adminId=new Types.ObjectId(),salesId=new Types.ObjectId(),organizationId=new Types.ObjectId();
 const actor:AuthUser={id:String(adminId),projectId:String(project),username:'s3-admin',displayName:'Fictional admin',role:'admin'};
 const sales:AuthUser={...actor,id:String(salesId),role:'user'};
 const entry=(title:string,content:string)=>({expectedVersion:0,title,content,category:'product' as const,source:'fixture://s3',approved:true,applicability:'FICTIONAL ONLY; never a real policy',products:[],validFrom:new Date('2020-01-01')});
@@ -29,8 +32,9 @@ before(async()=>{
  assert.ok(process.env.KNOWLEDGE_RERANKER_DIR,'Pinned real local reranker is required');assert.ok(process.env.KNOWLEDGE_MODEL_DIR);
  dir=await mkdtemp(join(tmpdir(),'genesis-s3-fictional-'));process.env.KNOWLEDGE_INDEX_DIR=dir;
  memory=await MongoMemoryServer.create();await mongoose.connect(memory.getUri('s3_fictional_only'));
- await Project.insertMany([{_id:project,name:'FICTIONAL S3',slug:'s3-fictional',code:'S3',companyName:'FICTIONAL ONLY',mailProfileKey:'s3'}, {_id:foreign,name:'Other FICTIONAL S3',slug:'s3-foreign',code:'S3B',companyName:'FICTIONAL ONLY',mailProfileKey:'s3b'}]);
- await User.insertMany([{_id:adminId,username:'s3-admin',passwordHash:'not-a-login',displayName:'S3',role:'admin',projectIds:[project,foreign]}, {_id:salesId,username:'s3-sales',passwordHash:'not-a-login',displayName:'S3 sales',role:'user',projectIds:[project]}]);
+ await Organization.create({_id:organizationId,name:'Fictional S3',slug:'s3-fixture'});
+ await Project.insertMany([{_id:project,organizationId,name:'FICTIONAL S3',slug:'s3-fictional',code:'S3',companyName:'FICTIONAL ONLY',mailProfileKey:'s3'}, {_id:foreign,organizationId,name:'Other FICTIONAL S3',slug:'s3-foreign',code:'S3B',companyName:'FICTIONAL ONLY',mailProfileKey:'s3b'}]);
+ await User.insertMany([{_id:adminId,organizationId,username:'s3-admin',passwordHash:'not-a-login',displayName:'S3',role:'admin',projectIds:[project,foreign]}, {_id:salesId,organizationId,username:'s3-sales',passwordHash:'not-a-login',displayName:'S3 sales',role:'user',projectIds:[project]}]);
  target=await appendKnowledge(undefined,entry('Nylon zipper pouch','Nylon zipper pouches for travel accessories.'),actor);
  privateId=await appendKnowledge(undefined,{...entry('Private nylon zipper margin','Private nylon zipper costing canary 94821.'),accessScope:'admins'},actor);
  longId=await appendKnowledge(undefined,entry('Long zipper specifications',long),actor);
@@ -116,7 +120,7 @@ test('S3 08 lexical diagnostics identify disabled/expired/future without publish
 test('S3 09 administrator test endpoint is protected and rejects model-supplied scope',async()=>{
  const {createApp}=await import('../src/app');const {signToken}=await import('../src/services/auth.service');const http=createApp().listen(0,'127.0.0.1');await once(http,'listening');const port=(http.address() as import('node:net').AddressInfo).port;
  const headers=(a:AuthUser)=>({Authorization:'Bearer '+signToken(a).token,'X-Project-Id':a.projectId!,'Content-Type':'application/json'});
- try{
+  try{
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/knowledge-index/search`,{method:'POST',headers:headers(sales),body:JSON.stringify({query:'nylon'})})).status,403);
   assert.equal((await fetch(`http://127.0.0.1:${port}/api/knowledge-index/search`,{method:'POST',headers:headers(actor),body:JSON.stringify({query:'nylon',projectId:String(foreign)})})).status,422);
   const r=await fetch(`http://127.0.0.1:${port}/api/knowledge-index/search`,{method:'POST',headers:headers(actor),body:JSON.stringify({query:'尼龙拉链旅行收纳袋'})});assert.equal(r.status,200);assert.ok((await r.json() as {data:unknown}).data);
@@ -164,4 +168,122 @@ test('S3 13 historical-state backlog warns without blocking current evidence',as
  const b=await retrieveKnowledge(sales,'nylon zipper travel pouch');assert.equal(b.status,'ready');assert.ok(b.sources.some(s=>s.knowledgeId===target));assert.ok(b.issues.some(i=>i.code==='diagnostic_budget'));assert.ok(!JSON.stringify(b.sources).includes('CANARY'));
  await AgentKnowledge.insertMany(Array.from({length:371},(_,n)=>({projectId:project,version:1,approvedVersion:1,revisions:[{...entry('Historical archive '+n,'EXPIRED CANARY '+n),version:1,validUntil:new Date('2021-01-01'),createdBy:adminId,createdAt:new Date()}]})));
  const bulk=await retrieveKnowledge(sales,'nylon zipper travel pouch');assert.equal(bulk.status,'ready');assert.ok(bulk.sources.some(s=>s.knowledgeId===target));assert.ok(bulk.issues.some(i=>i.code==='diagnostic_budget'));
+});
+
+test('P3-1 workbench QA and drafts use the current semantic publications for three isolated brands', async () => {
+  const { createApp } = await import('../src/app');
+  const { signToken } = await import('../src/services/auth.service');
+  const { runWithTenant } = await import('../src/models/tenant-context');
+  const { redactPrivateReview } = await import('../src/services/agent/knowledge-visibility');
+  const { auditGroundedEmail } = await import('../src/services/agent/knowledge-grounding');
+  const http = createApp().listen(0, '127.0.0.1');
+  await once(http, 'listening');
+  const port = (http.address() as import('node:net').AddressInfo).port;
+  const brands = [
+    { code: 'P31A', product: 'Arcadia zipper pouch', reference: 'ARCADIA-ZIP-73', amount: 7.31 },
+    { code: 'P31B', product: 'Boreal folding gift box', reference: 'BOREAL-FOLD-64', amount: 6.42 },
+    { code: 'P31C', product: 'Cirrus steel pullup bar', reference: 'CIRRUS-STEEL-58', amount: 5.83 },
+  ] as const;
+
+  async function request(who: AuthUser, route: string, body: object, expected = 200) {
+    const response = await fetch(`http://127.0.0.1:${port}/api/workbench/${route}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-project-id': who.projectId!, authorization: 'Bearer ' + signToken(who).token },
+      body: JSON.stringify(body),
+    });
+    assert.equal(response.status, expected);
+    return (await response.json() as { data: any }).data;
+  }
+
+  try {
+    for (const [index, brand] of brands.entries()) {
+      const org = await Organization.create({ name: brand.code, slug: brand.code.toLowerCase() });
+      const project = await Project.create({ organizationId: org._id, name: brand.code, slug: brand.code.toLowerCase(), code: brand.code, companyName: brand.code, mailProfileKey: 'default' });
+      const admin = await User.create({
+        organizationId: org._id, projectIds: [project._id], username: brand.code.toLowerCase() + '-admin',
+        displayName: brand.code, role: 'admin', passwordHash: 'synthetic-no-login',
+      });
+      const agent = await User.create({
+        organizationId: org._id, projectIds: [project._id], username: brand.code.toLowerCase() + '-sales',
+        displayName: brand.code, role: 'user', passwordHash: 'synthetic-no-login',
+      });
+      const author: AuthUser = { id: admin.id, projectId: project.id, organizationId: org.id, username: admin.username, displayName: admin.displayName, role: 'admin' };
+      const reader: AuthUser = { ...author, id: agent.id, username: agent.username, role: 'user' };
+      await runWithTenant({ organizationId: org.id }, async () => {
+        const term = {
+          topic: 'price' as const, value: String(brand.amount), currency: 'USD', unit: 'per piece', mode: 'confirmed' as const,
+          conditions: 'Only 500 pcs, freight excluded.',
+          scope: { reviewed: true, measure: 'amount' as const, products: [brand.product],
+            quantity: { min: 500, max: 500, unit: 'pcs' } },
+        };
+        const doc = { ...entry(brand.product + ' price and specification', brand.reference + ' reviewed price for ' + brand.product + ' and 500 pcs.'), products: [brand.product], terms: [term] };
+        const docId = await appendKnowledge(undefined, doc, author);
+        await appendKnowledge(undefined, { ...doc, title: brand.product + ' private price', content: 'PRIVATE-182 ' + brand.product, accessScope: 'admins' }, author);
+        await appendKnowledge(undefined, { ...doc, title: brand.product + ' unreleased price', content: 'UNRELEASED-938 ' + brand.product, approved: false }, author);
+        const policy = await ProjectPolicy.create({ projectId: project._id, code: 'P-PRICE', topic: 'Price', category: 'pricing',
+          valueZh: '规格确认后报价', valueEn: 'Quote after confirming the specification.', external: true, confirmed: true });
+        await ProjectPolicy.create({ projectId: project._id, code: 'P-PRIVATE', topic: 'Price', category: 'pricing',
+          valueZh: 'INTERNAL-POLICY-817', valueEn: 'INTERNAL-POLICY-817', external: false, confirmed: true });
+
+        const question = `Confirm the price of ${brand.product} for 500 pcs, ${brand.reference}`;
+        const unindexed = await request(reader, 'knowledge-qa', { question });
+        assert.match(unindexed.answer, /检索不可用/);
+        assert.deepEqual(unindexed.matchedDocs, []);
+
+        async function publishIndex() {
+          const generation = await requestIndex(author, crypto.randomUUID());
+          await processKnowledgeIndex(generation.id);
+          assert.equal((await Gen.findById(generation.id))?.state, 'ready');
+        }
+        await publishIndex();
+
+        const count = await AgentKnowledge.countDocuments({ projectId: project._id });
+        const shared = await buildKnowledgeBundle(reader, question);
+        const document = shared.sources.find(source => source.knowledgeId === docId);
+        assert.ok(document);
+        assert.equal(shared.retrieval?.engine, 'local_semantic');
+        assert.equal(shared.sources.find(source => source.kind === 'policy')?.terms.length, 0);
+        assert.ok(shared.facts?.some(fact => fact.status === 'applicable'));
+        const qa = await request(reader, 'knowledge-qa', { question });
+        assert.match(qa.answer, new RegExp(String(brand.amount).replace('.', '\\.')));
+        assert.ok(qa.matchedDocs.some((item: any) => item.sourceId === document.sourceId));
+        assert.ok(qa.matchedPolicies.some((item: any) => item.code === 'P-PRICE' && item.version === 1));
+        const draft = await request(author, 'draft-inquiry', { inboundText: question });
+        assert.ok(draft.analysis.knowledgeRefs.some((item: any) => item.sourceId === document.sourceId && item.version === 1));
+        for (const result of [shared.sources, qa, draft]) {
+          const json = JSON.stringify(result);
+          assert.doesNotMatch(json, /PRIVATE-182|UNRELEASED-938|INTERNAL-POLICY-817/);
+          for (const other of brands.filter(item => item !== brand)) assert.ok(!json.includes(other.reference));
+        }
+        assert.equal(await AgentKnowledge.countDocuments({ projectId: project._id }), count);
+        if (index !== 0) return;
+
+        const conflict = { ...term, value: '8.92' };
+        await appendKnowledge(undefined, { ...doc, title: brand.product + ' alternative reviewed price', terms: [conflict] }, author);
+        await publishIndex();
+        const disagreement = await request(reader, 'knowledge-qa', { question });
+        assert.match(disagreement.answer, /依据存在冲突/);
+        assert.doesNotMatch(disagreement.answer, /7\.31|8\.92/);
+        const heldDraft = await request(reader, 'draft-inquiry', { inboundText: question });
+        assert.ok(heldDraft.analysis.missingInfo.some((message: string) => /价格依据冲突/.test(message)));
+
+        await appendKnowledge(docId, { ...doc, expectedVersion: 1, accessScope: 'admins' }, author);
+        await ProjectPolicy.updateOne({ _id: policy._id }, { $set: { external: false }, $inc: { version: 1 } });
+        const review = auditGroundedEmail('', shared, { taskType: 'inquiry_reply' }).review;
+        const freshness = await knowledgeFreshness(review, reader);
+        assert.equal(freshness.changed.length, 2);
+        assert.ok((await redactPrivateReview(review, reader)).sources.every(s => s.knowledgeId !== docId && s.policyId !== policy.id));
+        const stale = await request(reader, 'knowledge-qa', { question });
+        assert.match(stale.answer, /检索不可用/);
+        assert.deepEqual(stale.matchedDocs, []);
+        await publishIndex();
+        const renewed = await request(reader, 'knowledge-qa', { question });
+        assert.ok(renewed.matchedDocs.every((item: any) => item.id !== docId));
+        assert.deepEqual(renewed.matchedPolicies, []);
+      });
+    }
+  } finally {
+    http.closeAllConnections();
+    await new Promise<void>((resolve, reject) => http.close(error => error ? reject(error) : resolve()));
+  }
 });

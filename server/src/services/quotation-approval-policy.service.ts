@@ -85,3 +85,10 @@ export function canIssueQuotation(approval: StoredApproval, policy: Awaited<Retu
   if (!policy.required) return true;
   return approval.approvalStatus === 'approved' && approval.approvalFingerprint === policy.fingerprint;
 }
+
+export async function canCiteOfficialQuotation(quote: Pick<IQuotation,
+  'projectId' | 'organizationId' | 'status' | 'validityDate' | 'items' | 'currency' | 'exchangeRate' | 'approvalStatus' | 'approvalFingerprint'>) {
+  if (!isOfficialQuotationStatus(quote.status) || !quote.validityDate || quote.validityDate <= new Date() ||
+      quote.items.some(item => item.pricingStatus === 'pending')) return false;
+  return canIssueQuotation(quote, await quotationApprovalPolicy(quote.projectId, quote, undefined, quote.organizationId));
+}

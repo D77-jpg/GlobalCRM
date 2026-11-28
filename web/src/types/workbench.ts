@@ -135,7 +135,7 @@ export interface MultiChannelDraftResult {
     }[];
     missingInfo: string[];
     preSendChecklist: { label: string; value: string; severity: 'ok' | 'warn' | 'bad' }[];
-    knowledgeRefs?: { kind: 'policy' | 'knowledge' | 'product'; title: string; snippet: string }[];
+    knowledgeRefs?: { kind: 'policy' | 'knowledge' | 'product'; title: string; snippet: string; sourceId?: string; version?: number }[];
     policyCount?: number;
   };
   usedAi: boolean;
@@ -150,8 +150,8 @@ export interface LearnedCandidate {
 
 export interface KnowledgeQaResult {
   answer: string;
-  matchedDocs: { id: string; title: string; category: string; relevance: 'high' | 'medium'; score: number; excerpt: string }[];
-  matchedPolicies: { code: string; topic: string; external: boolean; confirmed: boolean; valueZh: string; valueEn: string }[];
+  matchedDocs: { id: string; title: string; category: string; relevance: 'high' | 'medium'; score: number; excerpt: string; sourceId?: string; version?: number }[];
+  matchedPolicies: { code: string; topic: string; external: boolean; confirmed: boolean; valueZh: string; valueEn: string; version?: number }[];
   matchedProducts: Product[];
   confidenceChecks: { label: string; passed: boolean }[];
   suggestedQuestions: string[];

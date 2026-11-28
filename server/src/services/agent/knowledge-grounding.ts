@@ -10,6 +10,8 @@ import {ProjectPlaybook} from '../../models/ProjectPlaybook';
 import type {AuthUser} from '../../types/express';
 import {requireProjectId} from '../../utils/access';
 import {getCustomerByIdOrThrow} from '../customer.service';
+import {canCiteOfficialQuotation} from '../quotation-approval-policy.service';
+import {listConfirmedExternalPolicies} from '../workbench-policy.service';
 import {renderSignatureText,signatureName,type LetterSignature} from '../letter-signature';
 import {policyTopics,productApplies,retrieveKnowledge,revisionActive} from './knowledge.service';
 import type {KnowledgeBundle,KnowledgeReview,KnowledgeSource,KnowledgeTerm,KnowledgeFreshness,PolicyTopic,CustomerFactProfile} from './knowledge-types';
@@ -92,17 +94,28 @@ function finishFactBundle(bundle:KnowledgeBundle,query:string,options:FactContex
 export async function buildKnowledgeBundle(actor:AuthUser,query:string,options:{customerId?:string;quantity?:number;products?:string[];processes?:string[];quantityUnit?:string;ids?:string[];retrievalMode?:'bm25'|'vector'|'hybrid'|'hybrid_rerank'}={}){
  const bundle=await retrieveKnowledge(actor,query,options.ids,options.retrievalMode);
  bundle.factContext=factContextFromRequest(query,bundle,options);
- if(!options.customerId||['retrieval_failed','index_stale','index_not_ready'].includes(bundle.status))return finishFactBundle(bundle,query,options);
+ if(['retrieval_failed','index_stale','index_not_ready'].includes(bundle.status))return finishFactBundle(bundle,query,options);
+ const policyCategory: Partial<Record<PolicyTopic,string>>={price:'pricing',sample:'samples',moq:'moq',lead_time:'lead_time',payment:'payment',shipping:'shipping',certification:'compliance'};
+ const categories=new Set(bundle.topics.flatMap(topic=>policyCategory[topic]?[policyCategory[topic]]:[]));
+ const terms=query.toLowerCase().match(/[a-z0-9_-]{3,}|[\u4e00-\u9fff]{2,}/g)??[];
+ const policies=await listConfirmedExternalPolicies(actor);
+ for(const p of policies.filter(p=>categories.has(p.category)||terms.some(word=>`${p.code} ${p.topic}`.toLowerCase().includes(word))).slice(0,4)){
+  const policyId=String(p._id);
+  bundle.sources.push({sourceId:`policy:${policyId}:v${p.version}`,policyId,version:p.version,title:`${p.code} ${p.topic}`,category:'sales_rules',
+   kind:'policy',source:'已确认项目口径（参考）',content:p.valueEn||p.valueZh,applicability:p.scope||'适用条件需核对',products:[],validFrom:p.updatedAt?.toISOString()??'',terms:[]});
+ }
+ if(!options.customerId)return finishFactBundle(bundle,query,options);
  // A customer's quotation can only enter their own context and only after a fresh ACL check.
  const customer=await getCustomerByIdOrThrow(options.customerId,actor);
  const quantity=options.quantity??quantityOf(query);
  bundle.factContext={...bundle.factContext,customerId:customer.id};
  try{
   const wantsAgreement=/报价|价格|单价|成交|专属|quote|quotation|pricing|accepted price|another customer|other customer|reuse/i.test(query);
-  const quotes=await Quotation.find({projectId:requireProjectId(actor),customerId:customer._id,status:'accepted',validityDate:{$gt:new Date()}}).sort({updatedAt:-1}).limit(10);
+  const quotes=await Quotation.find({projectId:requireProjectId(actor),organizationId:customer.organizationId,customerId:customer._id,status:'accepted',validityDate:{$gt:new Date()}})
+   .select('projectId organizationId customerId status validityDate quotationNo currency exchangeRate version items moq leadTime paymentTerms updatedAt approvalStatus +approvalFingerprint').sort({updatedAt:-1}).limit(10);
   for(const q of quotes){
    const items=q.items.filter(item=>productApplies([item.productName],query)&&(!item.model||normalized(query).includes(normalized(item.model)))&&(quantity===undefined?wantsAgreement:item.quantity===quantity||(!item.model&&wantsAgreement)));
-   if(!items.length||(quantity===undefined&&!wantsAgreement))continue;
+   if(!items.length||(quantity===undefined&&!wantsAgreement)||!await canCiteOfficialQuotation(q))continue;
    const terms:KnowledgeTerm[]=items.map(item=>{
     const exact=quantity===item.quantity;
     return {topic:'price',value:String(item.unitPrice),unit:'per piece',currency:q.currency,
@@ -253,7 +266,7 @@ export function auditGroundedEmail(body:string,bundle:KnowledgeBundle,options:Gr
  status:facts.some(f=>f.status==='conflict')?'conflict':bundle.status,completeness:issues.some(i=>i.code!=='claim_rewritten')?'partial':'complete',sources:bundle.sources,claims,questions,issues,
  context:{customerWebsites:options.customerWebsites,customerProfile:options.customerProfile,factContext:bundle.factContext,customerId:options.customerId,mailId:options.mailId,direction:options.direction,request:options.request,playbook:options.playbook},bodyHash:draftHash(bodyText),factAudit:{contract:'s4.1',mode:'deterministic',attempts:0,checks,facts}}};
 }
-export async function knowledgeFreshness(review:KnowledgeReview,actor:AuthUser):Promise<KnowledgeFreshness>{
+export async function knowledgeFreshness(review:Pick<KnowledgeReview,'projectId'|'context'|'sources'>,actor:AuthUser):Promise<KnowledgeFreshness>{
  const result:KnowledgeFreshness={checkedAt:new Date().toISOString(),changed:[]};
  if(review.projectId!==String(requireProjectId(actor)))return {...result,failed:true};
  try{
@@ -268,12 +281,16 @@ export async function knowledgeFreshness(review:KnowledgeReview,actor:AuthUser):
    for(const source of review.context.customerWebsites){/* Match content rather than crawl ID/time, but only within fresh authorized evidence. */ const match=current.some(({content})=>content.url===source.url&&content.sha256===source.sha256&&content.text===source.text);if(!match)result.changed.push({sourceId:source.sourceId,title:'客户官网原文',reason:'官网调查快照已变化或当前不可访问，请重新生成'});}
   }
   const ids=review.sources.flatMap(s=>s.knowledgeId&&Types.ObjectId.isValid(s.knowledgeId)?[s.knowledgeId]:[]);
-  const rows=await AgentKnowledge.find({projectId:requireProjectId(actor),_id:{$in:ids}});
+  const rows=ids.length?await AgentKnowledge.find({projectId:requireProjectId(actor),_id:{$in:ids}}):[];
+  const policies=review.sources.some(s=>s.policyId)?await listConfirmedExternalPolicies(actor):[];
   for(const source of review.sources){
    if(source.knowledgeId){
     const row=rows.find(k=>k.id===source.knowledgeId);const revision=row?.revisions.find(v=>v.version===row.approvedVersion);
     const reason=revision?.accessScope==='admins'&&actor.role!=='admin'?'依据访问范围已变化':!row?'依据已不可用':row.archived?'依据已停用':row.approvedVersion!==source.version?'已发布新版本':!revisionActive(revision)?'依据已失效':'';
     if(reason)result.changed.push({sourceId:source.sourceId,title:source.title,reason});
+   }else if(source.policyId){
+    const policy=policies.find(p=>String(p._id)===source.policyId);
+    if(!policy||policy.version!==source.version)result.changed.push({sourceId:source.sourceId,title:source.title,reason:'项目口径已变更或撤回'});
    }else if(source.agreementId){
     if(!review.context.customerId){result.changed.push({sourceId:source.sourceId,title:source.title,reason:'缺少客户范围'});continue;}
     await getCustomerByIdOrThrow(review.context.customerId,actor);
@@ -282,9 +299,9 @@ export async function knowledgeFreshness(review:KnowledgeReview,actor:AuthUser):
     if(!v||v.version!==source.version)result.changed.push({sourceId:source.sourceId,title:source.title,reason:'客户约定已变化、停用或失效'});
    }else if(source.quotationId){
     if(!review.context.customerId){result.changed.push({sourceId:source.sourceId,title:source.title,reason:'缺少客户范围'});continue;}
-    await getCustomerByIdOrThrow(review.context.customerId,actor);
-    const q=await Quotation.findOne({_id:source.quotationId,projectId:requireProjectId(actor),customerId:review.context.customerId,status:'accepted',validityDate:{$gt:new Date()}});
-    if(!q||q.version!==source.version)result.changed.push({sourceId:source.sourceId,title:source.title,reason:'客户报价已变化或失效'});
+    const customer=await getCustomerByIdOrThrow(review.context.customerId,actor);
+    const q=await Quotation.findOne({_id:source.quotationId,projectId:requireProjectId(actor),organizationId:customer.organizationId,customerId:customer._id,status:'accepted',validityDate:{$gt:new Date()}}).select('+approvalFingerprint');
+    if(!q||q.version!==source.version||!await canCiteOfficialQuotation(q))result.changed.push({sourceId:source.sourceId,title:source.title,reason:'客户报价已变化或失效'});
    }
   }
   return result;

@@ -194,6 +194,7 @@ async function buildAnalysisInput(customerId: string, actor: AuthUser, knowledge
   // The catalog repeats every source for citation lookup; provenance diagnostics
   // (per-chunk refs, ranking indexes) are not facts and doubled the model input.
   for(const item of knowledge){
+    if(item.kind==='policy')continue; // Reference policies do not supply customer-facing claims.
     // sourceCatalog is a citation index; sending the full publication twice
     // (once in knowledgeContext, once here) can push large projects over the model input limit.
     const modelKnowledge=knowledgeSourceForModel(item) as unknown as Record<string,unknown>;
