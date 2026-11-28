@@ -58,6 +58,8 @@ export type QuotationShippingMethod = 'sea' | 'air' | 'express' | 'rail' | 'othe
 export type QuotationApprovalStatus = 'none' | 'pending_approval' | 'approved' | 'rejected';
 
 export interface IQuotation {
+  dealId?: Types.ObjectId;
+  organizationId?: Types.ObjectId;
   globalSiteSentAt?: Date;
   projectId: Types.ObjectId;
   /** 报价单编号（唯一） */
@@ -214,6 +216,7 @@ const QuotationSchema = new Schema<IQuotation>(
       required: [true, '报价单必须关联一个客户'],
       index: true,
     },
+    dealId: { type: Schema.Types.ObjectId, ref: 'Deal', select: false },
     title: {
       type: String,
       required: [true, '报价标题为必填项'],
@@ -298,6 +301,10 @@ QuotationSchema.pre('validate', function recalcAmounts(next) {
 QuotationSchema.index({ projectId: 1, quotationNo: 1 }, { unique: true });
 // 客户详情页按创建时间倒序拉取报价
 QuotationSchema.index({ projectId: 1, customerId: 1, createdAt: -1 });
+QuotationSchema.index({ organizationId: 1, projectId: 1, customerId: 1, dealId: 1, _id: -1 }, {
+  partialFilterExpression: { dealId: { $type: 'objectId' } },
+  name: 'quotation_account_deal',
+});
 // 顶层列表按状态 + 时间筛选
 QuotationSchema.index({ projectId: 1, status: 1, createdAt: -1 });
 // 写请求崩溃后接管时仍可找回首次创建的报价，杜绝重复草稿。

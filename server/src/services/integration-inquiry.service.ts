@@ -13,6 +13,7 @@ import { customerScope, assertCustomerAccess, isProjectManager } from '../utils/
 import { getCustomerByIdOrThrow } from './customer.service';
 import { isEmailSuppressed } from './mail-compliance.service';
 import { sendLetter } from './letter.service';
+import { recordGlobalSiteDeal } from './account-deal.service';
 const hash = (s: string) => createHash('sha256').update(s).digest('hex');
 const literal = (s: string) => s.replace(/[.*+?^\x24{}()|[\]\\]/g, '\\$&');
 export function inquiryScope(projectId: string) {
@@ -102,6 +103,7 @@ export async function receiveInquiry(input: {
                         !customer.archivedAt && customer.ownerId ? String(customer.ownerId) : null,
                     ].filter(Boolean))];
                     await IntegrationInquiry.create([{ ...scope, _id: inquiryId, sourceSystem: 'globalsite', externalInquiryId: body.externalInquiryId, customerId: customer._id, requestHash, secret: encryptCredential(JSON.stringify({ organizationId: String(scope.organizationId), inquiryId: String(inquiryId), body })), submittedAt: new Date(body.submittedAt), siteName: body.site.name, notifyUserIds: notify, readBy: [], response: result }], { session });
+                    await recordGlobalSiteDeal({ ...customer.toObject(), ...scope }, inquiryId, email, body.site.name, new Date(body.submittedAt), session);
                     for (const a of body.attachments)
                         await IntegrationInquiryAttachment.create([{ ...scope, inquiryId, attachmentId: a.id, status: 'pending', nextAttemptAt: new Date() }], { session });
                 });

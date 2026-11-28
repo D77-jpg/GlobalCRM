@@ -15,6 +15,8 @@ export type { IBillingInvoice, BillingInvoiceDocument, BillingInvoiceModel, IInv
 
 export { Customer } from './Customer';
 export type { ICustomer, ICustomerMethods, CustomerDocument, CustomerModel } from './Customer';
+export { Contact } from './Contact';
+export { Deal } from './Deal';
 
 export { DevelopmentLetter } from './DevelopmentLetter';
 export type { IDevelopmentLetter, DevelopmentLetterDocument } from './DevelopmentLetter';

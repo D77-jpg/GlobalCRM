@@ -18,6 +18,8 @@ import { Button } from '@/components/ui/button';
 import { CustomerTable } from '@/components/customers/customer-table';
 import { CustomerPreviewPanel } from '@/components/customers/customer-preview-panel';
 import { CustomerRecycleBin } from '@/components/customers/customer-recycle-bin';
+import { AccountMigrationReview } from '@/components/customers/account-migration-review';
+import { useProjectStore } from '@/store/project.store';
 import type { CustomerQuickEditPatch } from '@/components/customers/customer-quick-edit';
 import { CustomerFilters, type CustomerFilterValues } from '@/components/customers/customer-filters';
 import { BulkActionsBar } from '@/components/customers/bulk-actions-bar';
@@ -52,6 +54,8 @@ export function CustomersPage(): React.JSX.Element {
   // 严格分配制：负责人相关 UI（筛选 / 列 / 批量分配）仅管理员可见
   const isAdmin = useAuthStore(selectIsAdmin);
   const canManageCustomerData = useAuthStore(state => state.user?.role === 'admin' || state.user?.role === 'project_admin');
+  const reviewProjectId = useProjectStore(state => state.activeProject?.id);
+  const [reviewOpen, setReviewOpen] = React.useState(false);
   function setRecycleOpen(open: boolean) {
     const next = new URLSearchParams(params);
     if (open) next.set('recycle', '1');
@@ -376,6 +380,9 @@ export function CustomersPage(): React.JSX.Element {
             {canManageCustomerData && <Button variant="outline" size="sm" onClick={() => setRecycleOpen(true)}>
               <Trash2 className="h-4 w-4" aria-hidden />{t('customers.recycleBin')}
             </Button>}
+            {canManageCustomerData && <Button variant="outline" size="sm" onClick={() => setReviewOpen(true)}>
+              {t('account.reviewTitle')}
+            </Button>}
             <Button type="button" size="sm" onClick={openCreate}>
               <UserPlus className="h-4 w-4" aria-hidden />
               新建客户
@@ -545,6 +552,7 @@ export function CustomersPage(): React.JSX.Element {
 
       {canManageCustomerData && <CustomerRecycleBin open={recycle === '1' || Boolean(recycleCustomerId)} customerId={recycleCustomerId}
         onOpenChange={setRecycleOpen} onRestored={() => { if (recycleCustomerId) setRecycleOpen(false); void fetchList(); }} />}
+      {canManageCustomerData && reviewOpen && <AccountMigrationReview key={reviewProjectId} onClose={() => setReviewOpen(false)} />}
 
       <ConfirmDialog
         open={Boolean(deleting)}

@@ -52,6 +52,7 @@ test('concurrent idempotency and business identity preserve one inquiry across k
     const another = await f.asA(() => f.credential.createCredential({ name: 'FICTIONAL replacement', projectIds: [String(f.project._id)], scopes: ['inquiries:write'] }));
     assert.deepEqual((await f.request('/inquiries', p, { token: another.token, key: randomUUID() })).body.data, replies[0].body.data);
     assert.equal(await f.asA(() => f.m.IntegrationInquiry.countDocuments({ externalInquiryId: p.externalInquiryId })), 1);
+    assert.equal(await f.asA(() => f.m.Deal.countDocuments({ source: 'globalsite', sourceKey: replies[0].body.data.inquiryId })), 1);
 });
 test('email/domain matching preserves sales fields and other integration references; public email domains stay separate', async () => {
     const email = 'buyer-' + randomUUID() + '@business.invalid';
@@ -61,6 +62,10 @@ test('email/domain matching preserves sales fields and other integration referen
     assert.equal(r.body.data.customerId, String(existing._id));
     const second = await f.request('/inquiries', body({ contact: { ...p.contact, email: 'another-' + randomUUID() + '@business.invalid' } }));
     assert.equal(second.body.data.customerId, String(existing._id));
+    const deals = (await f.userRequest('/accounts/' + existing.id + '/deals')).body.data.items;
+    assert.deepEqual(new Set(deals.map((deal: { inquiryId: string }) => deal.inquiryId)), new Set([r.body.data.inquiryId, second.body.data.inquiryId]));
+    assert(deals.find((deal: { inquiryId: string; contactId: string | null }) => deal.inquiryId === r.body.data.inquiryId).contactId);
+    assert.equal(deals.find((deal: { inquiryId: string; contactId: string | null }) => deal.inquiryId === second.body.data.inquiryId).contactId, null);
     const current = await f.asA(() => f.m.Customer.findById(existing._id));
     assert.equal(current.name, 'Sales maintained');
     assert.equal(current.status, 'negotiating');
@@ -70,6 +75,22 @@ test('email/domain matching preserves sales fields and other integration referen
     assert(list.body.data.items.some((c: any) => c.id === String(existing._id)));
     const one = await f.request('/inquiries', body({ contact: { ...p.contact, email: randomUUID() + '@qq.com' } })), two = await f.request('/inquiries', body({ contact: { ...p.contact, email: randomUUID() + '@qq.com' } }));
     assert.notEqual(one.body.data.customerId, two.body.data.customerId);
+});
+test('failed Deal write rolls back the new inquiry and permits a complete replay', async () => {
+    const p = body({ contact: { name: 'Fictional failure buyer', email: randomUUID() + '@rollback.invalid', phone: '', company: '', country: '' } });
+    const key = randomUUID();
+    const fail = mock.method(f.m.Deal, 'create', async () => { throw new Error('fixture Deal write interruption'); });
+    try {
+        assert.equal((await f.request('/inquiries', p, { key })).status, 500);
+        assert.equal(await f.asA(() => f.m.IntegrationInquiry.countDocuments({ externalInquiryId: p.externalInquiryId })), 0);
+        assert.equal(await f.asA(() => f.m.Customer.countDocuments({ email: p.contact.email })), 0);
+    } finally {
+        fail.mock.restore();
+    }
+    const replay = await f.request('/inquiries', p, { key });
+    assert.equal(replay.status, 201);
+    check(replay);
+    assert.equal(await f.asA(() => f.m.Deal.countDocuments({ sourceKey: replay.body.data.inquiryId })), 1);
 });
 test('private views enforce customer assignment and organization; reply draft uses existing writer and suppression', async () => {
     const p = body({ contact: { name: 'Fictional Reply', email: randomUUID() + '@reply.invalid', phone: '', company: '', country: '' } }), r = await f.request('/inquiries', p), id = r.body.data.inquiryId;

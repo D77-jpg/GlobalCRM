@@ -10,7 +10,8 @@ import env from '../config/env';
 import { MailMessage, MailSyncState } from '../models/MailMessage';
 import { PersonalSentMessage } from '../models/PersonalSentMessage';
 import { businessEmailDomain } from '../utils/business-email-domain';
-import { Customer, DevelopmentLetter, Project, User } from '../models';
+import { Contact, Customer, DevelopmentLetter, Project, User } from '../models';
+import { currentOrganizationId } from '../models/tenant-context';
 import { Prospect } from '../models/Prospect';
 import { attachmentAllowed, mailError, normalizeSubject, safeMailHtml } from './mail-security';
 import { deleteObject, putObject } from './storage.service';
@@ -92,8 +93,11 @@ async function matchMailOwner(projectId: string, from: string, mailboxUserId?: s
   if (!sender) return { customerId: null, prospectId: null };
   const admin = mailboxUserId ? await isMailboxOwnerAdmin(mailboxUserId) : false;
   const ownerScope = mailboxUserId && !admin ? { ownerId: new Types.ObjectId(mailboxUserId) } : {};
+  const contactScope = await mailContactScope(projectId);
+  const accountIds = contactScope ? await Contact.distinct('accountId', { ...contactScope, source: 'manual', email: sender }) : [];
   const customerHits = await Customer.find({
-    projectId, ...ownerScope, $or: [{ email: sender }, { 'alternateContacts.email': sender }],
+    projectId, ...contactScope, ...ownerScope,
+    $or: [{ email: sender }, { 'alternateContacts.email': sender }, { _id: { $in: accountIds } }],
   }).limit(2).select('_id').lean();
   if (customerHits.length === 1) return { customerId: customerHits[0]._id as Types.ObjectId, prospectId: null };
   if (customerHits.length > 1) return { customerId: null, prospectId: null };
@@ -118,6 +122,13 @@ async function isMailboxOwnerAdmin(userId: string): Promise<boolean> {
   return (owner as { role?: string } | null)?.role === 'admin';
 }
 
+async function mailContactScope(projectId: string) {
+  const organizationId = currentOrganizationId();
+  if (organizationId) return { projectId, organizationId };
+  const project = await Project.findById(projectId).select('organizationId').lean();
+  return project?.organizationId ? { projectId, organizationId: project.organizationId } : null;
+}
+
 /**
  * 把「未关联客户」的历史邮件按发件人邮箱批量补上客户关联（消除逐条 N+1 查写）。
  * 主邮箱和备用联系人均参与精确匹配，多个可见客户命中时留给人工。
@@ -135,10 +146,23 @@ export async function relinkMailCustomers(input: { projectId: string; limit?: nu
   const adminSet = new Set(owners.filter((u) => u.role === 'admin').map((u) => String(u._id)));
 
   const uniqueEmails = [...new Set(rows.map((r) => String(r.from || '').trim().toLowerCase()).filter(Boolean))];
+  const contactScope = await mailContactScope(input.projectId);
+  const contacts = uniqueEmails.length && contactScope
+    ? await Contact.find({ ...contactScope, source: 'manual', email: { $in: uniqueEmails } }).select('accountId email').lean()
+    : [];
+  const emailsByAccount = new Map<string, string[]>();
+  for (const contact of contacts) {
+    if (!contact.email) continue;
+    const key = String(contact.accountId);
+    const emails = emailsByAccount.get(key) ?? [];
+    emails.push(contact.email);
+    emailsByAccount.set(key, emails);
+  }
   const [customers, prospectsList] = await Promise.all([
     uniqueEmails.length
-      ? Customer.find({ projectId: input.projectId, $or: [
+      ? Customer.find({ projectId: input.projectId, ...contactScope, $or: [
         { email: { $in: uniqueEmails } }, { 'alternateContacts.email': { $in: uniqueEmails } },
+        { _id: { $in: [...emailsByAccount.keys()] } },
       ] }).select('_id email ownerId alternateContacts.email').lean()
       : [],
     uniqueEmails.length
@@ -148,7 +172,7 @@ export async function relinkMailCustomers(input: { projectId: string; limit?: nu
 
   const customersByEmail = new Map<string, { _id: Types.ObjectId; ownerId?: Types.ObjectId }[]>();
   for (const c of customers) {
-    const emails = new Set([c.email, ...(c.alternateContacts ?? []).map(contact => contact.email)]
+    const emails = new Set([c.email, ...(c.alternateContacts ?? []).map(contact => contact.email), ...(emailsByAccount.get(String(c._id)) ?? [])]
       .map(email => String(email ?? '').trim().toLowerCase()).filter(Boolean));
     for (const email of emails) {
       const list = customersByEmail.get(email) ?? [];

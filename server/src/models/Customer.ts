@@ -17,6 +17,7 @@ import {
 } from '../constants';
 
 export interface ICustomer {
+  organizationId?: Types.ObjectId;
   globalSiteSource?:boolean;
   globalSiteLastInquiryAt?:Date;
   globalSiteLastSiteName?:string;

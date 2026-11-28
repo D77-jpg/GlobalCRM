@@ -3,6 +3,7 @@ import {webhookZh,webhookEn} from './webhooks';
 import {inquiryZh,inquiryEn} from './inquiries';
 import { integrationsZh, integrationsEn } from './integrations';
 import { workbenchZh, workbenchEn } from './workbench';
+import { accountDealsZh, accountDealsEn } from './account-deals';
 /**
  * Lightweight i18n for the CRM shell.
  *
@@ -56,6 +57,7 @@ const zh = {
   ...integrationsZh,
   ...inquiryZh,
   ...workbenchZh,
+  ...accountDealsZh,
   'products.unitCost': '工厂单位成本',
   'products.unitCostCurrency': '工厂成本币种',
   'products.unitCostCurrencyUnknown': '待确认',
@@ -405,6 +407,7 @@ const en: Record<TranslationKey, string> = {
   ...integrationsEn,
   ...inquiryEn,
   ...workbenchEn,
+  ...accountDealsEn,
   'products.unitCost': 'Factory unit cost',
   'products.unitCostCurrency': 'Factory cost currency',
   'products.unitCostCurrencyUnknown': 'Unconfirmed',

@@ -82,6 +82,7 @@ import { CustomerActivity } from '@/components/customers/customer-activity';
 import { CustomerHandoffDialog } from '@/components/customers/customer-handoff-dialog';
 import { CustomerAttachments } from '@/components/customers/customer-attachments';
 import { CustomerQuotations } from '@/components/customers/customer-quotations';
+import { AccountDeals } from '@/components/customers/account-deals';
 import { CustomerTradePanel } from '@/components/customers/customer-trade-panel';
 import { SendLetterDialog } from '@/components/letters/send-letter-dialog';
 import { LetterViewDialog } from '@/components/letters/letter-view-dialog';
@@ -368,6 +369,10 @@ export function CustomerDetailPage(): React.JSX.Element {
   const [deleteLetterTarget, setDeleteLetterTarget] = React.useState<DevelopmentLetter | null>(null);
   const [deleteCustomerOpen, setDeleteCustomerOpen] = React.useState(false);
   const [detailTab, setDetailTab] = React.useState<'overview' | 'profile' | 'letters' | 'quotes' | 'files'>('overview');
+  const openDeals = searchParams.get('deals') === '1';
+  React.useEffect(() => {
+    if (openDeals) setDetailTab('quotes');
+  }, [openDeals, id]);
   const [copilotTab, setCopilotTab] = React.useState<'advisor' | 'workbench'>('advisor');
   const [notesExpanded, setNotesExpanded] = React.useState(true);
   const openAgentWithPrompt = useUiStore((s) => s.openAgentWithPrompt);
@@ -1721,6 +1726,7 @@ export function CustomerDetailPage(): React.JSX.Element {
       {/* ---------------------------- 报价单 ---------------------------- */}
       {detailTab === 'quotes' ? (
         <>
+          <AccountDeals key={customer.id} accountId={customer.id} />
           <CustomerQuotations customerId={customer.id} onCustomerChanged={() => void reloadCustomer()} />
           <CustomerAgreements customerId={customer.id} admin={isAdmin} />
           <CustomerTradePanel customerId={customer.id} />

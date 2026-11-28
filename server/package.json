@@ -69,6 +69,7 @@
     "integration:public": "node --require ./scripts/os-user-info.cjs --import tsx src/scripts/integration-public.ts",
     "test:credentials-ui": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/integration-credentials-ui.test.ts",
     "test:inquiries": "node --require ./tests/os-user-info.cjs --import tsx --test tests/integration-inquiries.test.ts",
+    "test:account-deals": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/account-deals.test.ts",
     "test:inquiries-ui": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/integration-inquiries-ui.test.ts",
     "test:fixture:j1": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx tests/start-j1-fixture.ts",
     "test:webhooks": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/integration-webhooks.test.ts",
