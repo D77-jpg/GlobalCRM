@@ -6,25 +6,45 @@
  *   - 第 2 封后 7 天没回复 → 提醒发第 3 封
  *   - 第 3 封后 14 天仍无回复 → 判定弃用（状态已流失 + 标签「三次无回复」）
  *
- * 判定「有回复」的口径：客户名下有任何一封入站邮件，时间晚于最近一封开发信。
+ * 最近一封开发信后的有效邮件、已归属的渠道入站消息和销售明确记录的回复结果会停止节奏。
  * 一旦有回复，跟进停表（nextFollowUpAt 清空），并取消已经排期但尚未发出的
  * 后续开发信，避免回复后仍然自动发送下一封。
  *
  * 到期提醒本身不需要落库：列表按 nextFollowUpAt 实时算，
  * 同时复用客户主档的「下次跟进」，客户线索池 / 客户管理的跟进视图自动联动。
  */
-import mongoose from 'mongoose';
-import { OUTREACH_ABANDON_TAG, OUTREACH_FOLLOWUP_DAYS, OUTREACH_MAX_STEPS } from '../constants';
-import { Customer, CustomerEvent, DevelopmentLetter } from '../models';
+import mongoose, { type ClientSession, type Types } from 'mongoose';
+import { OUTREACH_ABANDON_TAG, OUTREACH_FOLLOWUP_DAYS, OUTREACH_MAX_STEPS, type CustomerStatus, type FollowUpResult } from '../constants';
+import { ChannelConversation, ChannelMessage, Customer, CustomerEvent, DevelopmentLetter, FollowUp, type ICustomer } from '../models';
 import { MailMessage } from '../models/MailMessage';
 import { customerScope } from '../utils/access';
 import { createLogger } from '../config/logger';
 import type { AuthUser } from '../types/express';
+import { freshReplyText } from '../utils/text';
+import { detectProtectedMailSignal } from './agent/mail-thread-analysis.service';
 
 const logger = createLogger('outreach-followup');
 const DAY = 86_400_000;
 /** 后台扫描间隔：10 分钟（弃用判定不要求秒级） */
 const SCAN_INTERVAL_MS = 10 * 60 * 1000;
+const REPLY_RESULTS: readonly FollowUpResult[] = ['replied', 'interested', 'quoted', 'negotiating', 'won', 'no_need'];
+const CUSTOMER_STATE_FIELDS = 'status ownerId outreachStep outreachLastAt nextFollowUpAt outreachRepliedAt outreachAbandonedAt updatedAt';
+type OutreachCustomerState = Pick<ICustomer, 'status' | 'ownerId' | 'outreachStep' | 'outreachLastAt' | 'nextFollowUpAt' | 'outreachRepliedAt' | 'outreachAbandonedAt' | 'updatedAt'> & { _id: Types.ObjectId };
+
+function matchingCustomer(projectId: string | Types.ObjectId, customer: OutreachCustomerState) {
+  return {
+    projectId,
+    _id: customer._id,
+    status: customer.status,
+    ownerId: customer.ownerId ?? null,
+    outreachStep: customer.outreachStep,
+    outreachLastAt: customer.outreachLastAt ?? null,
+    nextFollowUpAt: customer.nextFollowUpAt ?? null,
+    outreachRepliedAt: customer.outreachRepliedAt ?? null,
+    outreachAbandonedAt: customer.outreachAbandonedAt ?? null,
+    updatedAt: customer.updatedAt,
+  };
+}
 
 export function outreachIntervalDays(step: number): number {
   const index = Math.min(Math.max(Math.trunc(step) || 1, 1), OUTREACH_MAX_STEPS) - 1;
@@ -36,25 +56,22 @@ export function outreachDueAt(sentAt: Date, step: number): Date {
   return new Date(sentAt.getTime() + outreachIntervalDays(step) * DAY);
 }
 
-import { freshReplyText } from '../utils/text';
-import { detectProtectedMailSignal } from './agent/mail-thread-analysis.service';
-
 const AUTO_REPLY_PATTERN = /\b(?:out of office|automatic reply|auto[- ]?reply|vacation reply|away from (?:the )?office|i am currently out|auto[- ]?response|delivery status notification|undeliverable)\b|自动回复|休假中|外出自动回复|无法投递|退信/i;
 
 /** 判断客户在指定时间之后是否发来真实有效入站邮件（过滤自动回复/OOO 与系统退信）。 */
-export async function hasInboundReplySince(
-  projectId: string | mongoose.Types.ObjectId,
-  customerId: string | mongoose.Types.ObjectId,
-  since: Date | null | undefined,
+async function hasInboundMailSince(
+  projectId: string | Types.ObjectId,
+  customerId: string | Types.ObjectId,
+  since: Date,
+  session?: ClientSession,
 ): Promise<boolean> {
-  if (!since) return false;
-  const rows = await MailMessage.find({
+  const rows = MailMessage.find({
     projectId,
     customerId,
     deleted: { $ne: true },
     sentAt: { $gt: since },
-  }).select('from subject text html').sort({ sentAt: -1 }).limit(20).lean();
-  for (const row of rows) {
+  }).select('from subject text html').sort({ sentAt: -1 }).session(session ?? null).lean().cursor();
+  for await (const row of rows) {
     const body = freshReplyText(row.text, row.html);
     const subj = row.subject ?? '';
     if (AUTO_REPLY_PATTERN.test(subj) || AUTO_REPLY_PATTERN.test(body.slice(0, 300))) continue;
@@ -63,6 +80,31 @@ export async function hasInboundReplySince(
     return true;
   }
   return false;
+}
+
+export async function hasOutreachReplySince(
+  projectId: string | Types.ObjectId,
+  customerId: string | Types.ObjectId,
+  since: Date | null | undefined,
+  session?: ClientSession,
+): Promise<boolean> {
+  if (!since) return false;
+  if (await hasInboundMailSince(projectId, customerId, since, session)) return true;
+  const scope = { projectId, customerId };
+  const conversations = await ChannelConversation.distinct('_id', scope).session(session ?? null);
+  if (conversations.length && await ChannelMessage.exists({
+    ...scope, conversationId: { $in: conversations }, direction: 'inbound', sentAt: { $gt: since },
+  }).session(session ?? null)) return true;
+  return Boolean(await FollowUp.exists({
+    ...scope, followUpAt: { $gt: since }, result: { $in: REPLY_RESULTS }, agentActionKey: { $exists: false },
+  }).session(session ?? null));
+}
+
+async function hasManualFollowUpPlan(projectId: string | Types.ObjectId, customer: OutreachCustomerState): Promise<boolean> {
+  if (!customer.nextFollowUpAt) return false;
+  const plan = { projectId, customerId: customer._id, nextFollowUpAt: customer.nextFollowUpAt };
+  return Boolean(await FollowUp.exists({ ...plan, agentActionKey: { $exists: false } })
+    || await CustomerEvent.exists({ ...plan, type: 'followup_scheduled', createdBy: { $exists: true } }));
 }
 
 /**
@@ -74,6 +116,7 @@ export async function cancelPendingOutreachLetters(
   projectId: string | mongoose.Types.ObjectId,
   customerId: string | mongoose.Types.ObjectId,
   reason = '客户已回复，已停止后续开发信',
+  session?: ClientSession,
 ): Promise<number> {
   const result = await DevelopmentLetter.updateMany(
     {
@@ -95,6 +138,7 @@ export async function cancelPendingOutreachLetters(
       $set: { status: 'cancelled', cancelOrigin: 'rule_stop', error: reason },
       $push: { history: { at: new Date(), status: 'cancelled', error: reason } },
     },
+    { session },
   );
   return result.modifiedCount ?? 0;
 }
@@ -109,26 +153,27 @@ export async function scheduleOutreachFollowUp(letter: {
   outreachStep?: number;
   sentAt?: Date | null;
   createdAt?: Date;
-}): Promise<void> {
-  if (!letter.outreachStep) return;
+}): Promise<boolean> {
+  if (!letter.outreachStep) return true;
   const sentAt = letter.sentAt ?? letter.createdAt ?? new Date();
   const customer = await Customer.findOne({ _id: letter.customerId, projectId: letter.projectId })
-    .select('outreachAbandonedAt status tags').lean();
-  if (!customer) return;
+    .select(`${CUSTOMER_STATE_FIELDS} tags`).lean();
+  if (!customer || (customer.outreachLastAt && customer.outreachLastAt > sentAt)) return true;
 
   // 客户可能在 SMTP 接受后、排下一封前就回复。此时不能再把
   // outreachRepliedAt 清空，也不能重新排下一封。
-  const repliedSinceSend = await hasInboundReplySince(letter.projectId, letter.customerId, sentAt);
+  const repliedSinceSend = await hasOutreachReplySince(letter.projectId, letter.customerId, sentAt);
   const restarted = Boolean(customer.outreachAbandonedAt) || letter.outreachStep === 1;
   const step = customer.outreachAbandonedAt ? 1 : letter.outreachStep;
   const patch: Record<string, unknown> = {
     outreachStep: step,
     outreachLastAt: sentAt,
     outreachRepliedAt: repliedSinceSend ? new Date() : null,
-    nextFollowUpAt: repliedSinceSend ? null : outreachDueAt(sentAt, step),
   };
+  if (!await hasManualFollowUpPlan(letter.projectId, customer)) {
+    patch.nextFollowUpAt = repliedSinceSend ? null : outreachDueAt(sentAt, step);
+  }
   if (repliedSinceSend) {
-    await cancelPendingOutreachLetters(letter.projectId, letter.customerId);
     if (customer.status === 'pending' || customer.status === 'contacted') patch.status = 'replied';
   }
   if (restarted) patch.outreachStartedAt = sentAt;
@@ -137,7 +182,9 @@ export async function scheduleOutreachFollowUp(letter: {
     patch.tags = (customer.tags ?? []).filter((tag) => tag !== OUTREACH_ABANDON_TAG);
     if (customer.status === 'lost') patch.status = 'contacted';
   }
-  await Customer.updateOne({ _id: letter.customerId, projectId: letter.projectId }, { $set: patch });
+  const saved = await Customer.updateOne(matchingCustomer(letter.projectId, customer), { $set: patch });
+  if (saved.matchedCount && repliedSinceSend) await cancelPendingOutreachLetters(letter.projectId, letter.customerId);
+  return saved.matchedCount === 1;
 }
 
 export interface OutreachSyncResult {
@@ -157,58 +204,48 @@ export async function syncOutreachFollowUps(
     projectId,
     outreachStep: { $gte: 1 },
     outreachAbandonedAt: null,
+    outreachRepliedAt: null,
     status: { $nin: ['won', 'lost'] },
     outreachLastAt: { $ne: null },
   })
-    .select('_id status outreachStep outreachLastAt nextFollowUpAt')
+    .select(CUSTOMER_STATE_FIELDS)
     .lean();
 
   const result: OutreachSyncResult = { replied: 0, abandoned: 0 };
+  let canTransact: boolean | undefined;
   for (const customer of customers) {
-    const replied = await MailMessage.exists({
-      projectId,
-      customerId: customer._id,
-      deleted: { $ne: true },
-      sentAt: { $gt: customer.outreachLastAt },
-    });
-    if (replied) {
-      const patch: Record<string, unknown> = { nextFollowUpAt: null, outreachRepliedAt: now };
-      const bumpStatus = customer.status === 'pending' || customer.status === 'contacted';
-      if (bumpStatus) patch.status = 'replied';
-      await Customer.updateOne({ _id: customer._id, projectId }, { $set: patch });
-      const cancelled = await cancelPendingOutreachLetters(projectId, customer._id);
-      if (cancelled) logger.info(`客户已回复，取消 ${cancelled} 封未发出的后续开发信`);
-      if (bumpStatus) {
-        await CustomerEvent.create({
-          projectId,
-          customerId: customer._id,
-          type: 'status_changed',
-          at: now,
-          fromStatus: customer.status,
-          toStatus: 'replied',
-        });
-      }
-      result.replied += 1;
-      continue;
-    }
+    const replied = await hasOutreachReplySince(projectId, customer._id, customer.outreachLastAt);
+    const eligibleForLoss = customer.status === 'contacted'
+      && (customer.outreachStep ?? 0) >= OUTREACH_MAX_STEPS
+      && customer.nextFollowUpAt && customer.nextFollowUpAt <= now;
+    if (!replied && !eligibleForLoss) continue;
+    const manualPlan = await hasManualFollowUpPlan(projectId, customer);
+    if (!replied && manualPlan) continue;
 
-    const step = Number(customer.outreachStep ?? 0);
-    const due = customer.nextFollowUpAt ? new Date(customer.nextFollowUpAt) : null;
-    if (step >= OUTREACH_MAX_STEPS && due && due.getTime() <= now.getTime()) {
-      await Customer.updateOne(
-        { _id: customer._id, projectId },
-        { $set: { status: 'lost', nextFollowUpAt: null, outreachAbandonedAt: now }, $addToSet: { tags: OUTREACH_ABANDON_TAG } },
-      );
-      await CustomerEvent.create({
-        projectId,
-        customerId: customer._id,
-        type: 'status_changed',
-        at: now,
-        fromStatus: customer.status,
-        toStatus: 'lost',
-      });
-      result.abandoned += 1;
+    const nextStatus: CustomerStatus = !replied ? 'lost'
+      : customer.status === 'pending' || customer.status === 'contacted' ? 'replied' : customer.status;
+    const change = replied
+      ? { $set: { status: nextStatus, outreachRepliedAt: now, ...(!manualPlan ? { nextFollowUpAt: null } : {}) } }
+      : { $set: { status: nextStatus, nextFollowUpAt: null, outreachAbandonedAt: now }, $addToSet: { tags: OUTREACH_ABANDON_TAG } };
+    const write = async (session?: ClientSession) => {
+      if (!replied && await hasOutreachReplySince(projectId, customer._id, customer.outreachLastAt, session)) return false;
+      const saved = await Customer.updateOne(matchingCustomer(projectId, customer), change, { session });
+      if (!saved.modifiedCount) return false;
+      if (nextStatus !== customer.status) {
+        await CustomerEvent.create([{
+          projectId, customerId: customer._id, type: 'status_changed', at: now,
+          fromStatus: customer.status, toStatus: nextStatus,
+        }], { session });
+      }
+      if (replied) await cancelPendingOutreachLetters(projectId, customer._id, undefined, session);
+      return true;
+    };
+    if (canTransact === undefined) {
+      const hello = await mongoose.connection.db!.admin().command({ hello: 1 });
+      canTransact = Boolean(hello.setName || hello.msg === 'isdbgrid');
     }
+    const saved = canTransact ? await mongoose.connection.transaction(write) : await write();
+    if (saved) result[replied ? 'replied' : 'abandoned'] += 1;
   }
   if (result.replied || result.abandoned) {
     logger.info(`开发信跟进同步：回复 ${result.replied} 家，弃用 ${result.abandoned} 家`);
@@ -261,6 +298,7 @@ export async function listOutreachFollowUps(
     projectId,
     outreachStep: { $gte: 1 },
     outreachAbandonedAt: null,
+    outreachRepliedAt: null,
     status: { $nin: ['won', 'lost'] },
     nextFollowUpAt: { $ne: null, $lte: endOfDay(now) },
     ...customerScope(actor),

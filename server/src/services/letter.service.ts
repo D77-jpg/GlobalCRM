@@ -13,7 +13,7 @@ import { safeMailHtml } from './mail-security';
 import { prepareTrackedHtml, trackingSummary, type TrackingSummary } from './mail-tracking.service';
 import { MailMessage } from '../models/MailMessage';
 import { resolveSenderIdentity } from './mail-account.service';
-import { hasInboundReplySince } from './outreach-followup.service';
+import { hasOutreachReplySince } from './outreach-followup.service';
 /**
  * 开发信业务逻辑
  * ------------------------------------------------------------------
@@ -604,7 +604,7 @@ async function persistAndSend(options: {
       status: { $in: ['sent', 'opened'] },
     }).select('sentAt').sort({ sentAt: -1 }).lean();
     const replied = Boolean(customer.outreachRepliedAt)
-      || (previous?.sentAt ? await hasInboundReplySince(customer.projectId, customer._id, previous.sentAt) : false);
+      || (previous?.sentAt ? await hasOutreachReplySince(customer.projectId, customer._id, previous.sentAt) : false);
     if (replied) throw ApiError.conflict('客户已回复，已停止后续开发信');
   }
 

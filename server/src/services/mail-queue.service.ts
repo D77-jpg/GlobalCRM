@@ -12,7 +12,7 @@ import { createLogger } from '../config/logger';
 import { auditMailResult, reserveMailAttempt } from './mail-account.service';
 import {
   cancelPendingOutreachLetters,
-  hasInboundReplySince,
+  hasOutreachReplySince,
   scheduleOutreachFollowUp,
 } from './outreach-followup.service';
 import { appendUnsubscribeFooter, isEmailSuppressed, suppressEmail, unsubscribeHeaders } from './mail-compliance.service';
@@ -110,9 +110,10 @@ async function reconcile(id: string): Promise<void> {
   if (letter.markAsDeveloped) await Customer.updateOne({ _id: letter.customerId, projectId: letter.projectId, status: 'pending' }, { $set: { status: 'contacted' } });
   // 开发信按 3/7/14 的节奏自动排下一次跟进（有回复就靠同步停表）
   try {
-    await scheduleOutreachFollowUp(letter);
+    if (!await scheduleOutreachFollowUp(letter)) return;
   } catch (error) {
     logger.warn('排开发信跟进失败（不影响投递结果）：', error instanceof Error ? error.message : String(error));
+    return;
   }
   await DevelopmentLetter.updateOne({ _id: id, projectId: letter.projectId, status: { $in: ['sent', 'opened'] } }, { $set: { effectsPending: false } });
 }
@@ -151,7 +152,7 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
     || job.automationEnrollmentId || job.agentTaskId);
   if (sequenceFollowUp && job.outreachStep && job.outreachStep > 1) {
     const replied = Boolean(customer.outreachRepliedAt)
-      || await hasInboundReplySince(job.projectId, job.customerId, customer.outreachLastAt);
+      || await hasOutreachReplySince(job.projectId, job.customerId, customer.outreachLastAt);
     if (replied) {
       const reason = '客户已回复，已停止后续开发信';
       await cancelPendingOutreachLetters(job.projectId, job.customerId, reason);
@@ -181,7 +182,7 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
         id: user.id, role: user.role, projectId: String(job.projectId), organizationId: user.organizationId?.toString(),
         username: user.username, displayName: user.displayName,
       });
-      if (!checkResult && await hasInboundReplySince(job.projectId, job.customerId, customer.outreachLastAt ?? customer.createdAt)) {
+      if (!checkResult && await hasOutreachReplySince(job.projectId, job.customerId, customer.outreachLastAt ?? customer.createdAt)) {
         checkResult = { reason: '客户已回复，已停止自动开发', cancelOrigin: 'rule_stop' };
       }
     } catch {

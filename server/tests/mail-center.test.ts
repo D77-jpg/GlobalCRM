@@ -1149,6 +1149,85 @@ test('开发信跟进节奏：3/7/14 排期、回信停表、三次无回复弃�
   assert.ok((doc?.tags ?? []).includes('三次无回复'));
   assert.ok(doc?.outreachAbandonedAt);
 });
+
+test('P0-2 only due contacted buyers with no genuine response are marked lost', async () => {
+  const sentAt = new Date(Date.now() - 15 * 86_400_000);
+  const dueAt = new Date(Date.now() - 86_400_000);
+  const manualPlan = new Date(Date.now() + 2 * 86_400_000);
+  const fixture = async (key: string, status: 'contacted' | 'negotiating' = 'contacted') => {
+    const email = `p0-followup-${key}-${suffix}@example.test`;
+    const customer = await request('POST', '/customers', salesToken, { name: 'Fictional outreach buyer', email }, 201);
+    await models.Customer.updateOne({ _id: customer.id }, { $set: { status, outreachStep: 3, outreachLastAt: sentAt, nextFollowUpAt: dueAt } });
+    return customer.id as string;
+  };
+  const channelId = await fixture('channel');
+  const manualId = await fixture('manual');
+  const negotiatedId = await fixture('negotiating', 'negotiating');
+  const autoReplyId = await fixture('auto-reply');
+  const conversation = await request('POST', '/channels/conversations', salesToken, {
+    channel: 'whatsapp', customerId: channelId, externalContactId: `p0-inbound-${suffix}`,
+  }, 201);
+  await request('POST', `/channels/conversations/${conversation.conversation.id}/messages`, salesToken, {
+    direction: 'inbound', text: 'Fictional buyer requests a sample.', autoTranslate: false,
+  }, 201);
+  await request('POST', `/customers/${manualId}/follow-ups`, salesToken, {
+    method: 'phone', result: 'interested', content: 'Fictional buyer requested a follow-up.',
+    nextFollowUpAt: manualPlan.toISOString(),
+  }, 201);
+  await mailModels.MailMessage.create({
+    projectId, customerId: autoReplyId, dedupKey: `p0-ooo-${suffix}`, threadId: `p0-ooo-${suffix}`,
+    subject: 'Automatic Reply: Out of Office', from: `p0-out-of-office-${suffix}@example.test`, sentAt: new Date(),
+  });
+
+  await Promise.all(Array.from({ length: 2 }, () => request('GET', '/mail/outreach-followups', salesToken)));
+  const [channel, manual, negotiated, autoReply] = await Promise.all(
+    [channelId, manualId, negotiatedId, autoReplyId].map(id => models.Customer.findById(id).lean()),
+  );
+  assert.equal(channel?.status, 'replied');
+  assert.equal(channel?.nextFollowUpAt, null);
+  assert.equal(manual?.status, 'replied');
+  assert.equal(manual?.nextFollowUpAt?.toISOString(), manualPlan.toISOString());
+  assert.equal(negotiated?.status, 'negotiating');
+  assert.equal(String(negotiated?.ownerId), salesId);
+  assert.equal(autoReply?.status, 'lost');
+  assert.equal(await models.CustomerEvent.countDocuments({ projectId, customerId: autoReplyId, toStatus: 'lost' }), 1);
+});
+
+test('P0-2 a concurrent quote and owner handoff invalidate a stale lost decision', async () => {
+  const { id } = await request('POST', '/customers', salesToken, {
+    name: 'Fictional handoff buyer', email: `p0-race-${suffix}@example.test`,
+  }, 201);
+  await models.Customer.updateOne({ _id: id }, { $set: {
+    status: 'contacted', outreachStep: 3,
+    outreachLastAt: new Date(Date.now() - 15 * 86_400_000), nextFollowUpAt: new Date(Date.now() - 86_400_000),
+  } });
+
+  const updateOne = models.Customer.updateOne.bind(models.Customer);
+  let interleaved = false;
+  const race = mock.method(models.Customer, 'updateOne', async (...args: Parameters<typeof updateOne>) => {
+    const [filter, change] = args;
+    if (String(filter?._id) === id && (change as { $set?: { status?: string } })?.$set?.status === 'lost') {
+      interleaved = true;
+      await request('POST', `/customers/${id}/quotations`, salesToken, {
+        title: 'Fictional concurrent quote', currency: 'USD', markCustomerAsQuoting: true,
+        items: [{ productName: 'Fixture SKU', quantity: 10, unitPrice: 2 }],
+      }, 201);
+      await request('POST', `/customers/${id}/handoff`, adminToken, { ownerId: otherId }, 200);
+    }
+    return updateOne(...args);
+  });
+  try {
+    await request('GET', '/mail/outreach-followups', salesToken);
+  } finally {
+    race.mock.restore();
+  }
+  assert.ok(interleaved);
+  const final = await models.Customer.findById(id).lean();
+  assert.equal(final?.status, 'quoting');
+  assert.equal(String(final?.ownerId), otherId);
+  assert.equal(await models.CustomerEvent.countDocuments({ projectId, customerId: id, toStatus: 'lost' }), 0);
+});
+
 test('开发信序列：第 2/3 封按上一封的 Message-ID 接入同一线程，并保留 outreachStep', async () => {
   const sequenceCustomer = await models.Customer.create({
     projectId, ownerId: salesId, name: `Thread Sequence ${suffix}`, email: `thread.sequence.${suffix}@example.com`,

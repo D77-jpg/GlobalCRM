@@ -45,7 +45,7 @@ import {
 } from './agent/outreach-quality';
 import {
   cancelPendingOutreachLetters,
-  hasInboundReplySince,
+  hasOutreachReplySince,
   syncOutreachFollowUps,
 } from './outreach-followup.service';
 import { resolveProjectSalesProfile, type OutreachStep } from './project-profile';
@@ -1279,7 +1279,7 @@ export async function reconcileOutreachEnrollmentsForCampaign(
         continue;
       }
       // Re-verify contactability before resuming or replacing any draft.
-      if (await hasInboundReplySince(config.projectId, customer._id, customer.outreachLastAt ?? customer.createdAt)) {
+      if (await hasOutreachReplySince(config.projectId, customer._id, customer.outreachLastAt ?? customer.createdAt)) {
         skip('客户已回复，不再自动跟进');
         continue;
       }
@@ -1453,7 +1453,7 @@ export async function reconcileOutreachEnrollmentsForCampaign(
         keptCancelled += 1;
         continue;
       }
-      const replied = await hasInboundReplySince(config.projectId, customer._id, customer.outreachLastAt ?? customer.createdAt);
+      const replied = await hasOutreachReplySince(config.projectId, customer._id, customer.outreachLastAt ?? customer.createdAt);
       if (replied) {
         keptCancelled += 1;
         continue;
@@ -2726,7 +2726,7 @@ async function supersedeUnverifiedDraftAndRequeue(
     return { queued: false, skippedReason: '客户已不在可开发状态' };
   }
   const replied = Boolean(customer.outreachRepliedAt)
-    || await hasInboundReplySince(config.projectId, customer._id, customer.outreachLastAt);
+    || await hasOutreachReplySince(config.projectId, customer._id, customer.outreachLastAt);
   if (replied) return { queued: false, skippedReason: '客户已回复' };
   if (await hasProtectedCustomerMail(String(customer._id), String(config.projectId))) {
     return { queued: false, skippedReason: '客户存在退订或退信记录' };
@@ -4294,7 +4294,7 @@ async function processEnrollment(
     return { sent: false };
   }
   const replied = Boolean(customer.outreachRepliedAt)
-    || await hasInboundReplySince(config.projectId, customer._id, customer.outreachLastAt);
+    || await hasOutreachReplySince(config.projectId, customer._id, customer.outreachLastAt);
   if (replied) {
     await cancelPendingOutreachLetters(config.projectId, customer._id);
   }
