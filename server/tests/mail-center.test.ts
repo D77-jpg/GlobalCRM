@@ -1339,3 +1339,29 @@ test('跟进草稿：按上一封生成第 2 封，不带签名；没发过信�
   });
   await request('POST', '/letters/follow-up-draft', salesToken, { customerId: String(bare._id) }, 400, '');
 });
+
+test('P0-3 mail threads enforce mailbox privacy for each message', async () => {
+  const thread = `p0-private-thread-${suffix}`;
+  const payload = { projectId, customerId, threadId: thread, from: 'fictional-thread@example.test', sentAt: new Date() };
+  const shared = await mailModels.MailMessage.create({ ...payload, dedupKey: `${thread}-shared`, visibility: 'project_shared' });
+  const mine = await mailModels.MailMessage.create({ ...payload, dedupKey: `${thread}-mine`, mailboxUserId: salesId });
+  const other = await mailModels.MailMessage.create({ ...payload, dedupKey: `${thread}-other`, mailboxUserId: otherId });
+  await mailModels.MailMessage.create({ ...payload, dedupKey: `${thread}-deleted`, mailboxUserId: salesId, deleted: true });
+  const draft = await request('POST', '/letters', salesToken, {
+    customerId, subject: 'Fictional related letter', content: '<p>Fictional reply</p>',
+    scheduledAt: new Date(Date.now() + 3600000).toISOString(), requestKey: randomUUID(),
+  }, 201);
+  await models.DevelopmentLetter.updateOne({ _id: draft.letter.id }, { $set: { threadId: thread } });
+  const received = (await request('GET', `/mail/${mine.id}`, salesToken)).thread;
+  const outgoing = (await request('GET', `/mail/${draft.letter.id}?direction=outbound`, salesToken)).thread;
+  const adminView = (await request('GET', `/mail/${shared.id}`, adminToken)).thread;
+  const inboundIds = (items: { id: string; direction: string }[]) =>
+    items.filter(item => item.direction === 'inbound').map(item => item.id).sort();
+  assert.deepEqual(inboundIds(received), [mine.id, shared.id].sort());
+  assert.deepEqual(inboundIds(outgoing), [mine.id, shared.id].sort());
+  assert.deepEqual(inboundIds(adminView), [shared.id]);
+  await request('GET', `/mail/${other.id}`, salesToken, undefined, 404);
+  await request('POST', `/mail/${other.id}/read`, salesToken, { read: true }, 404);
+  await request('POST', `/mail/${mine.id}/read`, salesToken, { read: true });
+  assert.equal((await request('GET', `/mail/${mine.id}`, salesToken)).mail.read, true);
+});

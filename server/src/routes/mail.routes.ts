@@ -26,7 +26,7 @@ import { getMailAccount } from '../services/mail-account.service';
 import { buildMailCustomerPlan, importMailCustomers } from '../services/mail-customer-import.service';
 import { listOutreachFollowUps } from '../services/outreach-followup.service';
 
-import {inboundAgentScope} from '../services/agent/mail-access';
+import { inboundAgentScope, privateMailScope } from '../services/agent/mail-access';
 import { translateLetter } from '../services/agent/translation.service';
 import { retryConfirmedUndeliveredOutreachLetter } from '../services/outreach-automation.service';
 const router = Router();
@@ -54,8 +54,10 @@ async function withCustomerNames<T extends { customerId?: unknown; prospectId?: 
     prospectName: i.prospectId ? prospectNames.get(String(i.prospectId)) : undefined,
   }));
 }
-async function inbound(id: string, actor: AuthUser) {
-  const doc = await MailMessage.findOne({ deleted: { $ne: true }, _id: id, ...await inboundAgentScope(actor) });
+async function inbound(id: string, actor: AuthUser, includeAttachmentKeys = false) {
+  const query = MailMessage.findOne({ deleted: { $ne: true }, _id: id, ...await inboundAgentScope(actor) });
+  if (includeAttachmentKeys) query.select('+attachments.filename');
+  const doc = await query;
   if (!doc) throw ApiError.notFound('邮件不存在或无权访问');
   return doc;
 }
@@ -160,7 +162,7 @@ router.get('/:id', validate({ params, query: z.object({ direction: z.enum(['inbo
   // Filter every thread member again, including customer identity, not only the root.
   const filter = { ...scope, customerId: doc.customerId || null, threadId };
   const [received, sent] = await Promise.all([
-    MailMessage.find(filter).sort({ sentAt: 1 }).limit(200),
+    MailMessage.find({ ...filter, ...privateMailScope(req.user!), deleted: { $ne: true } }).sort({ sentAt: 1 }).limit(200),
     DevelopmentLetter.find({ ...filter, status: { $ne: 'draft' } }).sort({ createdAt: 1 }).limit(200),
   ]);
   const mail = isOut ? outgoingDto(doc as InstanceType<typeof DevelopmentLetter>) : incomingDto(doc as InstanceType<typeof MailMessage>, req.user!);
@@ -195,9 +197,11 @@ router.post('/:id/translate', validate({
 }));
 
 router.post('/:id/read', validate({ params, body: z.object({ read: z.boolean() }) }), asyncHandler(async (req, res) => {
-  await inbound(req.params.id, req.user!);
   const change = req.body.read ? { $addToSet: { readBy: req.user!.id } } : { $pull: { readBy: req.user!.id } };
-  await MailMessage.updateOne({ _id: req.params.id, ...await customerRefScope(req.user) }, change);
+  const result = await MailMessage.updateOne({
+    _id: req.params.id, deleted: { $ne: true }, ...await inboundAgentScope(req.user!),
+  }, change);
+  if (!result.matchedCount) throw ApiError.notFound('邮件不存在或无权访问');
   sendSuccess(res, { read: req.body.read });
 }));
 router.post('/:id/link', validate({ params, body: z.object({ customerId: idSchema }) }), asyncHandler(async (req, res) => {
@@ -252,9 +256,7 @@ router.post('/:id/resolve', validate({ params, body: z.object({ outcome: z.enum(
   sendSuccess(res, { ...outgoingDto(doc), ...(autoFollowUp ? { autoFollowUp } : {}) });
 }));
 router.get('/:id/attachments/:attachmentId', validate({ params: params.extend({ attachmentId: idSchema }) }), asyncHandler(async (req, res) => {
-  await inbound(req.params.id, req.user!);
-  const doc = await MailMessage.findOne({ _id: req.params.id, ...await customerRefScope(req.user) }).select('+attachments.filename');
-  if (!doc) throw ApiError.notFound('邮件不存在或无权访问');
+  const doc = await inbound(req.params.id, req.user!, true);
   const att = doc?.attachments.id(new Types.ObjectId(req.params.attachmentId));
   if (!att?.filename || att.blocked || path.basename(att.filename) !== att.filename) throw ApiError.notFound('附件不存在或被安全策略拦截');
   let buffer: Buffer;
