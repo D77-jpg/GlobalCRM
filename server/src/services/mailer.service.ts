@@ -36,6 +36,8 @@ export interface SendMailPayload {
   from?: string;
   to: string;
   toName?: string;
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   html: string;
   text?: string;
@@ -64,6 +66,7 @@ export interface SendMailResult {
   uncertain?: boolean;
   /** SMTP permanently rejected the recipient; safe to add to suppression. */
   hardBounce?: boolean;
+  partialDelivery?: { accepted: number; rejected: number };
 }
 
 const transporters = new Map<string, Transporter>();
@@ -115,7 +118,7 @@ async function sendViaMock(payload: SendMailPayload): Promise<SendMailResult> {
   // 模拟网络往返，让前端的 loading 状态可感知
   await sleep(300);
 
-  logger.info(`[mock] 模拟发送开发信 -> ${payload.to} | 主题: ${payload.subject}`);
+  logger.info('[mock] 模拟发送开发信');
 
   return {
     accepted: true,
@@ -142,6 +145,8 @@ async function sendViaSmtp(payload: SendMailPayload, config: ProjectMailConfig):
       // 发件身份由服务端可信配置决定，绝不接受客户端或任务记录伪造 From。
       from: config.mailFrom,
       to: payload.toName ? { name: payload.toName, address: payload.to } : payload.to,
+      cc: payload.cc,
+      bcc: payload.bcc,
       subject: payload.subject,
       html: payload.html,
       text: payload.text || undefined,
@@ -152,26 +157,29 @@ async function sendViaSmtp(payload: SendMailPayload, config: ProjectMailConfig):
       ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
     });
 
-    logger.info(`[smtp] 开发信发送成功 -> ${payload.to} | messageId=${info.messageId}`);
+    const accepted = info.accepted?.length ?? 0;
+    const rejected = info.rejected?.length ?? 0;
+    logger.info('[smtp] 邮件投递结果', { accepted, rejected });
     return {
-      accepted: (info.accepted?.length ?? 0) > 0,
+      accepted: accepted > 0,
       channel: 'smtp',
       messageId: info.messageId,
       durationMs: Date.now() - started,
+      ...(accepted && rejected ? { partialDelivery: { accepted, rejected } } : {}),
     };
   } catch (error) {
     const message = mailError(error, 'SMTP');
     const detail = error as { code?: string; command?: string; responseCode?: number };
     const rejected = Boolean(detail.responseCode && detail.responseCode >= 400);
     const beforeData = ['CONN', 'AUTH', 'MAIL FROM', 'RCPT TO'].includes(detail.command ?? '') || ['EDNS', 'ECONNREFUSED', 'ENOTFOUND', 'EAUTH'].includes(detail.code ?? '');
-    logger.error(`[smtp] 开发信发送失败 -> ${payload.to}`, message);
+    logger.error('[smtp] 邮件投递失败', { responseCode: detail.responseCode });
     return {
       accepted: false,
       channel: 'smtp',
       error: message,
       retryable: rejected ? detail.responseCode! < 500 : beforeData && detail.code !== 'EAUTH',
       uncertain: !rejected && !beforeData,
-      hardBounce: Boolean(rejected && detail.responseCode! >= 500 && (detail.command === 'RCPT TO' || detail.command === 'MAIL FROM')),
+      hardBounce: Boolean(!payload.cc?.length && !payload.bcc?.length && rejected && detail.responseCode! >= 500 && (detail.command === 'RCPT TO' || detail.command === 'MAIL FROM')),
       durationMs: Date.now() - started,
     };
   }

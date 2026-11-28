@@ -290,6 +290,7 @@ test('39 real Nodemailer SMTP protocol preserves headers and classifies 450/550'
   const interruptedId = await scheduled();
   await due(interruptedId);
   let rejection = 0; let data = ''; let deliveries = 0;
+  const envelope: string[] = [];
   const sockets = new Set<net.Socket>();
   const smtpServer = net.createServer(socket => {
     sockets.add(socket); socket.on('close', () => sockets.delete(socket)); socket.write('220 fixture ESMTP\r\n');
@@ -301,7 +302,10 @@ test('39 real Nodemailer SMTP protocol preserves headers and classifies 450/550'
         if (inData) { if (line === '.') { deliveries++; inData = false; socket.write('250 accepted\r\n'); } else data += line + '\r\n'; continue; }
         if (/^EHLO/i.test(line)) socket.write('250-fixture\r\n250 AUTH PLAIN\r\n');
         else if (/^AUTH/i.test(line)) socket.write('235 authenticated\r\n');
-        else if (/^RCPT/i.test(line) && rejection) socket.write(`${rejection} rejected\r\n`);
+        else if (/^RCPT/i.test(line)) {
+          envelope.push(line);
+          socket.write(rejection || line.includes('reject-copy@example.test') ? `${rejection || 550} rejected\r\n` : '250 accepted\r\n');
+        }
         else if (/^DATA/i.test(line)) { inData = true; socket.write('354 send data\r\n'); }
         else if (/^QUIT/i.test(line)) socket.end('221 goodbye\r\n');
         else socket.write('250 ok\r\n');
@@ -345,6 +349,19 @@ test('39 real Nodemailer SMTP protocol preserves headers and classifies 450/550'
     assert.equal(recovered?.attempts, 1);
     await request('POST', `/letters/${interruptedId}/resend`, salesToken, {}, 409);
     assert.equal(deliveries, 2);
+
+    data = ''; envelope.length = 0;
+    const partial = await mailer.sendMail({ ...payload,
+      cc: ['keep-copy@example.test', 'reject-copy@example.test'], bcc: ['hidden-copy@example.test'],
+    });
+    assert.deepEqual(partial.partialDelivery, { accepted: 3, rejected: 1 });
+    assert.equal(partial.accepted, true);
+    assert.equal(partial.retryable, undefined);
+    assert.equal(deliveries, 3);
+    assert.deepEqual(envelope.sort(), ['fixture@example.com', 'keep-copy@example.test', 'reject-copy@example.test', 'hidden-copy@example.test']
+      .map(address => `RCPT TO:<${address}>`).sort());
+    assert.match(data, /^Cc: .*keep-copy@example\.test/im);
+    assert.doesNotMatch(data, /^Bcc:|hidden-copy@example\.test/im);
   } finally {
     mailer.closeMailer(); for (const socket of sockets) socket.destroy();
     await new Promise<void>(r => smtpServer.close(() => r()));
@@ -1483,4 +1500,72 @@ test('P0-3 real IMAP Sent sync keeps a separate cursor and private, deduplicated
     for (const socket of sockets) socket.destroy();
     await new Promise<void>(resolve => protocol.close(() => resolve()));
   }
+});
+
+test('P0-3 group reply keeps the reviewed envelope through a draft and schedule, checks suppression and stops on partial delivery', async () => {
+  const customerAddress = `group-${suffix}@example.test`;
+  const { id: groupCustomer } = await request('POST', '/customers', salesToken, { name: 'Group fixture customer', email: customerAddress }, 201);
+  const source = mime(`group-${suffix}`, customerAddress, { subject: 'Fictional group RFQ' }).toString()
+    .replace('To: sales@example.com', `To: ${personalMailbox}, another-buyer@example.test`)
+    .replace('Cc: copy@example.com', 'Cc: copy@example.test\r\nBcc: inbound-hidden@example.test');
+  const parent = await sync.importMail(Buffer.from(source), 'group-reply', projectId, {
+    mailAccountId: personalMailAccountId, userId: salesId, address: personalMailbox,
+  });
+  assert.equal(String(parent.customerId), groupCustomer);
+  const baseBody = { customerId: groupCustomer, subject: 'Re: Fictional group RFQ', content: '<p>Fictional reply</p>', markAsDeveloped: false };
+  const cc = ['another-buyer@example.test', 'copy@example.test'];
+  const bcc = ['outgoing-hidden@example.test'];
+  const requestKey = randomUUID();
+  const input = { ...baseBody, replyToId: parent.id, requestKey, saveAsDraft: true, cc: [...cc, personalMailbox, cc[0]], bcc: [...bcc, cc[0], customerAddress] };
+  await request('POST', '/letters', salesToken, { ...baseBody, cc }, 400);
+  await request('POST', `/mail/${parent.id}/reply`, adminToken, { ...baseBody, cc }, 404);
+  const draft = await request('POST', '/letters', salesToken, input, 201);
+  const id = draft.letter.id;
+  assert.deepEqual(draft.letter.cc, cc);
+  assert.deepEqual(draft.letter.bcc, bcc);
+  assert.equal((await request('POST', '/letters', salesToken, input, 201)).letter.id, id);
+  await request('POST', '/letters', salesToken, { ...input, bcc: ['different@example.test'] }, 409);
+  assert.deepEqual((await request('GET', `/letters/${id}`, salesToken)).bcc, bcc);
+  assert.equal((await request('GET', `/letters/${id}`, adminToken)).bcc, undefined);
+  await request('POST', `/letters/${id}/resend`, adminToken, { saveAsDraft: true, bcc: [] }, 404);
+  const list = await request('GET', `/letters?customerId=${groupCustomer}`, salesToken);
+  assert.equal(list.items.find((row: { id: string }) => row.id === id)?.bcc, undefined);
+  await request('POST', `/letters/${id}/review`, salesToken, { decision: 'approve' });
+  await request('POST', `/letters/${id}/resend`, salesToken, { bcc: [] }, 409);
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString();
+  const result = await request('POST', `/letters/${id}/resend`, salesToken, { scheduledAt }, 201);
+  assert.equal(result.letter.id, id);
+  assert.equal(result.letter.status, 'scheduled');
+  assert.deepEqual(result.letter.bcc, bcc);
+  const { suppressEmail } = await import('../src/services/mail-compliance.service');
+  await suppressEmail({ projectId, email: bcc[0], reason: 'unsubscribe', source: 'admin' });
+  await due(id);
+  await queue.processMailJob(id, async () => { assert.fail('suppressed envelope entered SMTP'); });
+  assert.equal((await models.DevelopmentLetter.findById(id))?.status, 'cancelled');
+
+  const retried = await request('POST', `/letters/${id}/resend`, salesToken, { bcc: [], scheduledAt }, 201);
+  const retryId = retried.letter.id;
+  await due(retryId);
+  const temporaryMessageIds: string[] = [];
+  await queue.processMailJob(retryId, async payload => {
+    temporaryMessageIds.push(payload.messageId!);
+    assert.deepEqual(payload.cc, cc);
+    return { accepted: false, channel: 'mock', retryable: true, durationMs: 0 };
+  });
+  assert.equal((await models.DevelopmentLetter.findById(retryId))?.status, 'retrying');
+  await due(retryId);
+  await queue.processMailJob(retryId, async payload => {
+    assert.equal(payload.messageId, temporaryMessageIds[0]);
+    assert.equal(payload.to, customerAddress);
+    assert.equal(payload.inReplyTo, parent.messageId);
+    assert.deepEqual(payload.cc, cc);
+    assert.deepEqual(payload.bcc ?? [], []);
+    return { accepted: true, channel: 'smtp', durationMs: 0, partialDelivery: { accepted: 2, rejected: 1 } };
+  });
+  await queue.processMailJob(retryId, async () => { assert.fail('accepted recipients would receive a duplicate'); });
+  const detail = await request('GET', `/mail/${retryId}?direction=outbound`, salesToken);
+  assert.deepEqual(detail.mail.partialDelivery, { accepted: 2, rejected: 1 });
+  assert.equal(detail.mail.threadId, parent.threadId);
+  assert.equal(detail.mail.status, 'sent');
+  await request('POST', `/letters/${retryId}/resend`, salesToken, {}, 409);
 });

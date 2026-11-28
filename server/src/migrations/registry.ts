@@ -7,6 +7,7 @@ import { outreachCompleteIndexesMigration } from './016-outreach-complete-indexe
 import { workbenchUpgradeIndexesMigration } from './017-workbench-upgrade-indexes';
 import { omnichannelInboxIndexesMigration } from './018-omnichannel-inbox-indexes';
 import { personalSentMailMigration } from './019-personal-sent-mail';
+import { groupReplyMigration } from './020-group-mail-reply';
 import {globalSiteWebhookMigration} from './010-globalsite-webhooks';
 import {globalSiteInquiryMigration} from './009-globalsite-inquiries';
 import { defaultOrganizationMigration } from './001-default-organization';
@@ -40,4 +41,5 @@ export const migrations: Migration[] = [
   workbenchUpgradeIndexesMigration,
   omnichannelInboxIndexesMigration,
   personalSentMailMigration,
+  groupReplyMigration,
 ];

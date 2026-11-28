@@ -97,12 +97,12 @@ async function organizationForProject(projectId?: string): Promise<Types.ObjectI
   return project?.organizationId as Types.ObjectId | undefined;
 }
 
-export async function isEmailSuppressed(projectId: string, email: string): Promise<EmailSuppressionDocumentLike | null> {
-  const normalized = email.trim().toLowerCase();
-  if (!normalized) return null;
+export async function isEmailSuppressed(projectId: string, email: string | string[]): Promise<EmailSuppressionDocumentLike | null> {
+  const normalized = (Array.isArray(email) ? email : [email]).map(value => value.trim().toLowerCase()).filter(Boolean);
+  if (!normalized.length) return null;
   const organizationId = await organizationForProject(projectId);
   return EmailSuppression.findOne({
-    email: normalized,
+    email: { $in: normalized },
     ...(organizationId ? { organizationId } : { organizationId: { $exists: false } }),
     $or: [{ scopeKey: scopeKey(projectId) }, { scopeKey: GLOBAL_SCOPE }],
   }).lean() as Promise<EmailSuppressionDocumentLike | null>;

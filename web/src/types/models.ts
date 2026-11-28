@@ -516,6 +516,10 @@ export interface DevelopmentLetter {
   customer?: LetterCustomerSummary;
   recipientName: string;
   recipientEmail: string;
+  cc?: string[];
+  bcc?: string[];
+  replyToMailId?: string;
+  partialDelivery?: { accepted: number; rejected: number };
   subject: string;
   /** 占位符已替换的 HTML 正文 */
   content: string;
@@ -578,6 +582,8 @@ export interface SendLetterPayload {
   scheduledAt?: string;
   requestKey?: string;
   replyToId?: string;
+  cc?: string[];
+  bcc?: string[];
   customerId?: string;
   subject: string;
   /** 富文本 HTML，可含 {{placeholder}} */
@@ -592,6 +598,8 @@ export interface SendLetterPayload {
 }
 
 export interface ResendLetterPayload {
+  cc?: string[];
+  bcc?: string[];
   saveAsDraft?: boolean;
   scheduledAt?: string;
   requestKey?: string;

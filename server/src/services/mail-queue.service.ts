@@ -3,6 +3,7 @@ import {recordAgentSendReceipt} from './agent/automation.service';
 import { randomUUID } from 'node:crypto';
 import { domainToASCII } from 'node:url';
 import { AgentTask } from '../models/AgentTask';
+import { MailMessage } from '../models/MailMessage';
 import { createFollowUp } from './followup.service';
 import { DevelopmentLetter, Customer, User, Project, OutreachAutomationConfig, OutreachAutomationEnrollment, type DevelopmentLetterDocument } from '../models';
 import env from '../config/env';
@@ -128,7 +129,7 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
     $set: { status: 'sending', claimedAt: new Date() },
     $inc: { attempts: 1 },
     $push: { history: { at: new Date(), status: 'sending' } },
-  }, { new: true, sort: { nextAttemptAt: 1 } }).select('+deliveryContent');
+  }, { new: true, sort: { nextAttemptAt: 1 } }).select('+deliveryContent +bcc');
   if (!job) return;
 
   // A reassignment/disabled user/deleted customer must also revoke pending sends.
@@ -167,7 +168,20 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
   if((job.agentOutreachId||job.agentTaskId)&&await hasProtectedCustomerMail(String(job.customerId),String(job.projectId))){
     await DevelopmentLetter.updateOne({_id:job._id,status:'sending'},{$set:{status:'cancelled',cancelOrigin:'rule_stop',error:'检测到停止营销联系记录，已阻止投递'},$push:{history:{at:new Date(),status:'cancelled'}}});return;
   }
-  const suppression = await isEmailSuppressed(String(job.projectId), job.recipientEmail);
+  const isGroupReply = Boolean(job.cc?.length || job.bcc?.length);
+  const parent = isGroupReply && job.replyToMailId ? await MailMessage.exists({
+    _id: job.replyToMailId, projectId: job.projectId, customerId: job.customerId, from: job.recipientEmail,
+    ...(user.organizationId ? { organizationId: user.organizationId } : {}),
+    mailboxUserId: { $in: [user._id, null] }, deleted: { $ne: true },
+  }) : null;
+  if (isGroupReply && (!parent || job.mailKind !== 'inbound_reply' || job.automationCampaignId || job.agentTaskId || job.outreachStep)) {
+    await DevelopmentLetter.updateOne({ _id: job._id, status: 'sending' }, {
+      $set: { status: 'cancelled', cancelOrigin: 'permission', error: '原邮件或群组回复权限已变化，任务已取消' },
+      $push: { history: { at: new Date(), status: 'cancelled' } },
+    });
+    return;
+  }
+  const suppression = await isEmailSuppressed(String(job.projectId), [job.recipientEmail, ...(job.cc ?? []), ...(job.bcc ?? [])]);
   if (suppression) {
     await DevelopmentLetter.updateOne({ _id: job._id, status: 'sending' }, {
       $set: { status: 'cancelled', cancelOrigin: 'rule_stop', error: `收件人已进入不再发送名单（${suppression.reason}），已阻止投递` },
@@ -241,6 +255,7 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
         : attachments;
       result = await deliver({ projectId: String(job.projectId), mailAccountId: accountId, senderUserId, from: job.senderAddress,
         to: job.recipientEmail, toName: job.recipientName, subject: deliverySubject,
+        ...(isGroupReply ? { cc: job.cc, bcc: job.bcc } : {}),
         html: inlined.html, text: withUnsubscribe.text, messageId: job.messageId,
         inReplyTo: job.inReplyTo, references: job.references,
         ...(deliveryAttachments.length ? { attachments: deliveryAttachments } : {}),
@@ -272,6 +287,7 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
   await DevelopmentLetter.updateOne({ _id: job._id, status: 'sending' }, {
     $set: { status, channel: result.channel, sentAt: result.accepted ? at : undefined,
       ...(result.hardBounce ? { hardBouncedAt: at } : {}),
+      ...(result.partialDelivery ? { partialDelivery: result.partialDelivery } : {}),
       error: result.accepted ? '' : result.error || 'SMTP 发送失败',
       needsReview: Boolean(result.uncertain), effectsPending: result.accepted,
       'tracking.enabled': result.accepted && deliveredTracking,

@@ -112,6 +112,10 @@ export interface LetterDto {
   customer?: LetterCustomerSummary;
   recipientName: string;
   recipientEmail: string;
+  cc?: string[];
+  bcc?: string[];
+  replyToMailId?: string;
+  partialDelivery?: IDevelopmentLetter['partialDelivery'];
   subject: string;
   content: string;
   contentText: string;
@@ -346,8 +350,42 @@ function toCustomerSummary(value: unknown): LetterCustomerSummary | undefined {
 }
 
 /** 审核指纹：主题 + 纯文本正文，二者任一变化审核即失效。 */
-function reviewContentHash(subject: string, contentText: string): string {
-  return createHash('sha256').update(JSON.stringify([subject, contentText])).digest('hex');
+function reviewContentHash(subject: string, contentText: string, recipientEmail?: string, copies?: CopyRecipients): string {
+  const envelope = copies?.cc.length || copies?.bcc.length ? [recipientEmail, copies.cc, copies.bcc] : [];
+  return createHash('sha256').update(JSON.stringify([subject, contentText, ...envelope])).digest('hex');
+}
+
+interface CopyRecipients { cc: string[]; bcc: string[] }
+
+function copyRecipients(to: string, cc?: string[], bcc?: string[], mailbox?: string): CopyRecipients {
+  const seen = new Set([to, mailbox].filter(Boolean).map(value => value!.trim().toLowerCase()));
+  const unique = (items: string[] = []) => items.map(value => value.trim().toLowerCase()).filter(value => {
+    if (seen.has(value)) return false;
+    seen.add(value);
+    return true;
+  });
+  return { cc: unique(cc), bcc: unique(bcc) };
+}
+
+function hasCopies(recipients: { cc?: string[]; bcc?: string[] }): boolean {
+  return Boolean(recipients.cc?.length || recipients.bcc?.length);
+}
+
+function sameCopies(letter: IDevelopmentLetter, copies: CopyRecipients): boolean {
+  return JSON.stringify([letter.cc ?? [], letter.bcc ?? []]) === JSON.stringify([copies.cc, copies.bcc]);
+}
+
+async function editedReplyCopies(letter: IDevelopmentLetter, input: { recipientEmail?: string; cc?: string[]; bcc?: string[] }, actor?: AuthUser) {
+  const to = input.recipientEmail ?? letter.recipientEmail;
+  if (!hasCopies(letter) && !hasCopies(input)) return copyRecipients(to);
+  if (!actor || String(letter.sentBy) !== actor.id) throw ApiError.notFound('邮件不存在或无权编辑');
+  if (letter.mailKind !== 'inbound_reply' || !letter.replyToMailId || letter.agentTaskId || letter.automationCampaignId || letter.outreachStep) {
+    throw ApiError.badRequest('抄送与密送仅用于人工回复客户来信');
+  }
+  const parent = await MailMessage.findOne({ _id: letter.replyToMailId, projectId: letter.projectId, customerId: letter.customerId, deleted: { $ne: true } });
+  if (!parent || (parent.mailboxUserId && String(parent.mailboxUserId) !== actor.id)) throw ApiError.notFound('原邮件不存在或无权回复');
+  if (parent.from !== to) throw ApiError.badRequest('群组回复的主收件人为原邮件发件人');
+  return copyRecipients(to, input.cc ?? letter.cc, input.bcc ?? letter.bcc, parent.mailboxAddress ?? undefined);
 }
 
 /**
@@ -376,7 +414,7 @@ function toReviewSummary(value: unknown): LetterReviewSummary | undefined {
  * 把 Mongo 文档（lean 或 hydrated 均可）转换成对外 DTO。
  * customerId 可能是 ObjectId，也可能是 populate 后的对象，两种都要兼容。
  */
-function toLetterDto(doc: Record<string, unknown>): LetterDto {
+function toLetterDto(doc: Record<string, unknown>, actorId?: string): LetterDto {
   const rawCustomerId = doc.customerId;
   const summary = toCustomerSummary(rawCustomerId);
   const customerId = summary?.id ?? String(rawCustomerId ?? '');
@@ -395,6 +433,12 @@ function toLetterDto(doc: Record<string, unknown>): LetterDto {
     ...(summary ? { customer: summary } : {}),
     recipientName: String(doc.recipientName ?? ''),
     recipientEmail: String(doc.recipientEmail ?? ''),
+    ...(Array.isArray(doc.cc) && doc.cc.length ? { cc: doc.cc as string[] } : {}),
+    ...(actorId && String(doc.sentBy) === actorId && doc.replyToMailId ? {
+      replyToMailId: String(doc.replyToMailId),
+      ...(Array.isArray(doc.bcc) && doc.bcc.length ? { bcc: doc.bcc as string[] } : {}),
+    } : {}),
+    ...(doc.partialDelivery ? { partialDelivery: doc.partialDelivery as IDevelopmentLetter['partialDelivery'] } : {}),
     knowledgeReview,
     ...(sendBlocker ? { sendBlocker } : {}),
     knowledgeRechecks:doc.knowledgeRechecks as Record<string,unknown>[]|undefined,
@@ -472,14 +516,14 @@ export async function listLetters(
 
 export async function getLetter(id: string, actor?: AuthUser): Promise<LetterDto> {
   if (!Types.ObjectId.isValid(id)) throw ApiError.badRequest('开发信 ID 格式不正确');
-  const doc = await DevelopmentLetter.findOne({ _id: id, ...projectScope(actor) }).populate('customerId', 'name company email status ownerId projectId');
+  const doc = await DevelopmentLetter.findOne({ _id: id, ...projectScope(actor) }).select('+bcc').populate('customerId', 'name company email status ownerId projectId');
   if (!doc) throw ApiError.notFound(`开发信不存在或已被删除（id=${id}）`);
 
   // 业务员只能查看自己名下客户的开发信（客户已删时 populated 为 null，同样拒绝）
   const customer = doc.customerId as unknown as { ownerId?: unknown } | null;
   assertCustomerAccess(actor, customer?.ownerId, doc.projectId);
 
-  const result=toLetterDto(doc.toObject({virtuals:false,depopulate:false}) as unknown as Record<string,unknown>);
+  const result=toLetterDto(doc.toObject({virtuals:false,depopulate:false}) as unknown as Record<string,unknown>,actor?.id);
   if(result.knowledgeReview&&actor){result.knowledgeFreshness=await knowledgeFreshness(result.knowledgeReview,actor);const visible=await redactPrivateReview(result.knowledgeReview,actor);const allowed=new Set(visible.sources.map(s=>s.sourceId));result.knowledgeFreshness.changed=result.knowledgeFreshness.changed.map(c=>c.sourceId.startsWith('knowledge:')&&!allowed.has(c.sourceId)?{...c,title:'受限历史依据'}:c);if(visible.sources.length!==result.knowledgeReview.sources.length)result.knowledgeRechecks=undefined;result.knowledgeReview=visible;result.reviewBodyChanged=draftHash(result.contentText)!==result.knowledgeReview.bodyHash;}
   // 草稿可能由另一位业务员生成（模板里带旧签名），当前发件人渲染后会与审核指纹不同。
   // 这里提前标记，前端直接显示“需重新审核”，不要等点发送才报错。
@@ -487,7 +531,7 @@ export async function getLetter(id: string, actor?: AuthUser): Promise<LetterDto
     try{
       const fullCustomer=await getCustomerByIdOrThrow(result.customerId,actor);
       const rendered=await renderLetter(fullCustomer,result.subject,result.template||result.content,result.recipientEmail,await signerNameFor(fullCustomer,actor?.id),{ mailKind: result.mailKind });
-      result.reviewStale=result.review.contentHash!==reviewContentHash(rendered.subject,rendered.text);
+      result.reviewStale=result.review.contentHash!==reviewContentHash(rendered.subject,rendered.text,rendered.recipientEmail,copyRecipients(rendered.recipientEmail,doc.cc,doc.bcc));
     }catch{result.reviewStale=false;}
   }
   return result;
@@ -548,6 +592,9 @@ async function persistAndSend(options: {
   scheduledAt?: Date;
   requestKey?: string;
   replyToId?: string;
+  replyToMailId?: Types.ObjectId;
+  cc?: string[];
+  bcc?: string[];
   threadId?: string;
   inReplyTo?: string;
   references?: string[];
@@ -555,7 +602,7 @@ async function persistAndSend(options: {
   agentTaskId?:Types.ObjectId;
   automationCampaignId?: Types.ObjectId;
   automationEnrollmentId?: Types.ObjectId;
-  automationDraftVersion?: Date;
+  draftVersion?: Date;
   knowledgeReview?:KnowledgeReview;
   knowledgeRechecks?:Record<string,unknown>[];
   agentDraftId?:Types.ObjectId;
@@ -629,8 +676,10 @@ async function persistAndSend(options: {
   let threadId: string = options.threadId || randomUUID();
   let inReplyTo = options.inReplyTo;
   let references: string[] = options.references || [];
+  let replyToMailId = options.replyToMailId;
+  let mailboxAddress: string | undefined;
   if (options.replyToId) {
-    const parent = await MailMessage.findOne({ _id: options.replyToId, customerId: customer._id, projectId: customer.projectId });
+    const parent = await MailMessage.findOne({ _id: options.replyToId, customerId: customer._id, projectId: customer.projectId, deleted: { $ne: true } });
     if (!parent) throw ApiError.notFound('邮件不存在或无权访问');
     if (parent.mailboxUserId && String(parent.mailboxUserId) !== userId) {
       throw ApiError.conflict('该邮件属于其他业务员的个人邮箱，不能以当前账号回复');
@@ -639,9 +688,17 @@ async function persistAndSend(options: {
     inReplyTo = parent.messageId || undefined;
     references = [...parent.references, ...(inReplyTo ? [inReplyTo] : [])].slice(-50);
     rendered.recipientEmail = parent.from;
+    replyToMailId = parent._id;
+    mailboxAddress = parent.mailboxAddress ?? undefined;
     const replySubject = saveAsDraft ? rendered.subject : parent.subject;
     rendered.subject = /^re:/i.test(replySubject) ? replySubject : 'Re: ' + replySubject;
   }
+  if (hasCopies(options) && (mailKind !== 'inbound_reply' || !replyToMailId || options.agentTaskId || options.automationCampaignId || options.outreachStep)) {
+    throw ApiError.badRequest('抄送与密送仅用于人工回复客户来信');
+  }
+  const copies = copyRecipients(rendered.recipientEmail, options.cc, options.bcc, mailboxAddress);
+  const envelope = hasCopies(copies) ? copies : {};
+  const replySource = replyToMailId ? { replyToMailId } : {};
 
   // 审核快照的 bodyHash 必须对应「实际落库的正文」，否则审核页会误报
   // 「主题或正文已修改，依据对应的是原生成版本」。签名/渲染都会改变正文，
@@ -670,6 +727,7 @@ async function persistAndSend(options: {
       customerId: customer._id,
       recipientName: rendered.recipientName,
       recipientEmail: rendered.recipientEmail,
+      ...envelope, ...replySource,
       subject: rendered.subject,
       senderAddress: sender.senderAddress,
       mailAccountId: sender.mailAccountId,
@@ -693,10 +751,10 @@ async function persistAndSend(options: {
           { projectId: customer.projectId, requestKey: options.requestKey },
           { $setOnInsert: payload },
           { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true },
-        );
+        ).select('+bcc');
       } catch (error) {
         if ((error as { code?: number }).code !== 11000) throw error;
-        draft = await DevelopmentLetter.findOne({ projectId: customer.projectId, requestKey: options.requestKey });
+        draft = await DevelopmentLetter.findOne({ projectId: customer.projectId, requestKey: options.requestKey }).select('+bcc');
       }
       if (!draft) throw ApiError.internal('开发信草稿保存失败');
       if (String(draft.customerId) !== String(customer._id)
@@ -704,6 +762,9 @@ async function persistAndSend(options: {
         || draft.contentText !== rendered.text
         || draft.template !== contentTemplate
         || draft.recipientEmail !== rendered.recipientEmail
+        || !sameCopies(draft, copies)
+        || (replyToMailId && String(draft.sentBy ?? '') !== userId)
+        || (hasCopies(copies) && String(draft.replyToMailId) !== String(replyToMailId))
         || draft.status !== 'draft') {
         throw ApiError.conflict('同一请求标识不能用于不同的开发信草稿');
       }
@@ -713,9 +774,9 @@ async function persistAndSend(options: {
     } else {
       draft = await DevelopmentLetter.create(payload);
     }
-    logger.info(`已保存开发信草稿 -> ${rendered.recipientEmail}`);
+    logger.info('已保存开发信草稿');
     return {
-      letter: toLetterDto(draft.toObject({ virtuals: false }) as unknown as Record<string, unknown>),
+      letter: toLetterDto(draft.toObject({ virtuals: false }) as unknown as Record<string, unknown>, userId),
       customer: customer.toJSON() as unknown as ICustomer & { id: string },
       channel: activeChannel,
       delivered: false,
@@ -723,12 +784,12 @@ async function persistAndSend(options: {
     };
   }
 
-  const suppression = await isEmailSuppressed(String(customer.projectId), rendered.recipientEmail);
+  const suppression = await isEmailSuppressed(String(customer.projectId), [rendered.recipientEmail, ...copies.cc, ...copies.bcc]);
   if (suppression) {
     throw ApiError.conflict(`该收件人已进入不再发送名单（${suppression.reason}），不能继续发送`);
   }
 
-  const requestKey = createHash('sha256').update(JSON.stringify([userId, options.requestKey || [customer.id, rendered, options.scheduledAt, Math.floor(Date.now() / 60000)]])).digest('hex');
+  const requestKey = createHash('sha256').update(JSON.stringify([userId, options.requestKey || [customer.id, rendered, options.scheduledAt, Math.floor(Date.now() / 60000), ...(hasCopies(copies) ? [copies] : [])]])).digest('hex');
   if (options.scheduledAt && options.scheduledAt.getTime() <= Date.now() && !await DevelopmentLetter.exists({ requestKey, projectId: customer.projectId })) throw ApiError.badRequest('定时时间必须晚于当前时间');
   const due = options.scheduledAt ?? new Date();
   let prepared: ReturnType<typeof prepareTrackedHtml> = { deliveryHtml: rendered.html };
@@ -754,7 +815,7 @@ async function persistAndSend(options: {
       projectId: customer.projectId,
       customerId: customer._id,
       status: 'draft',
-      ...(options.automationDraftVersion ? { updatedAt: options.automationDraftVersion } : {}),
+      ...(options.draftVersion ? { updatedAt: options.draftVersion } : {}),
     }, {
       $set: {
         ...(options.agentTaskId ? { agentTaskId: options.agentTaskId } : {}),
@@ -769,6 +830,7 @@ async function persistAndSend(options: {
         ...(organizationId ? { organizationId } : {}),
         recipientName: rendered.recipientName,
         recipientEmail: rendered.recipientEmail,
+        ...(replyToMailId ? { ...copies, ...replySource } : {}),
         subject: rendered.subject,
         senderAddress: sender.senderAddress,
         mailAccountId: sender.mailAccountId,
@@ -795,7 +857,7 @@ async function persistAndSend(options: {
       },
       $push: { history: historyEntry },
       $unset: { error: 1 },
-    }, { new: true, runValidators: true });
+    }, { new: true, runValidators: true }).select('+bcc');
     if (!letter) throw ApiError.conflict('草稿状态已变化，请刷新后重试');
   } else {
     try {
@@ -812,6 +874,7 @@ async function persistAndSend(options: {
         ...(organizationId ? { organizationId } : {}),
         projectId: customer.projectId, customerId: customer._id, recipientName: rendered.recipientName,
         recipientEmail: rendered.recipientEmail, subject: rendered.subject,
+        ...envelope, ...replySource,
         senderAddress: sender.senderAddress,
         mailAccountId: sender.mailAccountId,
         content: rendered.html, deliveryContent: prepared.deliveryHtml,
@@ -825,15 +888,19 @@ async function persistAndSend(options: {
         ...(options.attachmentIds?.length ? { attachmentIds: options.attachmentIds } : {}),
         ...(prepared.tracking ? { tracking: prepared.tracking } : {}),
         history: [{ at: new Date(), status: options.scheduledAt ? 'scheduled' : 'queued' }],
-      } }, { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true });
+      } }, { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }).select('+bcc');
     } catch (error) {
       if ((error as { code?: number }).code !== 11000) throw error;
-      letter = await DevelopmentLetter.findOne({ requestKey, projectId: customer.projectId });
+      letter = await DevelopmentLetter.findOne({ requestKey, projectId: customer.projectId }).select('+bcc');
     }
   }
   if (!letter) throw ApiError.internal('发送任务保存失败');
   if (String(letter.customerId) !== String(customer._id)) throw ApiError.conflict('请求标识已用于其他客户');
-  if (letter.subject !== rendered.subject || letter.content !== rendered.html || letter.recipientEmail !== rendered.recipientEmail || letter.template !== contentTemplate) throw ApiError.conflict('同一请求标识不能用于不同邮件内容，请重新打开编辑器');
+  if (letter.subject !== rendered.subject || letter.content !== rendered.html || letter.recipientEmail !== rendered.recipientEmail
+    || letter.template !== contentTemplate || !sameCopies(letter, copies)
+    || (hasCopies(copies) && String(letter.replyToMailId) !== String(replyToMailId))) {
+    throw ApiError.conflict('同一请求标识不能用于不同邮件内容，请重新打开编辑器');
+  }
   assertSameTemplateAttribution(letter, options.templateAttribution);
   if(String(letter.agentTaskId??'')!==String(options.agentTaskId??''))throw ApiError.conflict('同一请求不能更换任务关联');
   if (String(letter.agentOutreachId ?? '') !== String(options.agentOutreachId ?? '')) throw ApiError.conflict('同一请求不能更改首封草稿关联');
@@ -841,14 +908,14 @@ async function persistAndSend(options: {
   // Immediate requests use the SAME durable worker path; background polling also
   // picks the task up if this HTTP request disconnects or the process restarts.
   if (!options.scheduledAt) await processMailJob(String(letter._id));
-  letter = (await DevelopmentLetter.findOne({ _id: letter._id, projectId: customer.projectId }))!;
+  letter = (await DevelopmentLetter.findOne({ _id: letter._id, projectId: customer.projectId }).select('+bcc'))!;
   const refreshed = await Customer.findOne({ _id: customer._id, projectId: customer.projectId });
   return {
-    letter: toLetterDto(letter.toObject() as unknown as Record<string, unknown>),
+    letter: toLetterDto(letter.toObject() as unknown as Record<string, unknown>, userId),
     customer: (refreshed ?? customer).toJSON() as unknown as ICustomer & { id: string },
     channel: letter.channel, delivered: ['sent', 'opened'].includes(letter.status),
     message: ['sent', 'opened'].includes(letter.status)
-      ? (letter.channel === 'mock' ? '开发信已发送（MOCK 模式，未真实投递）' : '开发信已发送')
+      ? (letter.partialDelivery ? '邮件已部分投递，请核对送达结果' : letter.channel === 'mock' ? '开发信已发送（MOCK 模式，未真实投递）' : '开发信已发送')
       : letter.status === 'cancelled'
         ? (letter.error ? `邮件已取消（未发送）：${letter.error}` : '邮件已取消（未发送）')
         : letter.status === 'failed'
@@ -947,6 +1014,8 @@ export async function sendLetter(input: SendLetterInput, actor?: AuthUser): Prom
     markAsDeveloped: input.markAsDeveloped,
     saveAsDraft: input.saveAsDraft,
     replyToId: input.replyToId,
+    cc: input.cc,
+    bcc: input.bcc,
     outreachStep: input.outreachStep,
     threadId,
     inReplyTo,
@@ -973,12 +1042,14 @@ export async function resendLetter(
 ): Promise<SendLetterResult> {
   if (!Types.ObjectId.isValid(letterId)) throw ApiError.badRequest('开发信 ID 格式不正确');
 
-  const original = await DevelopmentLetter.findOne({ _id: letterId, ...projectScope(actor) });
+  const original = await DevelopmentLetter.findOne({ _id: letterId, ...projectScope(actor) }).select('+bcc');
   if (!original) throw ApiError.notFound(`开发信不存在或已被删除（id=${letterId}）`);
 
   // 归属校验：业务员只能重发自己名下客户的开发信
   const customer = await getCustomerByIdOrThrow(String(original.customerId), actor);
-  if (['queued', 'scheduled', 'sending', 'retrying'].includes(original.status) || original.needsReview) throw ApiError.conflict('任务进行中或投递结果待核实，不能重发');
+  if (['queued', 'scheduled', 'sending', 'retrying'].includes(original.status) || original.needsReview || original.partialDelivery) throw ApiError.conflict('任务进行中、结果待核实或已部分投递，不能整封重发');
+  const copies = await editedReplyCopies(original, input, actor);
+  const editingGroup = hasCopies(original) || hasCopies(copies);
 
   if((original.agentTaskId||original.agentOutreachId)&&await hasProtectedCustomerMail(customer.id,String(customer.projectId)))throw ApiError.conflict('客户已停止营销联系，禁止继续营销发送');
   // 优先用原始模板（含占位符），没有模板时退化为已渲染的正文
@@ -998,12 +1069,15 @@ export async function resendLetter(
     const update: Record<string, unknown> = {$set:{
       subject:rendered.subject, content:rendered.html, contentText:rendered.text, template:contentTemplate,
       recipientEmail:rendered.recipientEmail, recipientName:rendered.recipientName,
+      ...(editingGroup ? copies : {}),
       mailKind: originalMailKind,
       ...(organizationId ? { organizationId } : {}),
     },$unset:{review:1,'knowledgeReview.manualApprovedAt':1,'knowledgeReview.manualApprovedBy':1}};
-    const saved = await DevelopmentLetter.findOneAndUpdate({_id: original._id, projectId: customer.projectId, status:'draft'}, update, {new:true});
+    const saved = await DevelopmentLetter.findOneAndUpdate({ _id: original._id, projectId: customer.projectId, status: 'draft',
+      ...(original.replyToMailId ? { updatedAt: original.updatedAt } : {}),
+    }, update, { new: true }).select('+bcc');
     if (!saved) throw ApiError.conflict('草稿状态已变化，请刷新后重试');
-    return {letter:toLetterDto(saved.toObject() as unknown as Record<string,unknown>),customer:customer.toJSON() as unknown as ICustomer & {id:string},
+    return {letter:toLetterDto(saved.toObject() as unknown as Record<string,unknown>,actor?.id),customer:customer.toJSON() as unknown as ICustomer & {id:string},
       channel:saved.channel,delivered:false,message:'草稿已更新，未发送'};
   }
 
@@ -1011,7 +1085,7 @@ export async function resendLetter(
   if (original.status === 'draft' && priorReview) {
     if (priorReview.decision === 'rejected') throw ApiError.conflict('草稿已标记为不通过，请先审核通过再发送');
     const current = await renderLetter(customer, subjectTemplate, contentTemplate, input.recipientEmail ?? original.recipientEmail, signerName, { mailKind: originalMailKind });
-    if (priorReview.contentHash !== reviewContentHash(current.subject, current.text)) {
+    if (priorReview.contentHash !== reviewContentHash(current.subject, current.text, current.recipientEmail, copies)) {
       throw ApiError.conflict('审核后内容已变化，请重新审核后再发送');
     }
   }
@@ -1061,7 +1135,7 @@ export async function resendLetter(
     agentTaskId:original.agentTaskId,
     automationCampaignId: automation?.campaignId,
     automationEnrollmentId: automation?.enrollmentId,
-    automationDraftVersion: automation ? original.updatedAt : undefined,
+    draftVersion: automation || original.replyToMailId ? original.updatedAt : undefined,
     // A draft is promoted in place; a sent record keeps its historical draft
     // association when a new resend row is created.
     agentDraftId:original.agentDraftId??(original.status!=='draft'?original._id:undefined),
@@ -1069,6 +1143,8 @@ export async function resendLetter(
     sendDraftId: original.status === 'draft' ? original._id : undefined,
     knowledgeReview:original.knowledgeReview,
     recipientEmailOverride: input.recipientEmail ?? original.recipientEmail,
+    replyToMailId: original.replyToMailId,
+    ...copies,
     markAsDeveloped: input.markAsDeveloped,
     saveAsDraft: false,
     userId: actor?.id,
@@ -1132,16 +1208,19 @@ export async function assertAutomaticDraftCanSend(letter: DevelopmentLetterDocum
 export async function reviewLetter(id: string, input: ReviewLetterInput, actor?: AuthUser): Promise<LetterDto> {
   if (!Types.ObjectId.isValid(id)) throw ApiError.badRequest('开发信 ID 格式不正确');
 
-  const letter = await DevelopmentLetter.findOne({ _id: id, ...projectScope(actor) });
+  const letter = await DevelopmentLetter.findOne({ _id: id, ...projectScope(actor) }).select('+bcc');
   if (!letter) throw ApiError.notFound(`开发信不存在或已被删除（id=${id}）`);
   if (letter.status !== 'draft') throw ApiError.conflict('只有尚未发送的草稿可以审核');
+  const customer = await getCustomerByIdOrThrow(String(letter.customerId), actor);
+  const copies = await editedReplyCopies(letter, input.decision === 'approve' ? input : {}, actor);
+  const draftFilter = { _id: letter._id, status: 'draft', ...(letter.replyToMailId ? { updatedAt: letter.updatedAt } : {}) };
 
   if (input.decision === 'clear') {
-    const cleared = await DevelopmentLetter.findOneAndUpdate({ _id: letter._id, status: 'draft' }, { $unset: { review: 1, 'knowledgeReview.manualApprovedAt': 1, 'knowledgeReview.manualApprovedBy': 1 } }, { new: true });
+    const cleared = await DevelopmentLetter.findOneAndUpdate(draftFilter, { $unset: { review: 1, 'knowledgeReview.manualApprovedAt': 1, 'knowledgeReview.manualApprovedBy': 1 } }, { new: true }).select('+bcc');
     if (!cleared) throw ApiError.conflict('草稿状态已变化，请刷新后重试');
     await retractLetterReviewFeedback(cleared._id, cleared.projectId).catch(error => logger.warn('撤销审核训练样本失败', error));
     logger.info(`letter review cleared id=${letter.id} by=${actor?.id ?? 'system'}`);
-    return toLetterDto(cleared.toObject() as unknown as Record<string, unknown>);
+    return toLetterDto(cleared.toObject() as unknown as Record<string, unknown>, actor?.id);
   }
 
   // 依据过期/冲突等结构性问题人工批准也解决不了：直接拒绝记录「通过」，
@@ -1152,7 +1231,6 @@ export async function reviewLetter(id: string, input: ReviewLetterInput, actor?:
     if (blocker) throw ApiError.conflict(`这封草稿不能通过审核：${blocker} 请按最新依据重新生成后再审核。`);
   }
 
-  const customer = await getCustomerByIdOrThrow(String(letter.customerId), actor);
   const decision = input.decision === 'approve' ? ('approved' as const) : ('rejected' as const);
   const base = {
     decision,
@@ -1165,7 +1243,7 @@ export async function reviewLetter(id: string, input: ReviewLetterInput, actor?:
 
   let update: Record<string, unknown>;
   if (decision === 'rejected') {
-    update = { $set: { review: { ...base, contentHash: reviewContentHash(letter.subject, letter.contentText) } } };
+    update = { $set: { review: { ...base, contentHash: reviewContentHash(letter.subject, letter.contentText, letter.recipientEmail, copies) } } };
   } else {
     const contentTemplate = input.content ?? letter.template ?? letter.content;
     const rendered = await renderLetter(
@@ -1202,13 +1280,14 @@ export async function reviewLetter(id: string, input: ReviewLetterInput, actor?:
         template: contentTemplate,
         recipientEmail: rendered.recipientEmail,
         recipientName: rendered.recipientName,
-        review: { ...base, contentHash: reviewContentHash(rendered.subject, rendered.text) },
+        ...(hasCopies(letter) || hasCopies(copies) ? copies : {}),
+        review: { ...base, contentHash: reviewContentHash(rendered.subject, rendered.text, rendered.recipientEmail, copies) },
         ...knowledgeApproval,
       },
     };
   }
 
-  const updated = await DevelopmentLetter.findOneAndUpdate({ _id: letter._id, status: 'draft' }, update, { new: true });
+  const updated = await DevelopmentLetter.findOneAndUpdate(draftFilter, update, { new: true }).select('+bcc');
   if (!updated) throw ApiError.conflict('草稿状态已变化，请刷新后重试');
   // Training data is a derivative of the human conclusion. Never fail an audit
   // because a secondary sample could not be written.
@@ -1217,7 +1296,7 @@ export async function reviewLetter(id: string, input: ReviewLetterInput, actor?:
     note: input.note,
   }).catch(error => logger.warn('审核训练样本保存失败', error));
   logger.info(`letter ${decision} id=${letter.id} by=${actor?.id ?? 'system'}`);
-  return toLetterDto(updated.toObject() as unknown as Record<string, unknown>);
+  return toLetterDto(updated.toObject() as unknown as Record<string, unknown>, actor?.id);
 }
 
 /* ------------------------------------------------------------------ */

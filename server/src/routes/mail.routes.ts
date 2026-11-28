@@ -63,8 +63,10 @@ async function inbound(id: string, actor: AuthUser, includeAttachmentKeys = fals
   if (!doc) throw ApiError.notFound('邮件不存在或无权访问');
   return doc;
 }
-async function outgoing(id: string, actor: AuthUser) {
-  const doc = await DevelopmentLetter.findOne({ _id: id, ...await customerRefScope(actor) });
+async function outgoing(id: string, actor: AuthUser, includeBcc = false) {
+  const query = DevelopmentLetter.findOne({ _id: id, ...await customerRefScope(actor) });
+  if (includeBcc) query.select('+bcc');
+  const doc = await query;
   if (!doc) throw ApiError.notFound('邮件不存在或无权访问');
   return doc;
 }
@@ -75,9 +77,11 @@ function incomingDto(doc: InstanceType<typeof MailMessage>, actor: AuthUser) {
     readBy: undefined, dedupKey: undefined, html: safeMailHtml(doc.html),
     attachments: doc.attachments.map(a => ({ id: String(a._id), name: a.name, mimeType: a.mimeType, size: a.size, blocked: a.blocked })) };
 }
-function outgoingDto(doc: InstanceType<typeof DevelopmentLetter>) {
+function outgoingDto(doc: InstanceType<typeof DevelopmentLetter>, actor?: AuthUser) {
   return { id: String(doc._id), customerId: doc.customerId, direction: 'outbound',
-    subject: doc.subject, from: doc.senderAddress || env.MAIL_FROM, to: [doc.recipientEmail], cc: [],
+    subject: doc.subject, from: doc.senderAddress || env.MAIL_FROM, to: [doc.recipientEmail], cc: doc.cc ?? [],
+    ...(actor && String(doc.sentBy) === actor.id && doc.bcc?.length ? { bcc: doc.bcc } : {}),
+    ...(doc.partialDelivery ? { partialDelivery: { accepted: doc.partialDelivery.accepted, rejected: doc.partialDelivery.rejected } } : {}),
     html: safeMailHtml(doc.content), text: doc.contentText, status: doc.status, sentAt: doc.sentAt || doc.createdAt,
     scheduledAt: doc.scheduledAt, nextAttemptAt: doc.nextAttemptAt, attempts: doc.attempts,
     error: doc.error, needsReview: doc.needsReview, channel: doc.channel, history: doc.history,
@@ -173,6 +177,7 @@ router.get('/', validate({ query: listQuery }), asyncHandler(async (req, res) =>
     const [docs, nativeTotal, archiveTotal] = await Promise.all([
       DevelopmentLetter.aggregate([
         { $match: filter },
+        { $project: { bcc: 0 } },
         { $set: { mailSortAt: '$createdAt' } },
         { $unionWith: { coll: PersonalSentMessage.collection.name, pipeline: [
           { $match: archive }, { $project: { bcc: 0 } }, { $set: { personalArchive: true, mailSortAt: '$sentAt' } },
@@ -191,7 +196,7 @@ router.get('/', validate({ query: listQuery }), asyncHandler(async (req, res) =>
   if (folder === 'tasks') {
     const filter = { ...scope, status: { $in: ['queued', 'scheduled', 'sending', 'retrying', 'cancelled'] } };
     const [docs, total] = await Promise.all([DevelopmentLetter.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit), DevelopmentLetter.countDocuments(filter)]);
-    sendSuccess(res, buildPaginated(await withCustomerNames(docs.map(outgoingDto)), total, page, limit));
+    sendSuccess(res, buildPaginated(await withCustomerNames(docs.map(doc => outgoingDto(doc))), total, page, limit));
   } else {
     // 公司共享邮箱的信不进个人收件箱：每个人只看自己邮箱收到的信。
     // 「未关联邮件」例外——管理员要靠它把陌生来信建客户/线索。
@@ -204,7 +209,7 @@ router.get('/:id', validate({ params, query: z.object({ direction: z.enum(['inbo
   const isOut = req.query.direction === 'outbound';
   const archiveScope = await sentArchiveScope(req.user!);
   const archived = isOut ? await PersonalSentMessage.findOne({ ...archiveScope, _id: req.params.id }).select('+bcc') : null;
-  const doc = archived ?? (isOut ? await outgoing(req.params.id, req.user!) : await inbound(req.params.id, req.user!));
+  const doc = archived ?? (isOut ? await outgoing(req.params.id, req.user!, true) : await inbound(req.params.id, req.user!));
   const threadId = doc.threadId || String(doc._id);
   const scope = await customerRefScope(req.user);
   // Filter every thread member again, including customer identity, not only the root.
@@ -215,13 +220,13 @@ router.get('/:id', validate({ params, query: z.object({ direction: z.enum(['inbo
       ...filter, ...inboxScope, customerId: doc.customerId || null, deleted: { $ne: true },
       ...(!doc.customerId && !isAdmin(req.user) ? { mailboxUserId: req.user!.id } : {}),
     }).sort({ sentAt: 1 }).limit(200),
-    DevelopmentLetter.find({ ...filter, status: { $ne: 'draft' } }).sort({ createdAt: 1 }).limit(200),
+    DevelopmentLetter.find({ ...filter, status: { $ne: 'draft' } }).select('+bcc').sort({ createdAt: 1 }).limit(200),
     PersonalSentMessage.find({ ...archiveScope, customerId: doc.customerId || null, threadId })
       .select('+bcc').sort({ sentAt: 1 }).limit(200),
   ]);
   const mail = archived ? archiveDto(archived) : isOut
-    ? outgoingDto(doc as InstanceType<typeof DevelopmentLetter>) : incomingDto(doc as InstanceType<typeof MailMessage>, req.user!);
-  const thread = [...received.map(d => incomingDto(d, req.user!)), ...sent.map(outgoingDto), ...personal.map(archiveDto)];
+    ? outgoingDto(doc as InstanceType<typeof DevelopmentLetter>, req.user!) : incomingDto(doc as InstanceType<typeof MailMessage>, req.user!);
+  const thread = [...received.map(d => incomingDto(d, req.user!)), ...sent.map(d => outgoingDto(d, req.user!)), ...personal.map(archiveDto)];
   if (!thread.some(m => m.id === mail.id)) thread.push(mail);
   thread.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime());
   const customer = doc.customerId ? await getCustomerByIdOrThrow(String(doc.customerId), req.user) : null;

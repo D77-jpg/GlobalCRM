@@ -54,12 +54,18 @@ interface MailItem {
   subject: string; from: string; fromName?: string; to: string[]; cc: string[]; bcc?: string[];
   html: string; text: string; sentAt: string; read: boolean;
   status?: LetterStatus; scheduledAt?: string; nextAttemptAt?: string; error?: string; needsReview?: boolean;
+  partialDelivery?: { accepted: number; rejected: number };
   messageId?: string; inReplyTo?: string; channel?: string; attempts?: number;
   history?: { at: string; status: LetterStatus; error?: string }[];
   tracking?: MailTrackingSummary;
   attachments: { id: string; name: string; size: number; blocked?: string }[];
 }
 interface Detail { mail: MailItem; thread: MailItem[]; customer: Customer | null }
+
+function groupReplyRecipients(mail: MailItem, personalAddress?: string): string[] {
+  const excluded = new Set([mail.from, mail.mailboxAddress, personalAddress].filter(Boolean).map(address => address!.toLowerCase()));
+  return [...new Set([...mail.to, ...mail.cc].map(address => address.toLowerCase()))].filter(address => !excluded.has(address));
+}
 interface MailCustomerPlanItem {
   key: string; name: string; company?: string; email: string; website?: string;
   mailCount: number; lastAt: string; firstSubject: string;
@@ -165,6 +171,9 @@ export function MailPage(): React.JSX.Element {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
   const [reply, setReply] = React.useState(false);
+  const [replyAll, setReplyAll] = React.useState(false);
+  const replyCopies = detail?.mail.direction === 'inbound' ? groupReplyRecipients(detail.mail, status?.mailboxAddress) : [];
+  const openReply = (all = false) => { setReplyAll(all); setReply(true); };
   const [resend, setResend] = React.useState<DevelopmentLetter | null>(null);
   const [resolve, setResolve] = React.useState<'sent' | 'not_sent' | null>(null);
   const [cancelConfirmOpen, setCancelConfirmOpen] = React.useState(false);
@@ -545,8 +554,11 @@ export function MailPage(): React.JSX.Element {
 
             <div className="flex flex-wrap items-center gap-2 border-y border-border/50 py-3">
               {detail.mail.direction === 'inbound' && <Button variant="outline" size="sm" disabled={busy} onClick={() => void action(() => apiPost(`/mail/${detail.mail.id}/read`, { read: !detail.mail.read }), detail.mail.read ? '已标记为未读' : '已标记为已读')}>{detail.mail.read ? '标记未读' : '标记已读'}</Button>}
-              {detail.customer && detail.mail.direction === 'inbound' && (!detail.mail.mailboxUserId || detail.mail.mailboxUserId === currentUserId)
-                ? <Button size="sm" onClick={() => setReply(true)}><Mail className="mr-1.5 h-3.5 w-3.5" aria-hidden />回复客户</Button>
+              {detail.customer && !readOnly && detail.mail.direction === 'inbound' && (!detail.mail.mailboxUserId || detail.mail.mailboxUserId === currentUserId)
+                ? <>
+                  <Button size="sm" onClick={() => openReply()}><Mail className="mr-1.5 h-3.5 w-3.5" aria-hidden />回复客户</Button>
+                  {replyCopies.length > 0 && <Button variant="outline" size="sm" onClick={() => openReply(true)}>{t('mail.replyAll')}</Button>}
+                </>
                 : detail.mail.direction === 'inbound' && detail.mail.mailboxUserId && !ownsMailbox ? <Badge variant="warning">请由邮箱所属业务员回复</Badge> : null}
               {unlinkedInbound && ownsMailbox && !readOnly && (
                 <Button size="sm" disabled={busy} onClick={() => setClaim({ id: detail.mail.id, sender: detail.mail.from })}>
@@ -610,7 +622,11 @@ export function MailPage(): React.JSX.Element {
                   </div>
                 ) : null}
 
-                {mail.needsReview ? (
+                {mail.partialDelivery ? (
+                  <p role="status" className="rounded-md bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:bg-amber-400/10 dark:text-amber-200">
+                    {t('mail.partialDelivery', mail.partialDelivery)}
+                  </p>
+                ) : mail.needsReview ? (
                   <p role="status" className="rounded-md bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:bg-amber-400/10 dark:text-amber-200">
                     请确认这封邮件是否已发出 · 确认前不会重发{mail.error ? `（${mail.error}）` : ''}
                   </p>
@@ -655,7 +671,7 @@ export function MailPage(): React.JSX.Element {
                       <Sparkles className="h-3.5 w-3.5" aria-hidden />AI 生成回复
                     </Button>
                   ) : null}
-                  <Button size="sm" onClick={() => setReply(true)}>
+                  <Button size="sm" onClick={() => openReply()}>
                     <Send className="h-3.5 w-3.5" aria-hidden />撰写回复邮件
                   </Button>
                 </div>
@@ -676,7 +692,7 @@ export function MailPage(): React.JSX.Element {
             sourceMailId={detail?.mail.id}
             onApplyReply={detail?.customer ? (draft) => {
               setReplySeed(draft);
-              setReply(true);
+              openReply();
             } : undefined}
           />
         </aside>
@@ -686,7 +702,7 @@ export function MailPage(): React.JSX.Element {
       open={reply}
       onOpenChange={(v) => { setReply(v); if (!v) setReplySeed(null); }}
       customer={detail?.customer || null}
-      reply={detail ? { id: detail.mail.id, subject: detail.mail.subject, from: detail.mail.from } : undefined}
+      reply={detail ? { id: detail.mail.id, subject: detail.mail.subject, from: detail.mail.from, cc: replyAll ? replyCopies : undefined } : undefined}
       initialDraft={replySeed ? { analysisId: '', subject: replySeed.subject, content: replySeed.content } : null}
       onSent={() => { void refresh(); void loadDetail(); }}
     />

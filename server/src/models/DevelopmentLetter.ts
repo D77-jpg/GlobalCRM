@@ -21,6 +21,10 @@ export interface IDevelopmentLetter {
   recipientName: string;
   /** 收件人邮箱（快照） */
   recipientEmail: string;
+  cc?: string[];
+  bcc?: string[];
+  replyToMailId?: Types.ObjectId;
+  partialDelivery?: { accepted: number; rejected: number };
   /** 邮件主题 */
   subject: string;
   /** 发送时使用的项目发件身份快照 */
@@ -151,6 +155,10 @@ const DevelopmentLetterSchema = new Schema<IDevelopmentLetter>(
       },
       index: true,
     },
+    cc: { type: [String], default: undefined },
+    bcc: { type: [String], default: undefined, select: false },
+    replyToMailId: { type: Schema.Types.ObjectId, ref: 'MailMessage' },
+    partialDelivery: { type: new Schema({ accepted: Number, rejected: Number }, { _id: false }) },
     subject: {
       type: String,
       trim: true,
@@ -273,6 +281,7 @@ DevelopmentLetterSchema.index(
   { unique: true, partialFilterExpression: { requestKey: { $type: 'string' } } },
 );
 DevelopmentLetterSchema.index({ projectId: 1, status: 1, nextAttemptAt: 1 });
+DevelopmentLetterSchema.index({ projectId: 1, mailAccountId: 1, messageId: 1 }, { name: 'letter_mailbox_message' });
 // Tracking endpoint 只做 token hash 单列索引查找，不扫描邮件内容。
 DevelopmentLetterSchema.index({ 'tracking.openTokenHash': 1 }, { unique: true, sparse: true });
 DevelopmentLetterSchema.index({ 'tracking.links.tokenHash': 1 }, { unique: true, sparse: true });
