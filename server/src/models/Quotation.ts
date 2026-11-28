@@ -13,6 +13,7 @@ import './tenant-setup';
  * 由服务层生成或校验，重复时返回 409。
  */
 import { Schema, model, Types, type HydratedDocument, type Model } from 'mongoose';
+import { quotationExchangeRateDefinition, type QuotationExchangeRate } from './quotation-exchange-rate';
 import { QUOTATION_CURRENCY, QUOTATION_STATUS, type QuotationCurrency, type QuotationStatus } from '../constants';
 
 /** 报价明细行（嵌入子文档，不含独立 _id） */
@@ -68,6 +69,7 @@ export interface IQuotation {
   /** 报价明细（至少一行） */
   items: IQuotationItem[];
   /** 币种 */
+  exchangeRate?: QuotationExchangeRate;
   currency: QuotationCurrency;
   /** 报价总金额（后端计算：各行金额之和） */
   totalAmount: number;
@@ -226,6 +228,7 @@ const QuotationSchema = new Schema<IQuotation>(
         message: '报价明细至少需要一行产品',
       },
     },
+    exchangeRate: { type: quotationExchangeRateDefinition },
     currency: {
       type: String,
       enum: { values: QUOTATION_CURRENCY, message: '报价币种取值非法' },

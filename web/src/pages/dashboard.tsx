@@ -949,6 +949,7 @@ export function DashboardPage(): React.JSX.Element {
                     <h2 className="section-title">正在推进的业务漏斗</h2>
                     <span className="text-xs text-muted-foreground">
                       在谈报价 {formatMoney(data.analytics.quotationMetrics.pipelineAmount, 'USD')} · 已成交 {formatMoney(data.analytics.quotationMetrics.acceptedAmount, 'USD')}
+                      {Boolean(data.analytics.quotationMetrics.unconvertedCount) && ` · ${data.analytics.quotationMetrics.unconvertedCount} 份缺少锁定汇率`}
                     </span>
                   </div>
                   <div className="mt-3 grid gap-3 sm:grid-cols-3">

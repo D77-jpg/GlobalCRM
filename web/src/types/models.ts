@@ -736,6 +736,13 @@ export type QuotationIncoterm = 'EXW' | 'FOB' | 'CIF' | 'CFR' | 'DDP' | 'DDU' | 
 export type QuotationShippingMethod = 'sea' | 'air' | 'express' | 'rail' | 'other';
 export type QuotationApprovalStatus = 'none' | 'pending_approval' | 'approved' | 'rejected';
 
+export interface QuotationExchangeRate {
+  version: string;
+  recordedAt: string;
+  validUntil: string;
+  rates: Partial<Record<QuotationCurrency, number>>;
+}
+
 export interface Quotation {
   id: string;
   quotationNo: string;
@@ -745,6 +752,7 @@ export interface Quotation {
   title: string;
   items: QuotationItem[];
   currency: QuotationCurrency;
+  exchangeRate?: QuotationExchangeRate;
   /** 报价总金额（后端计算：各行金额之和） */
   totalAmount: number;
   incoterm?: QuotationIncoterm;

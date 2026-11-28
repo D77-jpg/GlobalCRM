@@ -38,6 +38,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ChannelBrandIcon } from '@/components/common/channel-icon';
 import { MailCopilotPane } from '@/components/workbench/mail-copilot-pane';
+import { CustomerSearchSelect } from '@/components/customers/customer-search-select';
 import { CustomerWorkbenchSidebar } from '@/components/workbench/customer-workbench-sidebar';
 import type {
   ChannelConfigDto,
@@ -157,7 +158,6 @@ export function ChannelsPage(): React.JSX.Element {
   const [newEmail, setNewEmail] = React.useState('');
   const [newFirstMessage, setNewFirstMessage] = React.useState('');
   const [creating, setCreating] = React.useState(false);
-  const [customers, setCustomers] = React.useState<Customer[]>([]);
 
   // WhatsApp Cloud API config dialog
   const [cfgOpen, setCfgOpen] = React.useState(false);
@@ -272,21 +272,8 @@ export function ChannelsPage(): React.JSX.Element {
     }
   }, [detail?.messages.length, centerTab]);
 
-  const openNewDialog = async () => {
-    setNewOpen(true);
-    if (customers.length === 0) {
-      try {
-        const res = await apiGet<{ items: Customer[] }>('/customers?page=1&limit=100');
-        setCustomers(res.items ?? []);
-      } catch {
-        // optional
-      }
-    }
-  };
-
-  const handleSelectCustomerForNew = (cid: string) => {
+  const handleSelectCustomerForNew = (cid: string, found?: Customer) => {
     setNewCustomerId(cid);
-    const found = customers.find((c) => c.id === cid);
     if (found) {
       setNewName(found.name);
       setNewCompany(found.company || '');
@@ -551,7 +538,7 @@ export function ChannelsPage(): React.JSX.Element {
           <Button variant="ghost" size="sm" className="h-8 px-2" onClick={() => void loadList()} disabled={listLoading} aria-label="刷新会话">
             <RefreshCw className={cn('h-3.5 w-3.5', listLoading && 'animate-spin')} />
           </Button>
-          <Button size="sm" className="h-8 text-xs" onClick={() => void openNewDialog()}>
+          <Button size="sm" className="h-8 text-xs" onClick={() => setNewOpen(true)}>
             <MessageSquarePlus className="h-3.5 w-3.5" />新建会话 / 录入询盘
           </Button>
         </div>
@@ -630,7 +617,7 @@ export function ChannelsPage(): React.JSX.Element {
                 <p className="mt-1 leading-relaxed">
                   点右上角「新建会话 / 录入询盘」开始记录 WhatsApp、阿里或 IG 客户对话，或配置 Meta 官方 API 自动接收。
                 </p>
-                <Button size="sm" variant="outline" className="mt-3 h-7 text-xs" onClick={() => void openNewDialog()}>
+                <Button size="sm" variant="outline" className="mt-3 h-7 text-xs" onClick={() => setNewOpen(true)}>
                   <MessageSquarePlus className="h-3.5 w-3.5" />新建第一条会话
                 </Button>
               </div>
@@ -1228,7 +1215,7 @@ export function ChannelsPage(): React.JSX.Element {
                     <Button variant="outline" size="sm" className="h-9 justify-start text-xs" onClick={() => setRightTab('copilot')}>
                       <Sparkles className="h-3.5 w-3.5" />AI 起草回复
                     </Button>
-                    <Button variant="outline" size="sm" className="h-9 justify-start text-xs" onClick={() => void openNewDialog()}>
+                    <Button variant="outline" size="sm" className="h-9 justify-start text-xs" onClick={() => setNewOpen(true)}>
                       <MessageSquarePlus className="h-3.5 w-3.5" />新会话录入
                     </Button>
                   </div>
@@ -1261,15 +1248,7 @@ export function ChannelsPage(): React.JSX.Element {
               </div>
               <div>
                 <Label>关联已有客户（选填）</Label>
-                <Select value={newCustomerId || '__none__'} onValueChange={(v) => handleSelectCustomerForNew(v === '__none__' ? '' : v)}>
-                  <SelectTrigger className="mt-1 h-8 text-xs"><SelectValue placeholder="不选则新建联系人" /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">不关联（新联系人）</SelectItem>
-                    {customers.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>{c.name}{c.company ? ` · ${c.company}` : ''}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <CustomerSearchSelect value={newCustomerId} onChange={handleSelectCustomerForNew} optional />
               </div>
             </div>
 

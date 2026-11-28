@@ -133,7 +133,7 @@ export function CustomersPage(): React.JSX.Element {
   const [quickSaving, setQuickSaving] = React.useState(false);
   const quickSavingRef = React.useRef(false);
   const [previewId, setPreviewId] = React.useState<string | null>(null);
-  const [previewOpen, setPreviewOpen] = React.useState(true);
+  const [previewOpen, setPreviewOpen] = React.useState(false);
   const [viewMode, setViewMode] = React.useState<'table' | 'kanban'>('table');
   const canPreview = useMediaQuery('(min-width: 1280px)');
 

@@ -9,13 +9,16 @@ import { validate } from '../middleware/validate.middleware';
 import { requireAuth } from '../middleware/auth.middleware';
 import { z } from 'zod';
 import {
+  configureExchangeRateSchema,
   createQuotationSchema,
   idParamsSchema,
   listQuotationsQuerySchema,
   reviewQuotationApprovalSchema,
 } from '../validators/quotation.validator';
 import {
+  configureQuotationExchangeRateHandler,
   createQuotationHandler,
+  getQuotationExchangeRateHandler,
   downloadQuotationPdfHandler,
   getQuotationHandler,
   getQuotationSummaryHandler,
@@ -31,6 +34,8 @@ router.use(requireAuth);
 
 /* ---------- 集合级操作 ---------- */
 router.get('/', validate({ query: listQuotationsQuerySchema }), listQuotationsHandler);
+router.get('/exchange-rates', getQuotationExchangeRateHandler);
+router.put('/exchange-rates', validate({ body: configureExchangeRateSchema }), configureQuotationExchangeRateHandler);
 router.get('/summary', getQuotationSummaryHandler);
 router.get('/history-by-product', listProductHistoricalQuotesHandler);
 router.post('/', validate({ body: createQuotationSchema }), createQuotationHandler);

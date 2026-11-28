@@ -21,7 +21,11 @@ import { toast } from 'sonner';
 import { apiDelete, apiGet, apiPost, apiPut, toErrorMessage } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { formatDate, formatMoney, roundMoney } from '@/lib/format';
-import { customerDetailPath, QUOTATION_STATUS_LABEL } from '@/constants';
+import { customerDetailPath, QUOTATION_CURRENCY_VALUES, QUOTATION_STATUS_LABEL } from '@/constants';
+import { CustomerSearchSelect } from '@/components/customers/customer-search-select';
+import { useDebouncedValue } from '@/hooks/use-debounce';
+import { useProjectStore } from '@/store/project.store';
+import { ProjectExchangeRateDialog } from '@/components/quotations/project-exchange-rate-dialog';
 import { PageHeader } from '@/components/common/page-header';
 import { HealthRing, MiniSparkline } from '@/components/common/charts';
 import { Button } from '@/components/ui/button';
@@ -40,6 +44,7 @@ import type {
   ProductHistoricalQuoteRef,
   Quotation,
   QuotationCurrency,
+  QuotationExchangeRate,
   QuotationIncoterm,
   QuotationShippingMethod,
   QuotationStatus,
@@ -75,6 +80,7 @@ interface DraftItemRow {
   pricingStatus: 'approved' | 'pending';
   quantity: number;
   unitPrice: number;
+  exchangeRateVersion?: string;
 }
 
 const EMPTY_ROW = (): DraftItemRow => ({
@@ -110,10 +116,15 @@ export function QuotationsPage(): React.JSX.Element {
 
   const [tab, setTab] = React.useState<'builder' | 'rfq' | 'list'>('builder');
   const [config, setConfig] = React.useState<WorkbenchConfigDto | null>(null);
+  const [projectRate, setProjectRate] = React.useState<QuotationExchangeRate | null>(null);
+  const [lockedRate, setLockedRate] = React.useState<QuotationExchangeRate>();
   const [summary, setSummary] = React.useState<QuotationSummaryDto | null>(null);
   const [quotations, setQuotations] = React.useState<Quotation[]>([]);
-  const [customers, setCustomers] = React.useState<Customer[]>([]);
-  const [products, setProducts] = React.useState<Product[]>([]);
+  const [selectedCustomer, setSelectedCustomer] = React.useState<Customer | null>(null);
+  const projectId = useProjectStore(state => state.activeProject?.id);
+  const [productResults, setProductResults] = React.useState<{ query: string; items: Product[] }>();
+  const [productSearchFailed, setProductSearchFailed] = React.useState(false);
+  const [selectedProducts, setSelectedProducts] = React.useState<Record<string, Product>>({});
   const [rfqs, setRfqs] = React.useState<RfqDto[]>([]);
   const [loading, setLoading] = React.useState(true);
   const [saving, setSaving] = React.useState(false);
@@ -122,6 +133,7 @@ export function QuotationsPage(): React.JSX.Element {
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [customerId, setCustomerId] = React.useState(preselectedCustomerId);
   const [productSearch, setProductSearch] = React.useState('');
+  const productQuery = useDebouncedValue(productSearch.trim(), 250);
   const [title, setTitle] = React.useState('');
   const [currency, setCurrency] = React.useState<QuotationCurrency>('USD');
   const [incoterm, setIncoterm] = React.useState<QuotationIncoterm>('FOB');
@@ -137,7 +149,7 @@ export function QuotationsPage(): React.JSX.Element {
 
   // Copilot state
   const [checking, setChecking] = React.useState(false);
-  const [quoteCheck, setQuoteCheck] = React.useState<QuoteCheckResult | null>(null);
+  const [quoteCheckResult, setQuoteCheckResult] = React.useState<{ input: string; data: QuoteCheckResult } | null>(null);
   const [historyRefs, setHistoryRefs] = React.useState<ProductHistoricalQuoteRef[]>([]);
 
   // RFQ state
@@ -152,48 +164,89 @@ export function QuotationsPage(): React.JSX.Element {
   const loadAll = React.useCallback(async () => {
     setLoading(true);
     try {
-      const [cfg, sum, qList, cList, pList, rList] = await Promise.all([
+      const [cfg, sum, qList, rList, rate] = await Promise.all([
         apiGet<WorkbenchConfigDto>('/workbench/config'),
         apiGet<QuotationSummaryDto>('/quotations/summary'),
         apiGet<Paginated<Quotation>>('/quotations', { params: { limit: 50 } }),
-        apiGet<Paginated<Customer>>('/customers', { params: { limit: 100 } }),
-        apiGet<Paginated<Product>>('/products', { params: { status: 'active', limit: 100 } }),
         apiGet<RfqDto[]>('/workbench/rfqs'),
+        apiGet<QuotationExchangeRate | null>('/quotations/exchange-rates'),
       ]);
       setConfig(cfg);
       setSummary(sum);
       setQuotations(qList.items);
-      setCustomers(cList.items);
-      setProducts(pList.items);
       setRfqs(rList);
-      if (!customerId && cList.items[0]) setCustomerId(cList.items[0].id);
-      if (!rfqCustomerId && cList.items[0]) setRfqCustomerId(cList.items[0].id);
+      setProjectRate(rate);
     } catch (e) {
       toast.error(toErrorMessage(e, '报价工作台加载失败'));
     } finally {
       setLoading(false);
     }
-  }, [customerId, rfqCustomerId]);
+  }, []);
 
   React.useEffect(() => {
     void loadAll();
-  }, [loadAll]);
+  }, [loadAll, projectId]);
 
-  const selectedCustomer = customers.find((c) => c.id === customerId) ?? null;
+  React.useEffect(() => {
+    if (tab !== 'builder') return;
+    const request = new AbortController();
+    setProductSearchFailed(false);
+    setProductResults(undefined);
+    void apiGet<Paginated<Product>>('/products', {
+      params: { status: 'active', search: productQuery || undefined, limit: 30 },
+      signal: request.signal,
+    }).then(result => {
+      if (!request.signal.aborted) setProductResults({ query: productQuery, items: result.items });
+    }).catch(() => {
+      if (!request.signal.aborted) setProductSearchFailed(true);
+    });
+    return () => request.abort();
+  }, [productQuery, projectId, tab]);
 
-  const filteredProducts = React.useMemo(() => {
-    const q = productSearch.trim().toLowerCase();
-    if (!q) return products.slice(0, 30);
-    return products.filter((p) => [p.sku, p.name, p.category].filter(Boolean).join(' ').toLowerCase().includes(q)).slice(0, 30);
-  }, [products, productSearch]);
+  const filteredProducts = productResults?.query === productSearch.trim() ? productResults.items : [];
+
+  React.useEffect(() => {
+    const request = new AbortController();
+    const ids = [...new Set(quotations.find(quote => quote.id === editingId)?.items.flatMap(item => item.productId ? [item.productId] : []))];
+    void Promise.allSettled(ids.map(id => apiGet<Product>(`/products/${id}`, { signal: request.signal }))).then(results => {
+      if (request.signal.aborted) return;
+      const products = results.flatMap(result => result.status === 'fulfilled' && result.value.status === 'active' ? [result.value] : []);
+      setSelectedProducts(previous => ({ ...previous, ...Object.fromEntries(products.map(product => [product.id, product])) }));
+    });
+    return () => request.abort();
+  }, [editingId, projectId, quotations]);
 
   const productSubtotal = roundMoney(rows.reduce((sum, r) => sum + roundMoney((Number(r.quantity) || 0) * (Number(r.unitPrice) || 0)), 0));
-  const grandTotal = roundMoney(productSubtotal + (Number(estimatedFreight) || 0));
+  const grandTotal = roundMoney(productSubtotal + roundMoney(Number(estimatedFreight) || 0));
+
+  const exchangeRate = editingId ? lockedRate
+    : projectRate && Date.parse(projectRate.validUntil) > Date.now() ? projectRate : undefined;
+  const tierPrice = (tier: Product['priceTiers'][number]): number | undefined => {
+    if (tier.currency === currency) return tier.unitPrice;
+    const source = tier.currency === 'USD' ? 1 : exchangeRate?.rates[tier.currency];
+    const target = currency === 'USD' ? 1 : exchangeRate?.rates[currency];
+    if (!source || !target) return undefined;
+    return roundMoney(tier.unitPrice * source / target);
+  };
+
+  const usedRateVersion = rows.find(row => row.exchangeRateVersion)?.exchangeRateVersion;
+  const quoteCheckInput = JSON.stringify([customerId, editingId, currency, exchangeRate?.version, rows]);
+  const quoteCheck = quoteCheckResult?.input === quoteCheckInput ? quoteCheckResult.data : null;
+  const canChangeCurrency = !editingId && !estimatedFreight && rows.every(row => !row.productId && !row.unitPrice);
 
   const addProductToQuote = (prod: Product) => {
     const tier = prod.priceTiers[0];
+    const price = tier ? tierPrice(tier) : 0;
+    if (price === undefined) {
+      toast.error(`缺少 ${tier?.currency} 到 ${currency} 的锁定汇率`);
+      return;
+    }
+    if (tier?.currency !== currency && usedRateVersion && usedRateVersion !== exchangeRate?.version) {
+      toast.error('汇率已更新。请核对现有产品价格后再换算。');
+      return;
+    }
+    setSelectedProducts(previous => ({ ...previous, [prod.id]: prod }));
     const qty = tier?.minQuantity ?? 100;
-    const price = tier?.unitPrice ?? 0;
     const newRow: DraftItemRow = {
       productId: prod.id,
       sku: prod.sku,
@@ -204,12 +257,12 @@ export function QuotationsPage(): React.JSX.Element {
       pricingStatus: 'approved',
       quantity: qty,
       unitPrice: price,
+      exchangeRateVersion: tier && tier.currency !== currency ? exchangeRate?.version : undefined,
     };
     setRows((prev) => {
       if (prev.length === 1 && !prev[0].productName.trim()) return [newRow];
       return [...prev, newRow];
     });
-    if (tier?.currency) setCurrency(tier.currency);
     if (prod.leadTime) setLeadTime(prod.leadTime);
     if (!title.trim()) setTitle(`${prod.name} Quotation`);
     void fetchHistoryForProduct(prod.sku || prod.name);
@@ -226,20 +279,25 @@ export function QuotationsPage(): React.JSX.Element {
   };
 
   const updateRowQty = (idx: number, nextQty: number) => {
-    setRows((prev) => prev.map((row, i) => {
-      if (i !== idx) return row;
-      let nextPrice = row.unitPrice;
-      if (row.productId) {
-        const prod = products.find((p) => p.id === row.productId);
-        const matchedTier = prod?.priceTiers.find((t) => nextQty >= t.minQuantity && (t.maxQuantity === undefined || nextQty <= t.maxQuantity));
-        if (matchedTier) nextPrice = matchedTier.unitPrice;
+    const row = rows[idx];
+    const product = row.productId ? selectedProducts[row.productId] : undefined;
+    const tier = product?.priceTiers.find(t => nextQty >= t.minQuantity && (t.maxQuantity === undefined || nextQty <= t.maxQuantity));
+    let nextPrice = row.unitPrice;
+    let nextRateVersion = row.exchangeRateVersion;
+    if (tier) {
+      const price = tierPrice(tier);
+      if (price === undefined || (tier.currency !== currency && usedRateVersion && usedRateVersion !== exchangeRate?.version)) {
+        toast.error('无法用当前锁定汇率换算新数量档，请手动核价。');
+      } else {
+        nextPrice = price;
+        nextRateVersion = tier.currency !== currency ? exchangeRate?.version : undefined;
       }
-      return { ...row, quantity: nextQty, unitPrice: nextPrice };
-    }));
+    }
+    setRows(previous => previous.map((item, i) => i === idx ? { ...item, quantity: nextQty, unitPrice: nextPrice, exchangeRateVersion: nextRateVersion } : item));
   };
 
   const runLiveQuoteCheck = async () => {
-    if (!customerId) {
+    if (!customerId || selectedCustomer?.id !== customerId) {
       toast.error('请先选择报价客户');
       return;
     }
@@ -255,10 +313,13 @@ export function QuotationsPage(): React.JSX.Element {
     setChecking(true);
     try {
       const [res, hist] = await Promise.all([
-        apiPost<QuoteCheckResult>('/agent/quote-checks', { customerId, items: validItems }),
+        apiPost<QuoteCheckResult>('/agent/quote-checks', {
+          customerId, quotationId: editingId ?? undefined, currency, items: validItems,
+          expectedExchangeRateVersion: usedRateVersion ?? exchangeRate?.version,
+        }),
         apiGet<ProductHistoricalQuoteRef[]>('/quotations/history-by-product', { params: { q: validItems[0].name } }),
       ]);
-      setQuoteCheck(res);
+      setQuoteCheckResult({ input: quoteCheckInput, data: res });
       setHistoryRefs(hist);
       toast.success('AI 报价体检完成');
     } catch (e) {
@@ -269,7 +330,7 @@ export function QuotationsPage(): React.JSX.Element {
   };
 
   const saveQuotation = async () => {
-    if (!customerId) { toast.error('请选择客户'); return; }
+    if (!customerId || selectedCustomer?.id !== customerId) { toast.error('请选择客户'); return; }
     if (!title.trim()) { toast.error('请填写报价标题'); return; }
     const cleanItems = rows.filter((r) => r.productName.trim()).map((r) => ({
       ...(r.productId ? { productId: r.productId } : {}),
@@ -291,6 +352,7 @@ export function QuotationsPage(): React.JSX.Element {
         title: title.trim(),
         items: cleanItems,
         currency,
+        expectedExchangeRateVersion: usedRateVersion,
         incoterm,
         shippingMethod,
         destinationPort: destinationPort.trim() || undefined,
@@ -310,6 +372,8 @@ export function QuotationsPage(): React.JSX.Element {
         setEditingId(saved.id);
         toast.success(`报价单 ${saved.quotationNo} 已创建`);
       }
+      setLockedRate(saved.exchangeRate);
+      setRows(previous => previous.map(row => ({ ...row, exchangeRateVersion: undefined })));
       await loadAll();
     } catch (e) {
       toast.error(toErrorMessage(e, '保存报价单失败'));
@@ -323,6 +387,8 @@ export function QuotationsPage(): React.JSX.Element {
     setCustomerId(q.customerId);
     setTitle(q.title);
     setCurrency(q.currency);
+    setLockedRate(q.exchangeRate);
+    setQuoteCheckResult(null);
     setIncoterm(q.incoterm ?? 'FOB');
     setShippingMethod(q.shippingMethod ?? 'sea');
     setDestinationPort(q.destinationPort ?? '');
@@ -435,12 +501,17 @@ export function QuotationsPage(): React.JSX.Element {
             <Badge variant="outline" className="text-xs">
               {config?.pricingMode === 'costing_approved' ? '模式：非标 RFQ 核价' : '模式：目录阶梯价'}
             </Badge>
+            {canApprove && <ProjectExchangeRateDialog rate={projectRate} onSaved={setProjectRate} />}
             <Button variant="ghost" size="sm" onClick={() => void loadAll()} loading={loading}>
               <RefreshCw className="h-3.5 w-3.5" />刷新
             </Button>
           </div>
         }
       />
+
+      {Boolean(summary?.unconvertedCount) && <p className="text-xs text-muted-foreground">
+        报价金额以美元汇总。{summary?.unconvertedCount} 份报价缺少锁定汇率，原币金额可在列表查看。
+      </p>}
 
       {/* Unified Quotation & RFQ Telemetry Bar + Mode Switcher */}
       <div className="os-telemetry-strip">
@@ -499,14 +570,7 @@ export function QuotationsPage(): React.JSX.Element {
                 <CardTitle className="text-sm">选择报价客户</CardTitle>
               </CardHeader>
               <CardContent className="space-y-2.5 text-xs">
-                <Select value={customerId} onValueChange={setCustomerId}>
-                  <SelectTrigger><SelectValue placeholder="请选择客户" /></SelectTrigger>
-                  <SelectContent>
-                    {customers.map((c) => (
-                      <SelectItem key={c.id} value={c.id}>{c.company ? `${c.name} · ${c.company}` : c.name}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <CustomerSearchSelect value={customerId} onChange={setCustomerId} onResolved={setSelectedCustomer} autoSelect />
                 {selectedCustomer ? (
                   <div className="space-y-1 rounded-md bg-muted/40 p-2.5">
                     <p className="font-semibold">{selectedCustomer.name}</p>
@@ -526,7 +590,7 @@ export function QuotationsPage(): React.JSX.Element {
                 <CardDescription className="text-xs">点击产品自动按阶梯价、MOQ 与交期填入明细</CardDescription>
               </CardHeader>
               <CardContent className="space-y-2">
-                <Input value={productSearch} onChange={(e) => setProductSearch(e.target.value)} placeholder="搜索 SKU / 名称…" className="h-8 text-xs" />
+                <Input value={productSearch} onChange={(e) => setProductSearch(e.target.value)} placeholder="搜索 SKU / 名称…" maxLength={200} className="h-8 text-xs" />
                 <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
                   {filteredProducts.map((p) => (
                     <button
@@ -551,7 +615,7 @@ export function QuotationsPage(): React.JSX.Element {
                       <Plus className="h-3.5 w-3.5 shrink-0 text-primary" />
                     </button>
                   ))}
-                  {filteredProducts.length === 0 ? <p className="py-4 text-center text-xs text-muted-foreground">暂无匹配产品</p> : null}
+                  {filteredProducts.length === 0 ? <p className="py-4 text-center text-xs text-muted-foreground">{productSearchFailed ? '产品查询失败' : productResults?.query === productSearch.trim() ? '暂无匹配产品' : '正在查询产品…'}</p> : null}
                 </div>
               </CardContent>
             </Card>
@@ -569,7 +633,7 @@ export function QuotationsPage(): React.JSX.Element {
                   <CardDescription className="text-xs">支持 Incoterms、目的港、预估运费、待核价行标记与一键 PDF 导出</CardDescription>
                 </div>
                 {editingId ? (
-                  <Button size="sm" variant="ghost" onClick={() => { setEditingId(null); setTitle(''); setRows([EMPTY_ROW()]); }}>
+                  <Button size="sm" variant="ghost" onClick={() => { setEditingId(null); setLockedRate(undefined); setTitle(''); setEstimatedFreight(0); setStatus('draft'); setRows([EMPTY_ROW()]); setQuoteCheckResult(null); }}>
                     新建空白单
                   </Button>
                 ) : null}
@@ -595,12 +659,17 @@ export function QuotationsPage(): React.JSX.Element {
               <div className="grid gap-3 sm:grid-cols-2 2xl:grid-cols-4">
                 <div>
                   <Label>币种</Label>
-                  <Select value={currency} onValueChange={(v) => setCurrency(v as QuotationCurrency)}>
+                  <Select value={currency} disabled={!canChangeCurrency} onValueChange={(v) => setCurrency(v as QuotationCurrency)}>
                     <SelectTrigger className="mt-1"><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      {(['USD', 'EUR', 'GBP', 'CNY'] as const).map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                      {QUOTATION_CURRENCY_VALUES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
                     </SelectContent>
                   </Select>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {exchangeRate ? `汇率版本 ${exchangeRate.version.slice(0, 8)} · 有效至 ${formatDate(exchangeRate.validUntil)}`
+                      : '缺少有效项目汇率，跨币种报价待核对'}
+                    {!canChangeCurrency && !editingId ? ' · 清空明细价格和运费后可更换币种' : ''}
+                  </p>
                 </div>
                 <div>
                   <Label>贸易条款 (Incoterm)</Label>
@@ -672,7 +741,7 @@ export function QuotationsPage(): React.JSX.Element {
                             <Input type="number" min={1} value={r.quantity} onChange={(e) => updateRowQty(idx, Number(e.target.value) || 0)} className="h-7 px-2 text-xs tabular-nums" />
                           </td>
                           <td className="p-1.5">
-                            <Input type="number" min={0} step="0.01" value={r.unitPrice} onChange={(e) => setRows((p) => p.map((x, i) => i === idx ? { ...x, unitPrice: Number(e.target.value) || 0 } : x))} className="h-7 px-2 text-xs tabular-nums" />
+                            <Input type="number" min={0} step="0.01" value={r.unitPrice} onChange={(e) => setRows((p) => p.map((x, i) => i === idx ? { ...x, unitPrice: Number(e.target.value) || 0, exchangeRateVersion: undefined } : x))} className="h-7 px-2 text-xs tabular-nums" />
                           </td>
                           <td className="p-1.5">
                             <Select value={r.pricingStatus} onValueChange={(v) => setRows((p) => p.map((x, i) => i === idx ? { ...x, pricingStatus: v as 'approved' | 'pending' } : x))}>
@@ -822,7 +891,7 @@ export function QuotationsPage(): React.JSX.Element {
                         </div>
                         {it.margin ? (
                           <p className={`text-[11px] font-medium ${it.margin.belowTarget ? 'text-destructive' : 'text-emerald-700 dark:text-emerald-300'}`}>
-                            预计毛利率：{it.margin.marginPct}%（目标 ≥ {it.margin.targetMarginPct}% · 成本 {it.margin.unitCost}）
+                            预计毛利率：{it.margin.marginPct}%（目标 ≥ {it.margin.targetMarginPct}% · 成本 {formatMoney(it.margin.unitCost, it.margin.currency)}）
                           </p>
                         ) : null}
                         <ul className="space-y-0.5 text-[11px] text-muted-foreground">
@@ -878,12 +947,7 @@ export function QuotationsPage(): React.JSX.Element {
               <div className="grid gap-3 sm:grid-cols-4">
                 <div>
                   <Label>客户</Label>
-                  <Select value={rfqCustomerId} onValueChange={setRfqCustomerId}>
-                    <SelectTrigger className="mt-1"><SelectValue placeholder="选择客户" /></SelectTrigger>
-                    <SelectContent>
-                      {customers.map((c) => <SelectItem key={c.id} value={c.id}>{c.company || c.name}</SelectItem>)}
-                    </SelectContent>
-                  </Select>
+                  <CustomerSearchSelect value={rfqCustomerId} onChange={setRfqCustomerId} autoSelect />
                 </div>
                 <div>
                   <Label>RFQ 标题</Label>

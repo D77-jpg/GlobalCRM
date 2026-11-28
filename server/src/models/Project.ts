@@ -1,5 +1,6 @@
 import './tenant-setup';
 import { Schema, model, Types, type HydratedDocument, type Model } from 'mongoose';
+import { quotationExchangeRateDefinition, type QuotationExchangeRate } from './quotation-exchange-rate';
 
 export type ProjectStatus = 'active' | 'archived';
 
@@ -118,6 +119,7 @@ export interface IProject {
   mailCompliance?: ProjectMailCompliance;
   /** Set by the first-use checklist; null/undefined means onboarding is pending. */
   onboardingCompletedAt?: Date;
+  quotationExchangeRate?: QuotationExchangeRate;
   status: ProjectStatus;
   isDefault: boolean;
   createdBy?: Types.ObjectId;
@@ -243,6 +245,7 @@ const ProjectSchema = new Schema<IProject>(
       trackingEnabled: { type: Boolean, default: true },
     },
     onboardingCompletedAt: Date,
+    quotationExchangeRate: { type: quotationExchangeRateDefinition },
     status: { type: String, enum: ['active', 'archived'], default: 'active', index: true },
     isDefault: { type: Boolean, default: false },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' },

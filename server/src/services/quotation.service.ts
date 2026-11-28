@@ -29,6 +29,8 @@ import { assertCustomerAccess, customerRefScope, isProjectManager, projectScope,
 import { roundMoney } from '../models';
 import { createLogger } from '../config/logger';
 import { updateCustomer } from './customer.service';
+import type { QuotationExchangeRate } from '../models/quotation-exchange-rate';
+import { activeExchangeRate, getProjectExchangeRate, reportQuotationAmount } from './quotation-exchange-rate.service';
 import type { AuthUser } from '../types/express';
 import type {
   CreateQuotationInput,
@@ -96,6 +98,7 @@ export interface QuotationDto {
   title: string;
   items: QuotationItemDto[];
   currency: QuotationCurrency;
+  exchangeRate?: QuotationExchangeRate;
   totalAmount: number;
   incoterm?: 'EXW' | 'FOB' | 'CIF' | 'CFR' | 'DDP' | 'DDU' | 'DAP';
   shippingMethod?: 'sea' | 'air' | 'express' | 'rail' | 'other';
@@ -184,6 +187,7 @@ function toQuotationDto(doc: Record<string, unknown>): QuotationDto {
     items,
     currency: (doc.currency as QuotationCurrency) ?? 'USD',
     totalAmount,
+    ...(doc.exchangeRate ? { exchangeRate: doc.exchangeRate as QuotationExchangeRate } : {}),
     ...(doc.incoterm ? { incoterm: doc.incoterm as QuotationDto['incoterm'] } : {}),
     ...(doc.shippingMethod ? { shippingMethod: doc.shippingMethod as QuotationDto['shippingMethod'] } : {}),
     ...(doc.destinationPort ? { destinationPort: String(doc.destinationPort) } : {}),
@@ -360,6 +364,12 @@ async function linkCustomerToQuotationStage(
   }
 }
 
+function assertExpectedExchangeRate(expected: string | undefined, rate?: QuotationExchangeRate): void {
+  if (expected && rate?.version !== expected) {
+    throw ApiError.conflict('报价汇率已更新或过期，请重新核价');
+  }
+}
+
 /** 新建报价单 */
 export async function createQuotation(
   customerId: string,
@@ -376,8 +386,12 @@ export async function createQuotation(
   assertCustomerAccess(actor, customer.ownerId, customer.projectId);
 
   const { items, totalAmount } = computeQuotationTotals(input.items);
+  const projectId = requireProjectId(actor);
+  const exchangeRate = activeExchangeRate(await getProjectExchangeRate(projectId));
+  assertExpectedExchangeRate(input.expectedExchangeRateVersion, exchangeRate);
   const fields: Partial<IQuotation> = {
-    projectId: requireProjectId(actor),
+    projectId,
+    exchangeRate,
     customerId: customer._id,
     title: input.title,
     items: items.map(({ productId, ...item }) => ({
@@ -391,7 +405,7 @@ export async function createQuotation(
     ...(input.destinationPort ? { destinationPort: input.destinationPort } : {}),
     ...(input.estimatedFreight !== undefined ? {
       estimatedFreight: roundMoney(input.estimatedFreight),
-      grandTotal: roundMoney(totalAmount + input.estimatedFreight),
+      grandTotal: roundMoney(totalAmount + roundMoney(input.estimatedFreight)),
     } : {}),
     validityDate: input.validityDate,
     paymentTerms: input.paymentTerms,
@@ -442,6 +456,18 @@ export async function updateQuotation(
   if (!customer) throw ApiError.notFound(`客户不存在或已被删除（id=${customerId}）`);
   assertCustomerAccess(actor, customer.ownerId, customer.projectId);
 
+  const filter = { _id: new Types.ObjectId(quotationId), customerId: customer._id, ...projectScope(actor) };
+  const existing = await Quotation.findOne(filter).select('currency exchangeRate estimatedFreight totalAmount version').lean();
+  if (!existing) throw ApiError.notFound('报价单不存在或无权修改');
+  const changesCurrency = input.currency !== undefined && input.currency !== (existing.currency ?? 'USD');
+  if (changesCurrency && (!input.items || (existing.estimatedFreight && input.estimatedFreight === undefined))) {
+    throw ApiError.badRequest('变更报价币种时，请同时提供新币种的全部明细价格和运费');
+  }
+  const exchangeRate = changesCurrency
+    ? activeExchangeRate(await getProjectExchangeRate(requireProjectId(actor)))
+    : existing.exchangeRate;
+  assertExpectedExchangeRate(input.expectedExchangeRateVersion, exchangeRate);
+
   const patch: Record<string, unknown> = {};
   if (input.title !== undefined) patch.title = input.title;
   if (input.currency !== undefined) patch.currency = input.currency;
@@ -464,10 +490,12 @@ export async function updateQuotation(
       ...(it.productId ? { productId: new Types.ObjectId(it.productId) } : {}),
     }));
     patch.totalAmount = totalAmount;
-    if (input.estimatedFreight !== undefined) {
-      patch.grandTotal = roundMoney(totalAmount + input.estimatedFreight);
-    }
   }
+  if (input.items !== undefined || input.estimatedFreight !== undefined) {
+    patch.grandTotal = roundMoney(Number(patch.totalAmount ?? existing.totalAmount ?? 0)
+      + Number(patch.estimatedFreight ?? existing.estimatedFreight ?? 0));
+  }
+  if (exchangeRate && changesCurrency) patch.exchangeRate = exchangeRate;
   if (input.quotationNo !== undefined) {
     patch.quotationNo = await resolveQuotationNo(input.quotationNo, quotationId, actor);
   }
@@ -475,14 +503,14 @@ export async function updateQuotation(
   let doc: QuotationDocument | null;
   try {
     doc = await Quotation.findOneAndUpdate(
-      { _id: new Types.ObjectId(quotationId), customerId: new Types.ObjectId(customerId), ...projectScope(actor) },
-      { $set: patch, $inc: { version: 1 }, ...(input.status === "sent" ? {$min:{globalSiteSentAt:new Date()}} : {}) },
+      { ...filter, version: existing.version ?? null },
+      { $set: patch, $inc: { version: 1 }, ...(changesCurrency && !exchangeRate ? { $unset: { exchangeRate: 1 } } : {}), ...(input.status === "sent" ? {$min:{globalSiteSentAt:new Date()}} : {}) },
       { new: true, runValidators: true },
     );
   } catch (error) {
     mapWriteError(error);
   }
-  if (!doc) throw ApiError.notFound('报价单不存在或无权修改');
+  if (!doc) throw ApiError.conflict('报价已被修改或删除，请刷新后重试');
 
   logger.info(`编辑报价单: ${doc.quotationNo} customer=${customerId}`);
   return toDto(doc);
@@ -561,10 +589,11 @@ export async function getQuotationSummary(actor?: AuthUser): Promise<{
   pendingApproval: number;
   acceptedAmount: number;
   activePipelineAmount: number;
+  unconvertedCount: number;
 }> {
   const filter = await customerRefScope(actor);
   const docs = await Quotation.find(filter)
-    .select('status approvalStatus totalAmount grandTotal')
+    .select('status approvalStatus totalAmount grandTotal estimatedFreight currency exchangeRate')
     .lean();
   let draft = 0;
   let sent = 0;
@@ -573,12 +602,14 @@ export async function getQuotationSummary(actor?: AuthUser): Promise<{
   let pendingApproval = 0;
   let acceptedAmount = 0;
   let activePipelineAmount = 0;
+  let unconvertedCount = 0;
   for (const d of docs) {
-    const amt = typeof d.grandTotal === 'number' ? d.grandTotal : Number(d.totalAmount ?? 0);
+    const amt = reportQuotationAmount(d);
+    if (amt === undefined && ['sent', 'negotiating', 'accepted'].includes(d.status)) unconvertedCount += 1;
     if (d.status === 'draft') draft += 1;
-    else if (d.status === 'sent') { sent += 1; activePipelineAmount += amt; }
-    else if (d.status === 'negotiating') { negotiating += 1; activePipelineAmount += amt; }
-    else if (d.status === 'accepted') { accepted += 1; acceptedAmount += amt; }
+    else if (d.status === 'sent') { sent += 1; activePipelineAmount += amt ?? 0; }
+    else if (d.status === 'negotiating') { negotiating += 1; activePipelineAmount += amt ?? 0; }
+    else if (d.status === 'accepted') { accepted += 1; acceptedAmount += amt ?? 0; }
     if (d.approvalStatus === 'pending_approval') pendingApproval += 1;
   }
   return {
@@ -590,6 +621,7 @@ export async function getQuotationSummary(actor?: AuthUser): Promise<{
     pendingApproval,
     acceptedAmount: roundMoney(acceptedAmount),
     activePipelineAmount: roundMoney(activePipelineAmount),
+    unconvertedCount,
   };
 }
 

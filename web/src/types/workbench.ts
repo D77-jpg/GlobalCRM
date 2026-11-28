@@ -214,6 +214,7 @@ export interface QuotationSummaryDto {
   pendingApproval: number;
   acceptedAmount: number;
   activePipelineAmount: number;
+  unconvertedCount?: number;
 }
 
 export interface ProductHistoricalQuoteRef {
@@ -242,6 +243,7 @@ export interface DecisionAnalytics {
     negotiating: number;
     accepted: number;
     acceptedAmount: number;
+    unconvertedCount?: number;
     pipelineAmount: number;
     pendingApproval: number;
   };

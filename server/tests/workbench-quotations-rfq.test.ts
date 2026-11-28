@@ -122,6 +122,7 @@ test('standard quotation with Incoterms, freight, margin check, historical ref, 
     moq: '50 pcs',
     leadTime: '20-25 days',
     unitCost: 26,
+    unitCostCurrency: 'USD',
     targetMarginPct: 20,
     floorPrice: 34,
     floorPriceCurrency: 'USD',
@@ -149,6 +150,7 @@ test('standard quotation with Incoterms, freight, margin check, historical ref, 
   // 2. Real-time quote-check detects low margin (< 20%)
   const priceCheck = {
     customerId,
+    currency: 'USD',
     items: [{ name: 'KNT-25108', quantity: 100, unitPrice: 28 }],
   };
   const salesCheck = await reqAs('sales', 'POST', '/agent/quote-checks', priceCheck);
@@ -276,4 +278,70 @@ test('custom RFQ evaluates craft & US anti-dumping risks, exports xlsx, and conv
   assert.equal(conv.quotation.items.length, 2);
   assert.equal(conv.quotation.items[0].pricingStatus, 'approved');
   assert.equal(conv.quotation.items[1].pricingStatus, 'pending');
+});
+
+test('project rates lock quote and margin across rotation, preserve original money and count unconverted history', async () => {
+  const endpoint = '/quotations/exchange-rates';
+  const validUntil = new Date(Date.now() + 3_600_000).toISOString();
+  const rate = { expectedVersion: null, validUntil, rates: { CNY: 0.14, EUR: 1.08, JPY: 0.0064 } };
+  assert.equal((await reqAs('sales', 'PUT', endpoint, rate)).status, 403);
+  const first = await reqAs('admin', 'PUT', endpoint, rate);
+  assert.equal(first.status, 200);
+  const { data: original } = await first.json() as any;
+  assert.equal((await reqAs('admin', 'PUT', endpoint, rate)).status, 409);
+  assert.equal((await reqAs('admin', 'PUT', endpoint, { ...rate, rates: { USD: 2 } })).status, 422);
+
+  const product = await reqAs('admin', 'POST', '/products', {
+    sku: 'FX-MARGIN-SKU', name: 'FX Margin Product', unitCost: 15, unitCostCurrency: 'CNY', targetMarginPct: 40,
+    priceTiers: [{ minQuantity: 1, unitPrice: 5, currency: 'USD' }],
+  });
+  assert.equal(product.status, 201);
+  const quoteInput = {
+    customerId, title: 'Locked CNY Quote', status: 'accepted', currency: 'CNY',
+    items: [{ sku: 'FX-MARGIN-SKU', productName: 'FX Margin Product', quantity: 10, unitPrice: 50 }],
+    estimatedFreight: 25, expectedExchangeRateVersion: original.version,
+  };
+  const before = (await (await reqAs('admin', 'GET', '/quotations/summary')).json() as any).data;
+  const created = await reqAs('sales', 'POST', '/quotations', quoteInput);
+  assert.equal(created.status, 201);
+  const { data: quote } = await created.json() as any;
+  assert.equal(quote.currency, 'CNY');
+  assert.equal(quote.grandTotal, 525);
+  assert.equal(quote.exchangeRate.rates.CNY, 0.14);
+
+  const rotated = await reqAs('admin', 'PUT', endpoint, { ...rate, expectedVersion: original.version, rates: { CNY: 0.12 } });
+  assert.equal(rotated.status, 200);
+  assert.equal((await reqAs('sales', 'POST', '/quotations', quoteInput)).status, 409);
+  const quotePath = `/customers/${customerId}/quotations/${quote.id}`;
+  const freight = await reqAs('sales', 'PUT', quotePath, { estimatedFreight: 50 });
+  assert.equal(freight.status, 200);
+  const changed = (await freight.json() as any).data;
+  assert.equal(changed.grandTotal, 550);
+  assert.equal(changed.exchangeRate.version, original.version);
+  assert.equal((await reqAs('sales', 'PUT', quotePath, { currency: 'USD' })).status, 400);
+
+  const checkInput = { customerId, currency: 'USD', items: [{ name: 'FX-MARGIN-SKU', quantity: 10, unitPrice: 5 }] };
+  const freshCheck = (await (await reqAs('admin', 'POST', '/agent/quote-checks', checkInput)).json() as any).data;
+  assert.equal(freshCheck.items[0].margin.marginPct, 64);
+  const lockedCheck = (await (await reqAs('admin', 'POST', '/agent/quote-checks', { ...checkInput, currency: 'CNY',
+    quotationId: quote.id, items: [{ name: 'FX-MARGIN-SKU', quantity: 10, unitPrice: 50 }],
+  })).json() as any).data;
+  assert.equal(lockedCheck.items[0].margin.marginPct, 70);
+  const salesCheck = await reqAs('sales', 'POST', '/agent/quote-checks', checkInput);
+  assert.doesNotMatch(await salesCheck.text(), /unitCost|targetMarginPct|marginPct|预计毛利率/);
+
+  const { Quotation } = await import('../src/models');
+  const historic = await Quotation.create({
+    customerId, projectId, quotationNo: 'LEGACY-JPY', title: 'Historical JPY', currency: 'JPY',
+    status: 'accepted', items: [{ productName: 'Legacy', quantity: 1, unitPrice: 10000 }],
+  });
+  const historicalEdit = await reqAs('sales', 'PUT', `/customers/${customerId}/quotations/${historic.id}`, { notes: 'Reviewed' });
+  assert.equal(historicalEdit.status, 200);
+  const hist = (await historicalEdit.json() as any).data;
+  assert.equal(hist.totalAmount, 10000);
+  assert.equal(hist.currency, 'JPY');
+  assert.equal(hist.exchangeRate, undefined);
+  const after = (await (await reqAs('admin', 'GET', '/quotations/summary')).json() as any).data;
+  assert.equal(after.acceptedAmount, before.acceptedAmount + 77);
+  assert.equal(after.unconvertedCount, before.unconvertedCount + 1);
 });

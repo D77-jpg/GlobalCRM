@@ -16,6 +16,12 @@ const quotationCurrencySchema = z.enum(QUOTATION_CURRENCY, {
   error: '报价币种取值非法',
 });
 
+export const configureExchangeRateSchema = z.object({
+  expectedVersion: z.uuid().nullable(),
+  validUntil: isoDateSchema,
+  rates: z.partialRecord(z.enum(QUOTATION_CURRENCY.filter(currency => currency !== 'USD')), z.number().min(0.00000001).max(1_000_000)),
+}).strict();
+
 /** 状态筛选：全部 + 6 种报价状态 */
 const quotationStatusFilterSchema = z.enum(['all', ...QUOTATION_STATUS] as const);
 
@@ -77,6 +83,7 @@ export const createQuotationSchema = z.object({
   title: z.string().trim().min(1, '报价标题为必填项').max(200, '报价标题不能超过 200 个字符'),
   items: quotationItemsSchema,
   currency: quotationCurrencySchema.default('USD'),
+  expectedExchangeRateVersion: z.uuid().optional(),
   /** 有效期（空串 / null / 不传均表示未设置） */
   validityDate: validityDateCreateSchema,
   incoterm: quotationIncotermSchema.optional(),
@@ -105,6 +112,7 @@ export const updateQuotationSchema = z
     title: z.string().trim().min(1, '报价标题为必填项').max(200, '报价标题不能超过 200 个字符'),
     items: quotationItemsSchema,
     currency: quotationCurrencySchema,
+    expectedExchangeRateVersion: z.uuid().optional(),
     validityDate: validityDateUpdateSchema,
     incoterm: quotationIncotermSchema.optional(),
     shippingMethod: quotationShippingSchema.optional(),

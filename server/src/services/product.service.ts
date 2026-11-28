@@ -8,7 +8,7 @@ import type {CreateProductInput,ImportProductsInput,ListProductsQuery,UpdateProd
 
 export interface ProductDto{
   id:string;sku:string;name:string;category?:string;description?:string;status:IProduct['status'];
-  specs:ProductSpec[];priceTiers:ProductPriceTier[];moq?:string;leadTime?:string;imageUrl?:string;unitCost?:number;targetMarginPct?:number;notes?:string;source?:string;
+  specs:ProductSpec[];priceTiers:ProductPriceTier[];moq?:string;leadTime?:string;imageUrl?:string;unitCost?:number;unitCostCurrency?:NonNullable<IProduct['unitCostCurrency']>;targetMarginPct?:number;notes?:string;source?:string;
   floorPrice?:number;floorPriceCurrency?:NonNullable<IProduct['floorPriceCurrency']>;
   effectiveFrom?:Date;effectiveUntil?:Date;createdAt:Date;updatedAt:Date;
 }
@@ -21,7 +21,8 @@ function toDto(row:IProduct & {_id:Types.ObjectId},actor:AuthUser):ProductDto{
     id:String(row._id),sku:row.sku,name:row.name,category:row.category,description:row.description,status:row.status,
     specs:row.specs??[],priceTiers:row.priceTiers??[],moq:row.moq,leadTime:row.leadTime,
     ...(row.imageUrl?{imageUrl:row.imageUrl}:{}),
-    ...(canSeeCost && row.unitCost!==undefined?{unitCost:row.unitCost}:{}),
+    ...(canSeeCost && typeof row.unitCost==='number'?{unitCost:row.unitCost}:{}),
+    ...(canSeeCost && typeof row.unitCost==='number' && row.unitCostCurrency?{unitCostCurrency:row.unitCostCurrency}:{}),
     ...(canSeeCost && row.targetMarginPct!==undefined?{targetMarginPct:row.targetMarginPct}:{}),
     ...(actor.role !== 'viewer' && typeof row.floorPrice === 'number' && row.floorPriceCurrency
       ? { floorPrice: row.floorPrice, floorPriceCurrency: row.floorPriceCurrency } : {}),
@@ -43,7 +44,7 @@ export async function listProducts(query:ListProductsQuery,actor:AuthUser):Promi
     filter.$or=[{sku:rx},{name:rx},{category:rx},{description:rx},{'specs.value':rx}];
   }
   const [rows,total]=await Promise.all([
-    Product.find(filter).sort({[page.sortBy]:page.sortOrder}).skip(page.skip).limit(page.limit).lean(),
+    Product.find(filter).sort({[page.sortBy]:page.sortOrder,_id:page.sortOrder}).skip(page.skip).limit(page.limit).lean(),
     Product.countDocuments(filter),
   ]);
   return buildPaginated(rows.map(row=>toDto(row,actor)),total,page.page,page.limit);

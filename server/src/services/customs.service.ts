@@ -1,3 +1,5 @@
+import { reportQuotationAmount } from './quotation-exchange-rate.service';
+import { roundMoney } from '../models/Quotation';
 import { createHash } from 'node:crypto';
 import { Types, type FilterQuery } from 'mongoose';
 import { ApiError } from '../utils/ApiError';
@@ -1006,8 +1008,9 @@ export async function getCustomsAttribution(projectId: Types.ObjectId) {
     ],
   }).select('status createdAt').lean();
   const quotations = customerIds.length
-    ? await Quotation.find({ projectId, customerId: { $in: customerIds } }).select('status totalAmount currency customerId').lean()
+    ? await Quotation.find({ projectId, customerId: { $in: customerIds } }).select('status totalAmount currency exchangeRate customerId').lean()
     : [];
+  const amounts = quotations.map(quotation => reportQuotationAmount(quotation, false));
   const prospectStatus = prospects.reduce<Record<string, number>>((acc, prospect) => {
     acc[prospect.status] = (acc[prospect.status] ?? 0) + 1;
     return acc;
@@ -1022,7 +1025,9 @@ export async function getCustomsAttribution(projectId: Types.ObjectId) {
     quotations: {
       total: quotations.length,
       accepted: quotations.filter((quotation) => quotation.status === 'accepted').length,
-      value: quotations.reduce((sum, quotation) => sum + Number(quotation.totalAmount ?? 0), 0),
+      value: roundMoney(amounts.reduce<number>((sum, amount) => sum + (amount ?? 0), 0)),
+      currency: 'USD' as const,
+      unconvertedCount: amounts.filter(amount => amount === undefined).length,
     },
   };
 }

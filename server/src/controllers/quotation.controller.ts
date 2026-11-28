@@ -31,6 +31,7 @@ import {
   updateQuotationStatus,
 } from '../services/quotation.service';
 import { renderCrmQuotationPdf } from '../services/quotation-pdf.service';
+import { configureProjectExchangeRate, getProjectExchangeRate } from '../services/quotation-exchange-rate.service';
 import { requireProjectId } from '../utils/access';
 import type {
   CreateQuotationInput,
@@ -52,6 +53,15 @@ export const listQuotationsHandler = asyncHandler(async (req: Request, res: Resp
 export const getQuotationHandler = asyncHandler(async (req: Request, res: Response) => {
   const data = await getQuotation(req.params.id, req.user);
   sendSuccess(res, data);
+});
+
+export const getQuotationExchangeRateHandler = asyncHandler(async (req: Request, res: Response) => {
+  const rate = await getProjectExchangeRate(requireProjectId(req.user));
+  sendSuccess(res, rate ?? null);
+});
+
+export const configureQuotationExchangeRateHandler = asyncHandler(async (req: Request, res: Response) => {
+  sendSuccess(res, await configureProjectExchangeRate(req.user!, req.body));
 });
 
 /** GET /api/quotations/summary —— 报价工作台状态统计 KPI */

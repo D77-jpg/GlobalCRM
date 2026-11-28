@@ -10,6 +10,7 @@ import { personalSentMailMigration } from './019-personal-sent-mail';
 import { groupReplyMigration } from './020-group-mail-reply';
 import { customerRecycleMigration } from './021-customer-recycle-bin';
 import { channelMediaMigration } from './022-channel-media';
+import { quotationExchangeRateMigration } from './023-quotation-exchange-rate';
 import {globalSiteWebhookMigration} from './010-globalsite-webhooks';
 import {globalSiteInquiryMigration} from './009-globalsite-inquiries';
 import { defaultOrganizationMigration } from './001-default-organization';
@@ -46,4 +47,5 @@ export const migrations: Migration[] = [
   groupReplyMigration,
   customerRecycleMigration,
   channelMediaMigration,
+  quotationExchangeRateMigration,
 ];

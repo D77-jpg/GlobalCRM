@@ -38,7 +38,8 @@ export interface IProduct{
   /** Optional product thumbnail (compressed data URL or https URL). */
   imageUrl?:string;
   /** Internal reference unit cost for margin estimation; never exported externally. */
-  unitCost?:number;
+  unitCost?:number | null;
+  unitCostCurrency?:QuotationCurrency | null;
   /** Target gross margin percentage (e.g. 20 means 20%). */
   targetMarginPct?:number;
   /** Manually set sales floor. The amount and currency are set or cleared together. */
@@ -87,6 +88,7 @@ const ProductSchema=new Schema<IProduct>({
   leadTime:{type:String,trim:true,maxlength:120},
   imageUrl:{type:String,trim:true,maxlength:600000},
   unitCost:{type:Number,min:0},
+  unitCostCurrency:{type:String,enum:[...QUOTATION_CURRENCY,null]},
   targetMarginPct:{type:Number,min:0,max:99},
   floorPrice:{type:Number,min:0.000001},
   floorPriceCurrency:{type:String,enum:[...QUOTATION_CURRENCY,null]},

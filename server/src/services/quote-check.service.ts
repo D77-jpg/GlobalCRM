@@ -1,5 +1,8 @@
 import {Types} from 'mongoose';
-import {Quotation} from '../models';
+import {Quotation, roundMoney} from '../models';
+import { QUOTATION_CURRENCY, type QuotationCurrency } from '../constants';
+import { requireProjectId } from '../utils/access';
+import { activeExchangeRate, convertQuotationAmount, getProjectExchangeRate } from './quotation-exchange-rate.service';
 import {ApiError} from '../utils/ApiError';
 import {getCustomerByIdOrThrow} from './customer.service';
 import {activeProducts,tierForQuantity,type ProductDto} from './product.service';
@@ -12,10 +15,10 @@ export interface QuoteCheckItem{
   requestedName:string;
   requestedQuantity?:number;
   requestedUnitPrice?:number;
-  product?:{id:string;sku:string;name:string;category?:string;unitCost?:number;targetMarginPct?:number};
+  product?:{id:string;sku:string;name:string;category?:string;unitCost?:number;unitCostCurrency?:QuotationCurrency;targetMarginPct?:number};
   tier?:{minQuantity:number;maxQuantity?:number;unitPrice:number;currency:string;moq?:string;leadTime?:string};
   quoted?:{quotationId:string;quotationNo:string;productName:string;quantity:number;unitPrice:number;currency:string;createdAt:Date};
-  margin?:{unitCost:number;proposedPrice:number;marginPct:number;targetMarginPct:number;belowTarget:boolean};
+  margin?:{unitCost:number;proposedPrice:number;currency:QuotationCurrency;marginPct:number;targetMarginPct:number;belowTarget:boolean};
   status:QuoteCheckStatus;
   messages:string[];
 }
@@ -32,6 +35,9 @@ export interface QuoteCheckResult{
 export interface QuoteCheckInput{
   analysisId?:string;
   customerId?:string;
+  currency?:QuotationCurrency;
+  quotationId?:string;
+  expectedExchangeRateVersion?:string;
   items?:{name:string;quantity?:number;unitPrice?:number}[];
 }
 
@@ -41,6 +47,18 @@ function parseQuantity(text:string|undefined):number|undefined{
   if(!m)return undefined;
   const value=Number(m[1].replace(/,/g,''));
   return Number.isFinite(value)&&value>0?value:undefined;
+}
+
+function parseExplicitPrice(text: string) {
+  const currencies = QUOTATION_CURRENCY.join('|');
+  const value = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`;
+  const pattern = new RegExp(String.raw`^(?:(${currencies})\s+(${value})|(${value})\s+(${currencies}))$`, 'i');
+  const match = pattern.exec(text);
+  if (!match) return undefined;
+  const [, prefix, next, previous, suffix] = match;
+  const amount = Number((next ?? previous).replace(/,/g, ''));
+  if (!Number.isFinite(amount) || amount < 0) return undefined;
+  return { amount, currency: (prefix ?? suffix).toUpperCase() as QuotationCurrency };
 }
 
 function normalize(value:string){return value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();}
@@ -67,33 +85,46 @@ function matchProduct(name:string,products:ProductDto[]):ProductMatch|undefined{
   return best?{product:best.product,confidence:'fuzzy'}:undefined;
 }
 
-function matchQuotationItem(name:string,quotation:{items:{productName:string;model?:string;quantity:number;unitPrice:number}[]}){
+function matchQuotationItem(name:string,quotation:{items:{productName:string;sku?:string;model?:string;quantity:number;unitPrice:number}[]}){
   const wanted=normalize(name);
   return quotation.items.find(item=>{
-    const values=[item.productName,item.model].filter(Boolean).map(value=>normalize(String(value)));
+    const values=[item.productName,item.sku,item.model].filter(Boolean).map(value=>normalize(String(value)));
     return values.some(value=>value===wanted||value.includes(wanted)||wanted.includes(value));
   });
 }
 
 export async function checkQuote(input:QuoteCheckInput,actor:AuthUser):Promise<QuoteCheckResult>{
-  let analysisId:string|undefined;let customerId=input.customerId;let targetPrice:number|undefined;
+  let analysisId:string|undefined;let customerId=input.customerId;
   let requested=input.items??[];
+  let mentionedPrice: string | undefined;
   if(input.analysisId){
     const analysis=await getMailThreadAnalysis(input.analysisId,actor);
     analysisId=analysis.id;customerId=analysis.customerId;
     const quantity=parseQuantity(analysis.extracted.quantity.value);
-    targetPrice=parseQuantity(analysis.extracted.price.value);
+    mentionedPrice = analysis.extracted.price.value?.trim();
     requested=analysis.extracted.products.map(item=>({name:item.value,quantity})).filter(item=>item.name.trim());
   }
   if(!customerId)throw ApiError.badRequest('缺少客户，无法核对报价');
   await getCustomerByIdOrThrow(customerId,actor);
   if(!requested.length)throw ApiError.badRequest('未识别到要核对的产品，请先填写产品名称');
 
-  const products=await activeProducts(actor);
-  const quotations=await Quotation.find({
-    projectId:new Types.ObjectId(requireProjectIdFromActor(actor)),
-    customerId:new Types.ObjectId(customerId),
-  }).sort({createdAt:-1}).limit(10).lean();
+  const projectId = requireProjectId(actor);
+  const customerScope = { projectId, customerId: new Types.ObjectId(customerId) };
+  const [products, quotations, selectedQuote, projectRate] = await Promise.all([
+    activeProducts(actor),
+    Quotation.find(customerScope).sort({createdAt:-1}).limit(10).lean(),
+    input.quotationId ? Quotation.findOne({ ...customerScope, _id: input.quotationId }).select('currency exchangeRate').lean() : null,
+    input.quotationId ? undefined : getProjectExchangeRate(projectId),
+  ]);
+  if (input.quotationId && !selectedQuote) throw ApiError.notFound('报价单不存在或无权访问');
+  const rate = selectedQuote ? selectedQuote.exchangeRate : activeExchangeRate(projectRate);
+  if (input.currency && selectedQuote && input.currency !== selectedQuote.currency) {
+    throw ApiError.badRequest('请选择报价单币种后再核价');
+  }
+  if (input.expectedExchangeRateVersion && input.expectedExchangeRateVersion !== rate?.version) {
+    throw ApiError.conflict('报价汇率已更新或过期，请重新核价');
+  }
+  const targetPrice = mentionedPrice ? parseExplicitPrice(mentionedPrice) : undefined;
   const items:QuoteCheckItem[]=requested.slice(0,50).map(request=>{
     const match=matchProduct(request.name,products);const product=match?.product;
     if(!product||!match){
@@ -122,30 +153,65 @@ export async function checkQuote(input:QuoteCheckInput,actor:AuthUser):Promise<Q
     const messages:string[]=[];
     let status:QuoteCheckStatus='matched';
     if(match.confidence==='fuzzy'){messages.push('产品名称是模糊匹配，请确认 SKU 后再引用价格。');status='review_required';}
-    if(!quotedValue){messages.push('客户还没有对应报价单；本次只能引用产品目录价，发出前需生成正式报价。');status='catalog_missing';}
-    else if(quotedValue.currency!==tier.currency){messages.push(`报价币种 ${quotedValue.currency} 与目录币种 ${tier.currency} 不一致。`);status='price_mismatch';}
-    else if(quotedValue.unitPrice<tier.unitPrice){messages.push(`历史报价 ${quotedValue.unitPrice} 低于当前目录价 ${tier.unitPrice}，禁止直接沿用。`);status='below_catalog';}
-    else if(quotedValue.unitPrice>tier.unitPrice){messages.push(`历史报价 ${quotedValue.unitPrice} 高于当前目录价 ${tier.unitPrice}，请确认是否含特殊工艺/运费。`);status='price_mismatch';}
+    if (!quotedValue) {
+      messages.push('客户还没有对应报价单；本次只能引用产品目录价，发出前需生成正式报价。');
+      status = 'catalog_missing';
+    } else {
+      const sameCurrency = quotedValue.currency === tier.currency;
+      const historicalPrice = sameCurrency ? quotedValue.unitPrice
+        : convertQuotationAmount(quotedValue.unitPrice, quotedValue.currency, 'USD', matchedQuotation?.exchangeRate);
+      const catalogPrice = sameCurrency ? tier.unitPrice : convertQuotationAmount(tier.unitPrice, tier.currency, 'USD', rate);
+      if (historicalPrice === undefined || catalogPrice === undefined) {
+        messages.push('历史报价或当前目录币种缺少已确认的汇率，需人工复核。');
+        status = 'review_required';
+      } else if (roundMoney(historicalPrice) < roundMoney(catalogPrice)) {
+        messages.push('历史报价低于当前目录价，禁止直接沿用。');
+        status = 'below_catalog';
+      } else if (roundMoney(historicalPrice) > roundMoney(catalogPrice)) {
+        messages.push('历史报价高于当前目录价，请确认是否含特殊工艺或运费。');
+        status = 'price_mismatch';
+      }
+    }
     if(quoted&&quoted.quantity!==request.quantity){messages.push(`历史报价数量 ${quoted.quantity} 与本次 ${request.quantity} 不同，价格档需重新确认。`);if(status==='matched')status='review_required';}
-    if(targetPrice&&targetPrice<tier.unitPrice){messages.push(`邮件提到的价格 ${targetPrice} 低于当前目录价 ${tier.unitPrice}，不能直接接受。`);if(status==='matched'||status==='review_required')status='below_catalog';}
+    if (mentionedPrice) {
+      const inCatalogCurrency = targetPrice
+        ? convertQuotationAmount(targetPrice.amount, targetPrice.currency, tier.currency, rate) : undefined;
+      if (inCatalogCurrency === undefined) {
+        messages.push('邮件中的目标价需要确认金额、币种或汇率后再比对。');
+        if (status === 'matched') status = 'review_required';
+      } else if (roundMoney(inCatalogCurrency) < roundMoney(tier.unitPrice)) {
+        messages.push('邮件中的目标价低于当前目录价，请先核价。');
+        if (status === 'matched' || status === 'review_required') status = 'below_catalog';
+      }
+    }
     const moqText=product.moq||tier.moq;const moq=parseQuantity(moqText);
     if(moq&&request.quantity<moq){messages.push(`本次数量低于目录 MOQ ${moqText}，需先确认是否接受小单。`);if(status==='matched')status='review_required';}
-    const proposedPrice=typeof request.unitPrice==='number'&&request.unitPrice>0?request.unitPrice:(quotedValue?.unitPrice??tier.unitPrice);
-    let margin:QuoteCheckItem['margin'];
-    if(typeof product.unitCost==='number'&&product.unitCost>0&&proposedPrice>0){
-      const marginPct=Number((((proposedPrice-product.unitCost)/proposedPrice)*100).toFixed(1));
-      const targetMarginPct=product.targetMarginPct??20;
-      const belowTarget=marginPct<targetMarginPct;
-      margin={unitCost:product.unitCost,proposedPrice,marginPct,targetMarginPct,belowTarget};
-      if(belowTarget){
-        messages.push(`预计毛利率 ${marginPct}% 低于目标毛利率 ${targetMarginPct}%，建议调价或走审批。`);
-        if(status==='matched')status='review_required';
+    const proposedPrice = request.unitPrice ?? tier.unitPrice;
+    const proposedCurrency = request.unitPrice === undefined ? tier.currency : input.currency ?? selectedQuote?.currency;
+    let margin: QuoteCheckItem['margin'];
+    if (typeof product.unitCost === 'number' && proposedPrice > 0) {
+      const cost = product.unitCostCurrency && proposedCurrency
+        ? convertQuotationAmount(product.unitCost, product.unitCostCurrency, proposedCurrency, rate)
+        : undefined;
+      if (cost === undefined || !proposedCurrency) {
+        messages.push('成本或报价币种未确认，或缺少有效汇率，无法计算毛利。');
+        if (status === 'matched') status = 'review_required';
+      } else {
+        const actualPct = ((proposedPrice - cost) / proposedPrice) * 100;
+        const marginPct = Number(actualPct.toFixed(2));
+        const targetMarginPct = product.targetMarginPct ?? 20;
+        const belowTarget = actualPct < targetMarginPct;
+        margin = { unitCost: cost, proposedPrice, currency: proposedCurrency, marginPct, targetMarginPct, belowTarget };
+        if (belowTarget) {
+          messages.push(`预计毛利率 ${marginPct}% 低于目标毛利率 ${targetMarginPct}%，建议调价或走审批。`);
+          if (status === 'matched') status = 'review_required';
+        }
       }
     }
     return {
       requestedName:request.name,requestedQuantity:request.quantity,
       ...(request.unitPrice!==undefined?{requestedUnitPrice:request.unitPrice}:{}),
-      product:{id:product.id,sku:product.sku,name:product.name,category:product.category,unitCost:product.unitCost,targetMarginPct:product.targetMarginPct},
+      product:{id:product.id,sku:product.sku,name:product.name,category:product.category,unitCost:product.unitCost,unitCostCurrency:product.unitCostCurrency,targetMarginPct:product.targetMarginPct},
       tier:{minQuantity:tier.minQuantity,maxQuantity:tier.maxQuantity,unitPrice:tier.unitPrice,currency:tier.currency,moq:tier.moq,leadTime:tier.leadTime},
       ...(quotedValue?{quoted:quotedValue}:{}),
       ...(margin?{margin}:{}),
@@ -164,9 +230,4 @@ export async function checkQuote(input:QuoteCheckInput,actor:AuthUser):Promise<Q
       quotations:[...new Map(items.flatMap(item=>item.quoted?[[item.quoted.quotationId,{id:item.quoted.quotationId,quotationNo:item.quoted.quotationNo,createdAt:item.quoted.createdAt}]]:[])).values()],
     },
   };
-}
-
-function requireProjectIdFromActor(actor:AuthUser):string{
-  if(!actor.projectId)throw ApiError.badRequest('缺少项目上下文');
-  return actor.projectId;
 }

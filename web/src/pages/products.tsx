@@ -1,3 +1,5 @@
+import { QUOTATION_CURRENCY_VALUES } from '@/constants';
+import type { QuotationCurrency } from '@/types';
 import * as React from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -30,6 +32,7 @@ type TierDraft = {
 type Draft = {
   id?: string; sku: string; name: string; category: string; description: string;
   status: 'active' | 'archived'; moq: string; leadTime: string; notes: string;
+  unitCost: string; unitCostCurrency: QuotationCurrency | '';
   floorPrice: string; floorPriceCurrency: ProductPriceTier['currency'];
   specs: SpecDraft[]; priceTiers: TierDraft[];
 };
@@ -39,6 +42,7 @@ function emptyTier(): TierDraft { return { minQuantity: '', maxQuantity: '', uni
 function makeEmptyDraft(): Draft {
   return {
     sku: '', name: '', category: '', description: '', status: 'active', moq: '', leadTime: '', notes: '',
+    unitCost: '', unitCostCurrency: '',
     floorPrice: '', floorPriceCurrency: 'USD',
     specs: [emptySpec()], priceTiers: [emptyTier()],
   };
@@ -134,6 +138,8 @@ export function ProductsPage(): React.JSX.Element {
         sku: editing.sku.trim(), name: editing.name.trim(), category: editing.category.trim() || undefined,
         description: editing.description.trim() || undefined, status: editing.status,
         moq: editing.moq.trim() || undefined, leadTime: editing.leadTime.trim() || undefined, notes: editing.notes.trim() || undefined,
+        unitCost: editing.unitCost.trim() ? Number(editing.unitCost) : null,
+        unitCostCurrency: editing.unitCost.trim() ? editing.unitCostCurrency || null : null,
         floorPrice: editing.floorPrice.trim() ? Number(editing.floorPrice) : null,
         floorPriceCurrency: editing.floorPrice.trim() ? editing.floorPriceCurrency : null,
         specs: draftSpecs(editing.specs), priceTiers: draftTiers(editing.priceTiers),
@@ -153,6 +159,8 @@ export function ProductsPage(): React.JSX.Element {
       id: product.id, sku: product.sku, name: product.name, category: product.category ?? '',
       description: product.description ?? '', status: product.status, moq: product.moq ?? '',
       leadTime: product.leadTime ?? '', notes: product.notes ?? '',
+      unitCost: product.unitCost === undefined ? '' : String(product.unitCost),
+      unitCostCurrency: product.unitCostCurrency ?? '',
       floorPrice: product.floorPrice === undefined ? '' : String(product.floorPrice),
       floorPriceCurrency: product.floorPriceCurrency ?? product.priceTiers[0]?.currency ?? 'USD',
       specs: product.specs.length ? product.specs.map((spec) => ({
@@ -630,6 +638,24 @@ export function ProductsPage(): React.JSX.Element {
               <Select value={editing?.floorPriceCurrency ?? 'USD'} onValueChange={value => setEditing(current => current ? { ...current, floorPriceCurrency: value as ProductPriceTier['currency'] } : current)}>
                 <SelectTrigger id="product-floor-currency" className="mt-1"><SelectValue /></SelectTrigger>
                 <SelectContent>{(['USD', 'EUR', 'GBP', 'CNY'] as const).map(currency => <SelectItem key={currency} value={currency}>{currency}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <Label htmlFor="product-unit-cost">{t('products.unitCost')}</Label>
+              <Input id="product-unit-cost" type="number" min="0" step="any" className="mt-1" value={editing?.unitCost ?? ''}
+                onChange={event => setEditing(current => current ? { ...current, unitCost: event.target.value } : current)} />
+            </div>
+            <div>
+              <Label htmlFor="product-unit-cost-currency">{t('products.unitCostCurrency')}</Label>
+              <Select value={editing?.unitCostCurrency || '__unknown__'} onValueChange={value => setEditing(current => current
+                ? { ...current, unitCostCurrency: value === '__unknown__' ? '' : value as QuotationCurrency } : current)}>
+                <SelectTrigger id="product-unit-cost-currency" className="mt-1"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__unknown__">{t('products.unitCostCurrencyUnknown')}</SelectItem>
+                  {QUOTATION_CURRENCY_VALUES.map(currency => <SelectItem key={currency} value={currency}>{currency}</SelectItem>)}
+                </SelectContent>
               </Select>
             </div>
           </div>
