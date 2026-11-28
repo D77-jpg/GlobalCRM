@@ -433,7 +433,7 @@ export function ScratchpadPanel(): React.JSX.Element | null {
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>取消</AlertDialogCancel>
-            <AlertDialogAction className="bg-destructive text-destructive-foreground hover:bg-destructive/90" onClick={handleClear}>
+            <AlertDialogAction variant="destructive" onClick={handleClear}>
               确认清空
             </AlertDialogAction>
           </AlertDialogFooter>
