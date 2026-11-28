@@ -7,7 +7,7 @@ on:
   push:
     branches: [codex/genesis-integration-release, main]
   pull_request:
-    branches: [main]
+    branches: [main, 'feat/globalsite-upgrade-*']
 
 jobs:
   server:
@@ -105,6 +105,8 @@ jobs:
         run: npm run test:template-feedback
       - name: P3 migration and revenue-path E2E gate
         run: npm run test:p3
+      - name: Workbench regression
+        run: npm run test:workbench
       - name: TypeScript typecheck
         run: npm run typecheck
       - name: Production build（服务端）
@@ -120,8 +122,12 @@ jobs:
       - name: H-12 Mongo backup and H-13 container safety tests (skip=0)
         run: |
           node --test scripts/mongo-backup.test.cjs scripts/docker-runtime.test.cjs
-      - name: Compose validates using placeholder configuration only
-        run: docker compose --env-file production.env.example config --quiet
+      - name: Compose validates using placeholder and isolated fixture configuration
+        run: |
+          docker compose --env-file production.env.example config --quiet
+          docker compose --env-file staging.env.example --env-file release-images.env.example -f compose.yaml -f compose.release.yaml config --quiet
+          node scripts/rehearsal-compose.cjs development ci config
+          node scripts/rehearsal-compose.cjs staging ci config
       - name: Verify fresh production Compose and transaction-backed migrations
         run: |
           set -euo pipefail

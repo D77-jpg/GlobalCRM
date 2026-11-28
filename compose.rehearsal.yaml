@@ -1,0 +1,16 @@
+# Local development and staging rehearsal. Run via scripts/rehearsal-compose.cjs.
+services:
+  migrate:
+    image: ${REHEARSAL_SERVER_IMAGE:?Use the rehearsal launcher}
+  server:
+    image: ${REHEARSAL_SERVER_IMAGE:?Use the rehearsal launcher}
+  worker:
+    image: ${REHEARSAL_SERVER_IMAGE:?Use the rehearsal launcher}
+  web:
+    image: ${REHEARSAL_WEB_IMAGE:?Use the rehearsal launcher}
+    networks: [internal, rehearsal_ingress]
+
+networks:
+  internal:
+    internal: true
+  rehearsal_ingress:
