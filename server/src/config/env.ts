@@ -71,6 +71,8 @@ export const envSchema = z.object({
   /** API and worker are separate processes in production; keep API loops off there. */
   RUN_BACKGROUND_JOBS: booleanish.default(true),
   WORKER_HEALTH_PORT: z.coerce.number().int().positive().default(5100),
+  SAMPLE_TRACKING_17TRACK_TOKEN: z.string().trim().default(''),
+  SAMPLE_TRACKING_PROJECT_IDS: z.string().trim().default(''),
 
   /** Attachment storage: local disk for development or S3-compatible object storage. */
   STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
