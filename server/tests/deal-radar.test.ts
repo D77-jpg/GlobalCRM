@@ -202,3 +202,15 @@ test('a stop-contact reply before a later silent quote still inhibits a follow-u
   await quote(customerId, dealId, 'sent');
   assert.ok(!(await get()).silence.some((row: { dealId: string }) => row.dealId === String(dealId)));
 });
+
+test('a website inquiry credits only its linked deal while the same buyer has two open orders', async () => {
+  const { customerId, dealId } = await buyer('Two website orders', 'inquiry');
+  const inquiryId = id();
+  await models.IntegrationInquiry.collection.insertOne({ ...scope, _id: inquiryId, customerId,
+    externalInquiryId: String(inquiryId), sourceSystem: 'globalsite', submittedAt: ago(1) });
+  const linked = await models.Deal.create({ ...scope, accountId: customerId, source: 'globalsite',
+    sourceKey: String(inquiryId), title: 'Confirmed website order', stage: 'quoting' });
+  const { intent } = await get();
+  assert.equal(intent.find((row: { dealId: string }) => row.dealId === String(linked._id))?.score, 35);
+  assert.ok(!intent.some((row: { dealId: string }) => row.dealId === String(dealId)));
+});

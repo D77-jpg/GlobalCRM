@@ -17,6 +17,7 @@ const PILOT = { version: 1, historyDays: 30, silenceDays: 5, highValueUsd: 10_00
 const openStages = ['inquiry', 'quoting', 'negotiating'] as const;
 type Scope = { projectId: Types.ObjectId; organizationId: Types.ObjectId };
 type DealRow = { _id: Types.ObjectId; title: string; accountId: Types.ObjectId; stage: typeof openStages[number];
+  source: string; sourceKey: string;
   buyer: { name: string; company?: string; customsCompanyId?: Types.ObjectId } };
 type Reason = { type: 'email' | 'whatsapp' | 'inquiry' | 'customs' | 'quoting' | 'negotiating'; at?: Date; count?: number; points: number };
 type RadarCard = {
@@ -37,7 +38,7 @@ async function getOpenDeals(scope: Scope, actor: AuthUser, only?: string) {
   const target = only && await Deal.findOne({ ...filter, _id: only }).select('accountId').lean();
   if (only && !target) return [];
   const rows = await Deal.find({ ...filter, ...(target ? { accountId: target.accountId } : {}) })
-    .select('title accountId stage').lean<Omit<DealRow, 'buyer'>[]>().maxTimeMS(8000);
+    .select('title accountId stage source sourceKey').lean<Omit<DealRow, 'buyer'>[]>().maxTimeMS(8000);
   if (!rows.length) return [];
   const accountIds = [...new Set(rows.map(row => String(row.accountId)))];
   const buyers = await Customer.find({ ...salesCustomerScope(actor), ...scope, _id: { $in: accountIds },
@@ -172,10 +173,12 @@ async function cards(actor: AuthUser, scope: Scope, now: Date, dealId?: string) 
     if (dealId && id !== dealId) continue;
     const accountId = String(deal.accountId);
     if (quotes.accepted.has(id)) continue;
-    const activity = signals.get(accountId) ?? [];
+    const activity = (signals.get(accountId) ?? []).filter(row =>
+      row.kind !== 'inquiry' || (deal.source === 'globalsite' && deal.sourceKey === row.id));
     const lastStop = activity.reduce((latest, row) => row.stopsContact ? Math.max(latest, +row.at) : latest, 0);
-    // Mail, chats and website inquiries identify the buyer, not which of several orders they concern.
-    const positive = openByAccount.get(accountId) === 1 ? activity.filter(row => row.positive && +row.at > lastStop) : [];
+    // The C3 deal stores the exact inquiry ID. Unlinked emails and chats only identify a buyer.
+    const positive = activity.filter(row => row.positive && +row.at > lastStop &&
+      (row.kind === 'inquiry' || openByAccount.get(accountId) === 1));
     const reasons = positive.length ? scoreReasons(positive, windows.get(accountId)) : [];
     if (positive.length && deal.stage !== 'inquiry') reasons.push({ type: deal.stage, points: deal.stage === 'negotiating' ? 20 : 10 });
     const score = Math.min(100, reasons.reduce((sum, reason) => sum + reason.points, 0));
