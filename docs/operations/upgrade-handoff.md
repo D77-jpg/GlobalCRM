@@ -2,7 +2,7 @@
 
 ## 当前体验入口 · 11 月 29 日界面整改
 
-18092 当前使用 `phase4-ui10` Web 镜像和原独立预览 API，沿用 R8 候选数据和 Worker。上一个 Web 容器已停放在 `phase4-ui9-web-previous`。18090 对应原冻结 R8，见下方长稳窗口。18092 的收件箱保留已复验的待办筛选与留白，侧栏按业务反馈恢复原有分区和模块顺序，独立设置页已撤下。下次会话先查[业务退回原因和本轮实测](phase4-acceptance.md)，业务复验等待用户。隔离部署脚本为 `tmp/upgrade-rehearsal/ui10-preview.cjs`，本轮浏览器证据以 `ui10-` 开头。
+18092 当前使用 `phase4-ui11` Web 镜像和原独立预览 API，沿用 R8 候选数据和 Worker。上一个 Web 容器已停放在 `phase4-ui10-web-previous`。18090 对应原冻结 R8，见下方长稳窗口。当前侧栏以统一收件箱进入消息工作区，邮件、WhatsApp 与平台及官网询盘从页内直接使用原有完整功能；其他业务同级。重复设置页已撤下。下次会话先查[业务反馈和本轮实测](phase4-acceptance.md)，业务复验等待用户。隔离部署脚本为 `tmp/upgrade-rehearsal/ui11-preview.cjs`，本轮浏览器证据以 `ui11-` 开头。浏览器验证新建一份 Q71 待审回复草稿，同单重开证据在 `ui11-workflow.json`。
 
 ## Phase 4 当前交接 · 冻结候选 R8
 

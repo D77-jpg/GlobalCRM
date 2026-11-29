@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import { ChevronRight, FileClock, Globe2, Inbox, Mail, MessageSquare, Reply, Search, UserRoundSearch } from 'lucide-react';
+import { ChevronRight, FileClock, Globe2, Mail, MessageSquare, Search } from 'lucide-react';
 import { GlobalSiteInquiries } from '@/components/customers/globalsite-inquiries';
 import { PageHeader } from '@/components/common/page-header';
 import { Badge } from '@/components/ui/badge';
@@ -18,11 +18,8 @@ import { useProjectStore } from '@/store/project.store';
 
 const filters = ['all', 'reply', 'unlinked', 'mail', 'channels', 'inquiries', 'drafts'] as const;
 type Filter = typeof filters[number];
-const views = [
-  { title: 'inbox.queues', filters: ['all', 'reply', 'unlinked', 'drafts'] },
-  { title: 'inbox.sources', filters: ['mail', 'channels', 'inquiries'] },
-] as const;
-const icons = { all: Inbox, reply: Reply, unlinked: UserRoundSearch, drafts: FileClock, mail: Mail, channels: MessageSquare, inquiries: Globe2 };
+const queueFilters = ['all', 'reply', 'unlinked', 'drafts'] as const;
+const icons = { drafts: FileClock, mail: Mail, channels: MessageSquare, inquiries: Globe2 };
 type Entry = {
   id: string; source: 'mail' | 'channels' | 'inquiries' | 'drafts'; at: string; title: string;
   summary: string; customerId?: string; status?: 'draft' | 'scheduled' | 'queued' | 'retrying'; unread?: boolean; href: string;
@@ -34,9 +31,11 @@ function InboxList() {
   const [params, setParams] = useSearchParams();
   const candidate = params.get('filter') as Filter;
   const filter = filters.includes(candidate) ? candidate : 'all';
+  const isQueue = queueFilters.some(value => value === filter);
   const [search, setSearch] = useState('');
   const query = useDebouncedValue(search.trim(), 300);
-  const [pages, setPages] = useState<string[]>([]);
+  const [pagination, setPagination] = useState({ filter, query, cursors: [] as string[] });
+  const pages = pagination.filter === filter && pagination.query === query ? pagination.cursors : [];
   const cursor = pages.at(-1);
   const { data, error, loading, run } = useAsync(() => apiGet<Response>('/inbox', {
     params: { filter, search: query || undefined, cursor, limit: 30 },
@@ -45,7 +44,7 @@ function InboxList() {
     const next = new URLSearchParams(params);
     next.set('filter', value);
     setParams(next);
-    setPages([]);
+    setPagination({ filter: value, query, cursors: [] });
   }
   function link(entry: Entry) {
     if (entry.source !== 'inquiries') return entry.href;
@@ -54,33 +53,27 @@ function InboxList() {
     next.set('customer', entry.customerId!);
     return '/inbox?' + next;
   }
-  return <Card className="grid md:grid-cols-[12rem_minmax(0,1fr)]">
-    <aside aria-label={t('inbox.view')} className="hidden space-y-6 rounded-l-xl border-r bg-muted/30 p-4 md:block">
-      {views.map(group => <div key={group.title} role="group" aria-label={t(group.title)}>
-        <h2 className="mb-2 px-2 text-xs font-semibold text-muted-foreground">{t(group.title)}</h2>
-        {group.filters.map(value => {
-          const Icon = icons[value];
-          return <button type="button" key={value} aria-pressed={filter === value}
-            onClick={() => switchFilter(value)} className={cn('flex min-h-11 w-full items-center gap-2.5 rounded-md px-2 text-left text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
-              filter === value ? 'bg-secondary font-semibold text-foreground' : 'text-muted-foreground')}>
-            <Icon className="size-4 shrink-0" aria-hidden />{t(`inbox.${value}`)}
-          </button>;
-        })}
-      </div>)}
-    </aside>
+  return <Card>
     <section className="min-w-0 space-y-4 p-4 sm:p-6" aria-label={t(`inbox.${filter}`)}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="hidden text-lg font-semibold md:block">{t(`inbox.${filter}`)}</h2>
-        <select aria-label={t('inbox.view')} value={filter} onChange={event => switchFilter(event.target.value as Filter)} className="w-full md:hidden">
-          {views.map(group => <optgroup key={group.title} label={t(group.title)}>
-            {group.filters.map(value => <option key={value} value={value}>{t(`inbox.${value}`)}</option>)}
-          </optgroup>)}
-        </select>
+        {isQueue ? <>
+          <div role="group" aria-label={t('inbox.queues')} className="hidden flex-wrap gap-1 sm:flex">
+            {queueFilters.map(value => <button type="button" key={value} aria-pressed={filter === value}
+              onClick={() => switchFilter(value)}
+              className={cn('min-h-11 rounded-md px-3 text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
+                filter === value ? 'bg-secondary font-semibold' : 'text-muted-foreground')}>
+              {t(`inbox.${value}`)}
+            </button>)}
+          </div>
+          <select aria-label={t('inbox.view')} value={filter} onChange={event => switchFilter(event.target.value as Filter)} className="w-full sm:hidden">
+            {queueFilters.map(value => <option key={value} value={value}>{t(`inbox.${value}`)}</option>)}
+          </select>
+        </> : <h2 className="text-lg font-semibold">{t(`inbox.${filter}`)}</h2>}
         <div className="relative w-full md:max-w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input type="search" className="pl-9" value={search} maxLength={160}
             aria-label={t('inbox.search')} placeholder={t('inbox.search')}
-            onChange={event => { setSearch(event.target.value); setPages([]); }} />
+            onChange={event => { setSearch(event.target.value); setPagination({ filter, query, cursors: [] }); }} />
         </div>
       </div>
       {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">{error}
@@ -115,9 +108,9 @@ function InboxList() {
       </ul>}
       <div className="flex flex-wrap gap-2">
         {pages.length > 0 && <Button type="button" className="min-h-11" variant="outline" disabled={loading}
-          onClick={() => setPages(current => current.slice(0, -1))}>{t('account.previous')}</Button>}
+          onClick={() => setPagination({ filter, query, cursors: pages.slice(0, -1) })}>{t('account.previous')}</Button>}
         {!error && data?.nextCursor && <Button type="button" className="min-h-11" variant="outline" disabled={loading}
-          onClick={() => setPages(current => [...current, data.nextCursor!])}>{t('inbox.more')}</Button>}
+          onClick={() => setPagination({ filter, query, cursors: [...pages, data.nextCursor!] })}>{t('inbox.more')}</Button>}
       </div>
     </section>
   </Card>;

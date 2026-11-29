@@ -20,6 +20,7 @@ import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { GuestRoute, ProtectedRoute, AdminRoute, PlatformRoute, ScrollToTop } from './guards';
 import { PageLoader } from '@/components/common/page-loader';
 import { ROUTES } from '@/constants';
+import { InboxWorkspace } from '@/components/workbench/inbox-workspace';
 
 const LoginPage = React.lazy(() => import('@/pages/login').then((m) => ({ default: m.LoginPage })));
 const PricingPage = React.lazy(() => import('@/pages/pricing').then((m) => ({ default: m.PricingPage })));
@@ -122,10 +123,15 @@ export const router = createBrowserRouter([
       { path: 'customs', element: withSuspense(<CustomsPage />) },
       { path: 'prospecting', element: withSuspense(<ProspectingPage />) },
       { path: 'outreach-automation', element: withSuspense(<OutreachAutomationPage />) },
-      { path: 'mail', element: withSuspense(<MailPage />) },
-      { path: 'inbox', element: withSuspense(<InboxPage />) },
+      {
+        element: <InboxWorkspace />,
+        children: [
+          { path: 'inbox', element: withSuspense(<InboxPage />) },
+          { path: 'mail', element: withSuspense(<MailPage />) },
+          { path: 'channels', element: withSuspense(<ChannelsPage />) },
+        ],
+      },
       { path: 'settings', element: <Navigate to={ROUTES.oauthApplications} replace /> },
-      { path: 'channels', element: withSuspense(<ChannelsPage />) },
       { path: 'letters', element: withSuspense(<LettersPage />) },
       { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
       { path: 'templates', element: withSuspense(<TemplatesPage />) },

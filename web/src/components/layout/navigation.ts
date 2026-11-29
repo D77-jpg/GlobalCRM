@@ -28,7 +28,7 @@ import {
   Users,
 } from 'lucide-react';
 
-export type NavGroup = 'workspace' | 'resources' | 'manage' | 'account';
+export type NavGroup = 'workspace' | 'resources' | 'manage' | 'account' | 'messages';
 
 export interface NavItem {
   to: string;
@@ -36,6 +36,7 @@ export interface NavItem {
   group: NavGroup;
   icon: React.ComponentType<{ className?: string }>;
   end?: boolean;
+  relatedPaths?: readonly string[];
   adminOnly?: boolean;
   managerOnly?: boolean;
   platformOnly?: boolean;
@@ -48,9 +49,9 @@ export const NAV_ITEMS: NavItem[] = [
   { to: ROUTES.prospecting, labelKey: 'nav.prospecting', group: 'workspace', icon: Target },
   { to: ROUTES.customers, labelKey: 'nav.customers', group: 'workspace', icon: Users },
   { to: ROUTES.customs, labelKey: 'nav.tradeIntelligence', group: 'workspace', icon: Globe2 },
-  { to: '/inbox', labelKey: 'inbox.title', group: 'workspace', icon: Inbox },
-  { to: '/mail', labelKey: 'nav.mail', group: 'workspace', icon: Mail },
-  { to: ROUTES.channels, labelKey: 'nav.channels', group: 'workspace', icon: MessageSquare },
+  { to: '/inbox', labelKey: 'inbox.title', group: 'workspace', icon: Inbox, relatedPaths: ['/mail', ROUTES.channels] },
+  { to: '/mail', labelKey: 'nav.mail', group: 'messages', icon: Mail },
+  { to: ROUTES.channels, labelKey: 'nav.channels', group: 'messages', icon: MessageSquare },
   { to: ROUTES.quotations, labelKey: 'nav.quotations', group: 'workspace', icon: ReceiptText },
   { to: ROUTES.outreachAutomation, labelKey: 'nav.outreach', group: 'workspace', icon: Bot },
   { to: ROUTES.letters, labelKey: 'nav.letters', group: 'workspace', icon: Send },

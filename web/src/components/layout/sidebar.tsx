@@ -5,7 +5,7 @@
  * + 底部成员信息卡。完整保留全部角色权限、部署模式与项目隔离机制。
  */
 import * as React from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { Link, matchPath, useLocation } from 'react-router-dom';
 import { Check, ChevronsUpDown, X } from 'lucide-react';
 import { ROUTES, USER_ROLE_LABEL } from '@/constants';
 import { PRODUCT_NAME } from '@/constants/brand';
@@ -153,6 +153,7 @@ const sidebarGroups = [
 function NavList({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }): React.JSX.Element {
   const { t, language } = useI18n();
   const items = useVisibleNavItems();
+  const { pathname } = useLocation();
 
   return (
     <nav className="sidebar-project-list flex-1 space-y-4 overflow-y-auto px-3 py-2" aria-label={t('nav.main')}>
@@ -168,39 +169,37 @@ function NavList({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: (
                 {group[language]}
               </p>
             )}
-            {links.map(item => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                onClick={onNavigate}
-                title={collapsed ? t(item.labelKey) : undefined}
-                aria-label={collapsed ? t(item.labelKey) : undefined}
-                className={({ isActive }) =>
-                  cn(
+            {links.map(item => {
+              const isActive = [item.to, ...(item.relatedPaths ?? [])].some(path =>
+                matchPath({ path, end: item.end ?? false }, pathname));
+              return (
+                <Link
+                  key={item.to}
+                  to={item.to}
+                  onClick={onNavigate}
+                  title={collapsed ? t(item.labelKey) : undefined}
+                  aria-label={collapsed ? t(item.labelKey) : undefined}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={cn(
                     'group relative flex min-h-9 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[0.8125rem] font-medium transition-[background-color,color] duration-150',
                     'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
                     collapsed && 'justify-center px-0',
                     isActive
                       ? 'bg-card font-semibold text-foreground shadow-[0_1px_2px_hsl(40_10%_8%_/_0.06)] ring-1 ring-border/90'
                       : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/70 hover:text-foreground',
-                  )
-                }
-              >
-                {({ isActive }) => (
-                  <>
-                    <item.icon
-                      className={cn(
-                        'h-4 w-4 shrink-0 transition-colors',
-                        isActive ? 'text-foreground' : 'text-muted-foreground group-hover:text-foreground',
-                      )}
-                      aria-hidden
-                    />
-                    {!collapsed && <span className="truncate">{t(item.labelKey)}</span>}
-                  </>
-                )}
-              </NavLink>
-            ))}
+                  )}
+                >
+                  <item.icon
+                    className={cn(
+                      'h-4 w-4 shrink-0 transition-colors',
+                      isActive ? 'text-foreground' : 'text-muted-foreground group-hover:text-foreground',
+                    )}
+                    aria-hidden
+                  />
+                  {!collapsed && <span className="truncate">{t(item.labelKey)}</span>}
+                </Link>
+              );
+            })}
           </div>
         );
       })}
