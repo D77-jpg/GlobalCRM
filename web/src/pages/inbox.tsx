@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import { ChevronRight, FileClock, Globe2, Mail, MessageSquare, Search } from 'lucide-react';
 import { GlobalSiteInquiries } from '@/components/customers/globalsite-inquiries';
 import { PageHeader } from '@/components/common/page-header';
+import { MailFolders } from '@/components/workbench/mail-folders';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -18,7 +19,6 @@ import { useProjectStore } from '@/store/project.store';
 
 const filters = ['all', 'reply', 'unlinked', 'mail', 'channels', 'inquiries', 'drafts'] as const;
 type Filter = typeof filters[number];
-const queueFilters = ['all', 'reply', 'unlinked', 'drafts'] as const;
 const icons = { drafts: FileClock, mail: Mail, channels: MessageSquare, inquiries: Globe2 };
 type Entry = {
   id: string; source: 'mail' | 'channels' | 'inquiries' | 'drafts'; at: string; title: string;
@@ -28,10 +28,9 @@ type Response = { items: Entry[]; nextCursor: string | null };
 
 function InboxList() {
   const { t } = useI18n();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const candidate = params.get('filter') as Filter;
   const filter = filters.includes(candidate) ? candidate : 'all';
-  const isQueue = queueFilters.some(value => value === filter);
   const [search, setSearch] = useState('');
   const query = useDebouncedValue(search.trim(), 300);
   const [pagination, setPagination] = useState({ filter, query, cursors: [] as string[] });
@@ -40,12 +39,7 @@ function InboxList() {
   const { data, error, loading, run } = useAsync(() => apiGet<Response>('/inbox', {
     params: { filter, search: query || undefined, cursor, limit: 30 },
   }), [filter, query, cursor]);
-  function switchFilter(value: Filter) {
-    const next = new URLSearchParams(params);
-    next.set('filter', value);
-    setParams(next);
-    setPagination({ filter: value, query, cursors: [] });
-  }
+  const items = (data?.items ?? []).filter(entry => filter !== 'drafts' || entry.status === 'draft');
   function link(entry: Entry) {
     if (entry.source !== 'inquiries') return entry.href;
     const next = new URLSearchParams(params);
@@ -56,19 +50,7 @@ function InboxList() {
   return <Card>
     <section className="min-w-0 space-y-4 p-4 sm:p-6" aria-label={t(`inbox.${filter}`)}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {isQueue ? <>
-          <div role="group" aria-label={t('inbox.queues')} className="hidden flex-wrap gap-1 sm:flex">
-            {queueFilters.map(value => <button type="button" key={value} aria-pressed={filter === value}
-              onClick={() => switchFilter(value)}
-              className={cn('min-h-11 rounded-md px-3 text-sm hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring',
-                filter === value ? 'bg-secondary font-semibold' : 'text-muted-foreground')}>
-              {t(`inbox.${value}`)}
-            </button>)}
-          </div>
-          <select aria-label={t('inbox.view')} value={filter} onChange={event => switchFilter(event.target.value as Filter)} className="w-full sm:hidden">
-            {queueFilters.map(value => <option key={value} value={value}>{t(`inbox.${value}`)}</option>)}
-          </select>
-        </> : <h2 className="text-lg font-semibold">{t(`inbox.${filter}`)}</h2>}
+        <h2 className="text-lg font-semibold">{filter === 'drafts' ? t('inbox.draft') : t(`inbox.${filter}`)}</h2>
         <div className="relative w-full md:max-w-64">
           <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
           <Input type="search" className="pl-9" value={search} maxLength={160}
@@ -79,9 +61,9 @@ function InboxList() {
       {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">{error}
         <Button type="button" variant="outline" onClick={() => void run()}>{t('common.retry')}</Button></div>}
       {loading ? <p role="status" className="text-sm text-muted-foreground">{t('common.loading')}</p>
-        : data?.items.length === 0 && !error && <p className="text-sm text-muted-foreground">{t('inbox.empty')}</p>}
-      {!loading && !error && !!data?.items.length && <ul className="divide-y border-y">
-        {data.items.map(entry => {
+        : items.length === 0 && !error && <p className="text-sm text-muted-foreground">{t('inbox.empty')}</p>}
+      {!loading && !error && items.length > 0 && <ul className="divide-y border-y">
+        {items.map(entry => {
           const Icon = icons[entry.source];
           return <li key={entry.source + ':' + entry.id}>
             <Link to={link(entry)} className="group flex min-h-16 items-center gap-3 rounded-sm px-1 py-3 hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring sm:px-2">
@@ -123,9 +105,14 @@ export function InboxPage() {
   const [params] = useSearchParams();
   const inquiry = params.get('inquiry');
   const customer = params.get('customer');
+  const filter = params.get('filter');
   const detail = inquiry && customer && /^[a-f0-9]{24}$/.test(inquiry) && /^[a-f0-9]{24}$/.test(customer);
+  if (!detail && (!filter || filter === 'all' || filter === 'mail' || filter === 'channels')) {
+    return <Navigate to={filter === 'channels' ? '/channels' : '/mail'} replace />;
+  }
   return <div className="workspace-page min-w-0">
-    <PageHeader title={t('inbox.title')} description={detail ? undefined : t('inbox.purpose')} />
+    <PageHeader title={t('nav.mail')} />
+    <MailFolders active={detail || filter === 'inquiries' ? 'inquiries' : filter === 'drafts' ? 'drafts' : undefined} />
     {detail ? <>
       <Button asChild variant="outline" className="min-h-11 self-start"><Link to={'/inbox?filter=' + (params.get('filter') ?? 'inquiries')}>{t('inbox.back')}</Link></Button>
       <GlobalSiteInquiries key={projectId + ':' + inquiry} customerId={customer} inquiryId={inquiry} />

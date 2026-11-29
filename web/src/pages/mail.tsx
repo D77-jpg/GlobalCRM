@@ -5,7 +5,6 @@ import {
   ArrowUpRight,
   BellRing,
   Clock,
-  Inbox,
   Languages,
   Loader2,
   Mail,
@@ -32,6 +31,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { PageHeader } from '@/components/common/page-header';
+import { MailFolders } from '@/components/workbench/mail-folders';
 import { EmptyState, ErrorState } from '@/components/common/empty-state';
 import { SendLetterDialog } from '@/components/letters/send-letter-dialog';
 import { useAuthStore, selectIsAdmin, selectIsReadOnly } from '@/store/auth.store';
@@ -376,30 +376,7 @@ export function MailPage(): React.JSX.Element {
       </>} />
 
     <div className="flex flex-wrap items-center justify-between gap-2" aria-label="邮件文件夹">
-      <nav className="flex min-w-0 flex-wrap items-center gap-1.5" aria-label="邮件文件夹">
-        {(Object.keys(folderLabels) as Folder[]).filter(f => admin || f !== 'unknown').map(f => {
-          const active = folder === f;
-          return (
-            <button
-              key={f}
-              type="button"
-              aria-pressed={active}
-              onClick={() => { setPage(1); setParams({ folder: f }); }}
-              className={cn(
-                'inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3.5 text-xs font-medium transition-colors',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
-                active
-                  ? 'bg-primary text-primary-foreground shadow-sm'
-                  : 'border border-border/80 bg-card text-muted-foreground hover:border-primary/35 hover:text-foreground',
-              )}
-            >
-              {f === 'inbox' ? <Inbox className="h-3.5 w-3.5" aria-hidden /> : f === 'sent' ? <Send className="h-3.5 w-3.5" aria-hidden /> : f === 'tasks' ? <Clock className="h-3.5 w-3.5" aria-hidden /> : f === 'followup' ? <BellRing className="h-3.5 w-3.5" aria-hidden /> : <MailSearch className="h-3.5 w-3.5" aria-hidden />}
-              {folderLabels[f]}
-              {active ? <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums">{total}</span> : null}
-            </button>
-          );
-        })}
-      </nav>
+      <MailFolders active={folder} total={total} onNavigate={() => setPage(1)} />
       <p className="hidden text-xs text-muted-foreground sm:block">每 15 秒自动同步</p>
     </div>
 
