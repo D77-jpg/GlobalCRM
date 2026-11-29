@@ -5,7 +5,7 @@ const path = require('node:path');
 const { compose, environments } = require('./rehearsal-compose.cjs');
 const { connect } = require('./rehearsal-smoke.cjs');
 
-const selected = ['--development', '--candidate'].includes(process.argv[2]);
+const selected = ['--development', '--candidate', '--model-check'].includes(process.argv[2]);
 const environment = selected ? process.argv[2].slice(2) : 'staging';
 const [tag, command, argument, expected] = process.argv.slice(selected ? 3 : 2);
 const output = path.resolve(__dirname, '../tmp/upgrade-rehearsal');

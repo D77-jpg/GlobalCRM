@@ -16,6 +16,7 @@ import {
 } from '../services/workbench-policy.service';
 import {
   answerKnowledgeQuestion,
+  checkWorkbenchDraft,
   createCustomerWorkbenchItem,
   deleteCustomerWorkbenchItem,
   draftMultiChannelInquiry,
@@ -39,9 +40,7 @@ import { RFQ_TRADE_FIELDS } from '../models/Project';
 import { findProjectTradePack, getProjectTradePack, updateProjectTradePack } from '../services/project-trade-pack.service';
 import {
   composeDeterministicKbReply,
-  runDeterministicGuard,
   runGuardrailSelftest,
-  scoreWorkbenchReply,
 } from '../services/agent/deterministic-guard.service';
 import { ProjectPolicy } from '../models';
 import { acceptsAiEvents, sendAiEvents } from '../utils/ai-event-stream';
@@ -147,8 +146,19 @@ router.put('/config', requireRole('admin', 'project_admin'), validate({
 
 /* -------------------- Deterministic Guardrails & Selftest -------------------- */
 
+const replyScenarioEnum = z.enum(['auto', 'inquiry', 'followup', 'sample_artwork', 'order_logistics', 'complaint', 'acknowledgement']);
+const inboundAttachmentList = z.array(z.object({
+  name: z.string().min(1).max(200),
+  status: z.enum(['read', 'partial', 'binary', 'unread']),
+  text: z.string().max(12000).optional(),
+  note: z.string().max(300).optional(),
+})).max(12).optional();
+
 router.post('/guardrails/check', validate({
   body: z.object({
+    scenario: replyScenarioEnum.optional(),
+    inboundAttachments: inboundAttachmentList,
+    customerId: z.string().regex(/^[a-fA-F0-9]{24}$/).optional(),
     subject: z.string().max(500).default(''),
     body: z.string().max(30000),
     inboundText: z.string().max(50000).optional(),
@@ -161,30 +171,8 @@ router.post('/guardrails/check', validate({
     destination: z.string().max(160).optional(),
   }),
 }), asyncHandler(async (req, res) => {
-  const projectId = requireProjectId(req.user!);
-  const [policies, config] = await Promise.all([
-    ProjectPolicy.find({ projectId }).lean(),
-    getProjectWorkbenchConfig(req.user!),
-  ]);
-  const ctx = {
-    brandKey: config.brandKey,
-    policies,
-    redlines: config.guardrailRedlines,
-    inboundText: req.body.inboundText,
-    threadText: req.body.threadText,
-    contactName: req.body.contactName,
-    attachedOutFiles: req.body.attachedOutFiles,
-    channel: req.body.channel ?? 'email',
-    complaintLevel: req.body.complaintLevel ?? '',
-    threadSubject: req.body.threadSubject,
-    destination: req.body.destination,
-  };
-  const checks = runDeterministicGuard(req.body.subject, req.body.body, ctx);
-  const score = scoreWorkbenchReply(req.body.subject, req.body.body, ctx);
-  sendSuccess(res, { checks, score });
+  sendSuccess(res, await checkWorkbenchDraft(req.body, req.user!));
 }));
-
-const replyScenarioEnum = z.enum(['auto', 'inquiry', 'followup', 'sample_artwork', 'order_logistics', 'complaint', 'acknowledgement']);
 
 router.post('/guardrails/kb-compose', validate({
   body: z.object({
@@ -291,12 +279,7 @@ router.post('/draft-inquiry', validate({
     threadText: z.string().max(100000).optional(),
     contactName: z.string().max(200).optional(),
     attachedOutFiles: z.array(z.string().max(200)).max(20).optional(),
-    inboundAttachments: z.array(z.object({
-      name: z.string().min(1).max(200),
-      status: z.enum(['read', 'partial', 'binary', 'unread']),
-      text: z.string().max(12000).optional(),
-      note: z.string().max(300).optional(),
-    })).max(12).optional(),
+    inboundAttachments: inboundAttachmentList,
     instruction: z.string().max(1000).optional(),
     complaintLevel: z.enum(['', 'R1', 'R2', 'R3', 'R4']).optional(),
     destination: z.string().max(160).optional(),

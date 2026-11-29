@@ -550,27 +550,10 @@ const SCENARIO_DEFAULT_INTENT: Record<WorkbenchReplyScenario, string> = {
   acknowledgement: '已收到信息确认与简短致谢',
 };
 
-export async function draftMultiChannelInquiry(
-  input: {
-    customerId?: string;
-    channel?: DeterministicGuardContext['channel'];
-    scenario?: WorkbenchReplyScenario;
-    subject?: string;
-    inboundText: string;
-    threadText?: string;
-    contactName?: string;
-    attachedOutFiles?: string[];
-    inboundAttachments?: { name: string; status: 'read' | 'partial' | 'binary' | 'unread'; text?: string; note?: string }[];
-    instruction?: string;
-    complaintLevel?: DeterministicGuardContext['complaintLevel'];
-    destination?: string;
-  },
-  actor: AuthUser,
-  progress?: AiProgress,
-): Promise<MultiChannelDraftResult> {
-  progress?.signal.throwIfAborted();
-  const scenario: WorkbenchReplyScenario = input.scenario ?? 'auto';
-  const cleanedInbound = cleanInboundText(input.inboundText);
+type InquiryAttachment = { name: string; status: 'read' | 'partial' | 'binary' | 'unread'; text?: string; note?: string };
+
+function inquiryText(input: { inboundText?: string; subject?: string; threadText?: string; inboundAttachments?: InquiryAttachment[] }) {
+  const cleanedInbound = cleanInboundText(input.inboundText ?? '');
   const latestInbound = stripQuotedReplyHistory(cleanedInbound);
   const cleanedThread = input.threadText ? cleanInboundText(input.threadText) : undefined;
   const isOngoingThread = /^(?:re|fw|fwd|回复|答复)\s*[:：]/i.test((input.subject || '').trim())
@@ -582,9 +565,58 @@ export async function draftMultiChannelInquiry(
     .join('\n\n');
   const combinedInbound = [latestInbound, attReadText].filter(Boolean).join('\n\n');
   const fullContextThread = cleanedThread || (cleanedInbound.length > latestInbound.length ? cleanedInbound : undefined);
+  return { latestInbound, combinedInbound, fullContextThread, isOngoingThread };
+}
 
-  const [guardContext, knowledge, catalogProducts, provider] = await Promise.all([
-    buildGuardContextForProject(actor, {
+async function inquiryGuard(actor: AuthUser, input: Parameters<typeof buildGuardContextForProject>[1]) {
+  const query = [input.threadSubject, input.inboundText].filter(Boolean).join('\n').slice(0, 8000);
+  const [guard, knowledge] = await Promise.all([
+    buildGuardContextForProject(actor, input),
+    buildKnowledgeBundle(actor, query, { customerId: input.customerId }),
+  ]);
+  const customerFacing = { ...knowledge, sources: knowledge.sources.filter(s => s.accessScope !== 'admins') };
+  const facts = collectConditionalEvidence(customerFacing);
+  const hasPriceConflict = guard.hasConflictingQuotes || facts.some(f => f.topic === 'price' && f.status === 'conflict');
+  if (hasPriceConflict) guard.ctx.approvedQuotes = [];
+  return { ...guard, knowledge, customerFacing, facts, hasPriceConflict };
+}
+
+export async function checkWorkbenchDraft(input: Parameters<typeof buildGuardContextForProject>[1] & {
+  subject: string; body: string; inboundAttachments?: InquiryAttachment[];
+}, actor: AuthUser) {
+  const { combinedInbound, fullContextThread, isOngoingThread } = inquiryText({ ...input, subject: input.threadSubject });
+  const { ctx, customerFacing } = await inquiryGuard(actor, { ...input,
+    inboundText: combinedInbound, threadText: fullContextThread, isOngoingThread });
+  const fresh = await knowledgeFreshness({ ...customerFacing, context: { customerId: input.customerId } }, actor);
+  if (fresh.failed || fresh.changed.length) throw ApiError.conflict('核对期间资料已变化，请重新检查');
+  const score = scoreWorkbenchReply(input.subject, input.body, ctx);
+  return { checks: score.checks, score };
+}
+
+export async function draftMultiChannelInquiry(
+  input: {
+    customerId?: string;
+    channel?: DeterministicGuardContext['channel'];
+    scenario?: WorkbenchReplyScenario;
+    subject?: string;
+    inboundText: string;
+    threadText?: string;
+    contactName?: string;
+    attachedOutFiles?: string[];
+    inboundAttachments?: InquiryAttachment[];
+    instruction?: string;
+    complaintLevel?: DeterministicGuardContext['complaintLevel'];
+    destination?: string;
+  },
+  actor: AuthUser,
+  progress?: AiProgress,
+): Promise<MultiChannelDraftResult> {
+  progress?.signal.throwIfAborted();
+  const scenario: WorkbenchReplyScenario = input.scenario ?? 'auto';
+  const { latestInbound, combinedInbound, fullContextThread, isOngoingThread } = inquiryText(input);
+
+  const [guardContext, catalogProducts, provider] = await Promise.all([
+    inquiryGuard(actor, {
       customerId: input.customerId,
       inboundText: combinedInbound,
       threadText: fullContextThread,
@@ -597,11 +629,11 @@ export async function draftMultiChannelInquiry(
       scenario,
       isOngoingThread,
     }),
-    buildKnowledgeBundle(actor, [input.subject, combinedInbound].filter(Boolean).join('\n').slice(0, 8000), { customerId: input.customerId }),
     activeProducts(actor),
     resolveAgentProvider(),
   ]);
-  const { ctx, policiesText, approvedQuotesText: quoteEvidence, hasConflictingQuotes, writingRulesText, signatureText } = guardContext;
+  const { ctx, policiesText, approvedQuotesText: quoteEvidence, writingRulesText, signatureText,
+    knowledge, customerFacing, facts, hasPriceConflict } = guardContext;
 
   // Use the current inbound message for retrieval, keeping quoted history out of the query.
   const queryTerms = [...new Set(
@@ -610,11 +642,6 @@ export async function draftMultiChannelInquiry(
       .filter((t) => t.length >= 3 && !['the', 'and', 'for', 'with', 'that', 'this', 'from', 'your', 'our', 'please', 'thanks', 'thank', 'hello', 'dear', 'regards', 'best'].includes(t)),
   )].slice(0, 30);
 
-  const customerFacing = { ...knowledge, sources: knowledge.sources.filter(s => s.accessScope !== 'admins') };
-  const facts = collectConditionalEvidence(customerFacing);
-  // Even an issued quote needs manual reconciliation when current evidence conflicts.
-  const hasPriceConflict = hasConflictingQuotes || facts.some(f => f.topic === 'price' && f.status === 'conflict');
-  if (hasPriceConflict) ctx.approvedQuotes = [];
   const approvedQuotesText = hasPriceConflict ? '当前检索到相互冲突的价格，须人工核对' : quoteEvidence;
 
   const termHits = (haystack: string): number => {

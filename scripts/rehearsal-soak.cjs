@@ -8,7 +8,7 @@ const { compose, environments } = require('./rehearsal-compose.cjs');
 const { connect } = require('./rehearsal-smoke.cjs');
 const { run: writeBatch } = require('./rehearsal-workload.cjs');
 
-const selected = ['--development', '--candidate'].includes(process.argv[2]);
+const selected = ['--development', '--candidate', '--model-check'].includes(process.argv[2]);
 const environment = selected ? process.argv[2].slice(2) : 'staging';
 const tag = process.argv[selected ? 3 : 2];
 assert.equal(process.argv.length, selected ? 4 : 3);

@@ -374,7 +374,7 @@ export function runDeterministicGuard(subject: string, body: string, ctx: Determ
   const badMoney = new Set<string>();
   const currencyAliases: Record<string, string> = { '$': 'USD', 'US$': 'USD', DOLLARS: 'USD', '€': 'EUR', EUROS: 'EUR', '£': 'GBP', RMB: 'CNY' };
   const allowedByCurrency = new Map<string, Set<string>>();
-  for (const m of text.matchAll(MONEY_RE)) {
+  for (const m of both.matchAll(MONEY_RE)) {
     const rawNum = m[1] || m[2];
     if (!rawNum) continue;
     const norm = normAmount(rawNum);

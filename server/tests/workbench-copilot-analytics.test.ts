@@ -189,7 +189,15 @@ test('workbench pricing guards exclude pending and expired quotes, internal note
       inboundText: `Can you do ${currency} ${amount} for 500 pcs of Fixture Zipper Pouch?`,
     });
     assert.equal(draft.status, 200);
-    return draft.json.data.score.checks.some((check: { code: string }) => check.code === 'unapproved_amount');
+    const flagged = draft.json.data.score.checks.some((check: { code: string }) => check.code === 'unapproved_amount');
+    const reviewed = await req('POST', '/workbench/guardrails/check', {
+      customerId, subject: `Fixture proposal: ${currency} ${amount}`, body: 'Please review the unit price in the subject.',
+      inboundText: `Please quote 500 pcs of Fixture Zipper Pouch at ${currency} ${amount}.`,
+    });
+    assert.equal(reviewed.status, 200);
+    assert.deepEqual(reviewed.json.data.checks, reviewed.json.data.score.checks);
+    assert.equal(reviewed.json.data.checks.some((check: { code: string }) => check.code === 'unapproved_amount'), flagged);
+    return flagged;
   }
   for (const amount of [3.19, 4.27, 5.16, 7.84]) assert.equal(await denied('USD', amount), true);
   assert.equal(await denied('EUR', 6.28), true);

@@ -21,6 +21,7 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useI18n } from '@/i18n';
 import type { GuardCheckItem, LearnedCandidate, MultiChannelDraftResult, ReplyScoreResult } from '@/types';
 
 export interface MailCopilotPaneProps {
@@ -56,7 +57,11 @@ const SCENARIO_OPTIONS = [
 type ReplyScenario = (typeof SCENARIO_OPTIONS)[number]['id'];
 type DraftKey = 'B' | 'A' | 'K';
 
-export function MailCopilotPane({
+export function MailCopilotPane(props: MailCopilotPaneProps): React.JSX.Element {
+  return <CopilotEditor key={JSON.stringify([props.mode, props.customerId, props.sourceMailId])} {...props} />;
+}
+
+function CopilotEditor({
   mode = 'mail',
   channel: fixedChannel,
   applyLabel = '填入回复审稿',
@@ -68,6 +73,8 @@ export function MailCopilotPane({
   sourceMailId,
   onApplyReply,
 }: MailCopilotPaneProps): React.JSX.Element {
+  const { t } = useI18n();
+  const reviewRevision = React.useRef(0);
   const [channel, setChannel] = React.useState<'email' | 'whatsapp' | 'alibaba' | 'trademanager' | 'instagram'>('email');
   const activeChannel = fixedChannel ?? (mode === 'mail' ? 'email' : channel);
   const [scenario, setScenario] = React.useState<ReplyScenario>('auto');
@@ -96,6 +103,7 @@ export function MailCopilotPane({
     if (mode === 'mail') {
       setPasteSubject(initialSubject);
       setPasteText(initialInbound);
+      reviewRevision.current++;
       setResult(null);
       setZhPreview('');
       setLiveScore(null);
@@ -109,6 +117,7 @@ export function MailCopilotPane({
 
   const switchVersion = React.useCallback((key: DraftKey, res: MultiChannelDraftResult | null = result) => {
     if (!res) return;
+    reviewRevision.current++;
     setActiveVersion(key);
     const chosen = res.drafts[key];
     setEditedSubject(chosen.subject);
@@ -172,15 +181,22 @@ export function MailCopilotPane({
 
   const recheckGuardrails = async () => {
     if (!editedBody.trim()) return;
+    const revision = ++reviewRevision.current;
+    setLiveScore(null);
     try {
       const res = await apiPost<{ checks: GuardCheckItem[]; score: ReplyScoreResult }>('/workbench/guardrails/check', {
-        subject: editedSubject.slice(0, 450),
-        body: editedBody.slice(0, 28000),
+        customerId,
+        subject: editedSubject,
+        body: editedBody,
+        scenario,
+        inboundAttachments: attachments.length ? attachments : undefined,
         inboundText: effectiveInbound.slice(0, 30000),
+        threadText: threadText.slice(-30000),
         contactName: contactName?.slice(0, 180),
         channel: activeChannel,
         threadSubject: effectiveSubject.slice(0, 450),
       });
+      if (revision !== reviewRevision.current) return;
       setLiveScore(res.score);
       toast.success(`发送前风险检查完成：${res.score.score} 分`);
     } catch (e) {
@@ -190,6 +206,7 @@ export function MailCopilotPane({
 
   const rewriteTone = async (tone: 'concise' | 'professional' | 'friendly' | 'formal') => {
     if (!editedBody.trim()) return;
+    const revision = ++reviewRevision.current;
     setRewriting(true);
     try {
       const res = await apiPost<{ body: string; zh: string; score: ReplyScoreResult }>('/workbench/rewrite', {
@@ -199,10 +216,11 @@ export function MailCopilotPane({
         customerId,
         inboundText: effectiveInbound.slice(0, 30000),
       });
+      if (revision !== reviewRevision.current) return;
       setEditedBody(res.body);
       setZhPreview(res.zh);
-      setLiveScore(res.score);
-      toast.success('已按所选语气改写并完成发送前检查');
+      setLiveScore(null);
+      toast.success(t('copilot.reviewRewrite'));
     } catch (e) {
       toast.error(toErrorMessage(e, '语气改写失败'));
     } finally {
@@ -310,6 +328,11 @@ export function MailCopilotPane({
 
   const checks = liveScore?.checks ?? [];
   const badChecks = checks.filter((c) => c.severity === 'bad');
+  function invalidateReview() {
+    reviewRevision.current++;
+    setLiveScore(null);
+    setZhPreview('');
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
@@ -467,12 +490,13 @@ export function MailCopilotPane({
 
             {/* Draft Editor */}
             <div className="space-y-1.5 rounded-lg border border-border p-2.5">
-              {editedSubject ? (
-                <Input value={editedSubject} onChange={(e) => setEditedSubject(e.target.value)} className="h-7 border-0 border-b border-border px-0 text-xs font-semibold shadow-none" />
+              {editedSubject || activeChannel === 'email' ? (
+                <Input value={editedSubject} maxLength={500} onChange={(e) => { invalidateReview(); setEditedSubject(e.target.value); }} className="h-7 border-0 border-b border-border px-0 text-xs font-semibold shadow-none" />
               ) : null}
               <Textarea
                 value={editedBody}
-                onChange={(e) => setEditedBody(e.target.value)}
+                maxLength={30000}
+                onChange={(e) => { invalidateReview(); setEditedBody(e.target.value); }}
                 rows={8}
                 className="border-0 px-0 text-xs leading-relaxed shadow-none focus-visible:ring-0"
               />
@@ -489,7 +513,7 @@ export function MailCopilotPane({
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1 font-semibold">
                   {badChecks.length > 0 ? <ShieldAlert className="h-3.5 w-3.5 text-destructive" /> : <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />}
-                  发送前质量检查（{liveScore?.score ?? 0} 分 · {liveScore?.words ?? 0} 词）
+                  {liveScore ? `发送前质量检查（${liveScore.score} 分 · ${liveScore.words} 词）` : t('copilot.reviewPending')}
                 </span>
                 <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => void recheckGuardrails()}>重新检查</Button>
               </div>
@@ -618,7 +642,7 @@ export function MailCopilotPane({
             <Button
               size="sm"
               className="ml-auto h-7 text-xs"
-              disabled={badChecks.length > 0}
+              disabled={!liveScore || badChecks.length > 0}
               title={badChecks.length > 0 ? '请先处理标红的风险项' : undefined}
               onClick={() => onApplyReply({ subject: editedSubject, content: editedBody, zh: zhPreview || undefined })}
             >
