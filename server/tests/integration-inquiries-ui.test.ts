@@ -33,10 +33,10 @@ test('C3 browser: source, notices, safe draft, bilingual responsive layout', { t
         assert.equal(await sidebar.getByRole('link', { name: '全渠道 / WhatsApp', exact: true }).count(), 0);
         await workspace.getByRole('link', { name: '邮件', exact: true }).click();
         await page.getByRole('heading', { name: '邮件中心', exact: true }).waitFor();
-        assert.equal(await sidebar.getByRole('link', { name: '统一收件箱', exact: true }).getAttribute('aria-current'), 'page');
+        assert.equal(await sidebar.getByRole('link', { name: '消息中心', exact: true }).getAttribute('aria-current'), 'page');
         await workspace.getByRole('link', { name: 'WhatsApp 与平台', exact: true }).click();
         await page.getByRole('heading', { name: '全渠道客服 · WhatsApp 工作台', exact: true }).waitFor();
-        assert.equal(await sidebar.getByRole('link', { name: '统一收件箱', exact: true }).getAttribute('aria-current'), 'page');
+        assert.equal(await sidebar.getByRole('link', { name: '消息中心', exact: true }).getAttribute('aria-current'), 'page');
         await workspace.getByRole('link', { name: '官网询盘', exact: true }).click();
         await page.getByRole('link', { name: /Fictional Website/ }).click();
         await page.getByText('Please discuss product options with our purchasing team.', { exact: true }).waitFor();
