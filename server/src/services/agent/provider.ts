@@ -120,7 +120,7 @@ export interface MailThreadAnalysisInput {
 
 export interface MailThreadAnalysisResult {
   summary: string;
-  intent: { category: 'inquiry' | 'quotation_request' | 'negotiation' | 'sample_request' | 'order' | 'support' | 'positive' | 'neutral' | 'unsubscribe' | 'bounce' | 'rejection' | 'other'; label: string; confidence: number; evidenceMessageIds: string[] };
+  intent: { category: 'inquiry' | 'quotation_request' | 'negotiation' | 'sample_request' | 'order' | 'support' | 'positive' | 'neutral' | 'unsubscribe' | 'bounce' | 'rejection' | 'spam' | 'other'; label: string; confidence: number; evidenceMessageIds: string[] };
   extracted: {
     products: { value: string; evidenceMessageIds: string[] }[];
     quantity: { value: string; evidenceMessageIds: string[] };
@@ -128,7 +128,7 @@ export interface MailThreadAnalysisResult {
     delivery: { value: string; evidenceMessageIds: string[] };
     questions: { text: string; evidenceMessageIds: string[] }[];
   };
-  safety: { classification: 'normal' | 'unsubscribe' | 'bounce' | 'rejection'; reason: string; evidenceMessageIds: string[] };
+  safety: { classification: 'normal' | 'unsubscribe' | 'bounce' | 'rejection' | 'spam'; reason: string; evidenceMessageIds: string[] };
   replyDraft: { subject: string; bodyText: string };
   statusSuggestion: { status: 'pending' | 'contacted' | 'replied' | 'interested' | 'quoting' | 'negotiating' | 'won' | 'lost'; reason: string };
   followUpSuggestion: { method: 'email' | 'whatsapp' | 'phone' | 'chat' | 'other'; content: string; result: 'no_reply' | 'replied' | 'interested' | 'quoted' | 'negotiating' | 'won' | 'no_need' | 'other'; nextFollowUpAt: string };

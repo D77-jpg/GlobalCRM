@@ -11,7 +11,7 @@ import {knowledgeFreshness,customerProfileOf} from './knowledge-grounding';
 import type {AgentProvider} from './provider';
 import env from '../../config/env';
 import { Types, type FilterQuery } from 'mongoose';
-import { z } from 'zod';
+import { decodeMailAnalysis } from './mail-analysis-output';
 import {
   AgentAction, AgentMailThreadAnalysis, AgentRun, DevelopmentLetter,
   type AgentMailSafety, type AgentMailThreadAnalysisDocument,
@@ -126,27 +126,9 @@ async function buildThreadInput(mailId: string, direction: 'inbound' | 'outbound
   };
 }
 
-const evidenceValue = z.object({ value: z.string().max(1200), evidenceMessageIds: z.array(z.string()).max(20) }).strict();
-const generatedSchema = z.object({
-  summary: z.string().trim().min(1).max(5000),
-  intent: z.object({ category: z.enum(['inquiry', 'quotation_request', 'negotiation', 'sample_request', 'order', 'support', 'positive', 'neutral', 'unsubscribe', 'bounce', 'rejection', 'spam', 'other']), label: z.string().trim().min(1).max(120), confidence: z.number().min(0).max(1), evidenceMessageIds: z.array(z.string()).max(20) }).strict(),
-  extracted: z.object({ products: z.array(evidenceValue).max(20), quantity: evidenceValue, price: evidenceValue, delivery: evidenceValue, questions: z.array(z.object({ text: z.string().trim().min(1).max(1200), evidenceMessageIds: z.array(z.string()).max(20) }).strict()).max(20) }).strict(),
-  safety: z.object({ classification: z.enum(['normal', 'unsubscribe', 'bounce', 'rejection', 'spam']), reason: z.string().max(1200), evidenceMessageIds: z.array(z.string()).max(20) }).strict(),
-  replyDraft: z.object({ subject: z.string().max(300), bodyText: z.string().max(20000) }).strict(),
-  statusSuggestion: z.object({ status: z.enum(['pending', 'contacted', 'replied', 'interested', 'quoting', 'negotiating', 'won', 'lost']), reason: z.string().trim().min(1).max(1200) }).strict(),
-  followUpSuggestion: z.object({ method: z.enum(['email', 'whatsapp', 'phone', 'chat', 'other']), content: z.string().trim().min(1).max(5000), result: z.enum(['no_reply', 'replied', 'interested', 'quoted', 'negotiating', 'won', 'no_need', 'other']), nextFollowUpAt: z.string() }).strict(),
-}).strict();
-
-function parseMailOutput(response:Awaited<ReturnType<AgentProvider['analyzeMailThread']>>){
-    const { usage: _usage, ...providerOutput } = response;void _usage;
-    // Some compatible gateways ignore strict schema and nest the last sibling under statusSuggestion.
-    // Only relocate this exact known field; preserve every other key for strict validation to reject.
-    const statusShape=providerOutput.statusSuggestion as unknown as Record<string,unknown>|undefined;
-    if(!Object.prototype.hasOwnProperty.call(providerOutput,'followUpSuggestion')&&statusShape&&Object.prototype.hasOwnProperty.call(statusShape,'followUpSuggestion')){
-      const {followUpSuggestion,...statusSuggestion}=statusShape;
-      Object.assign(providerOutput,{statusSuggestion,followUpSuggestion});
-    }
-    return generatedSchema.parse(providerOutput);
+function parseMailOutput(response: Awaited<ReturnType<AgentProvider['analyzeMailThread']>>) {
+  const { usage: _usage, ...output } = response;
+  return decodeMailAnalysis(output);
 }
 
 function verifiedIds(ids: string[], known: Set<string>): string[] { return [...new Set(ids)].filter((id) => known.has(id)); }
@@ -186,7 +168,7 @@ export async function createMailThreadAnalysis(input: CreateAgentMailAnalysisBod
     const context = await buildThreadInput(input.mailId, input.direction, actor);
     if (!context.messages.length) throw ApiError.badRequest('当前邮件线程没有可分析的内容');
     await workflowStage(options?.workflow,'read_context',{thread:context.threadId,messages:context.messages,customer:context.customer},async()=>({projectId:actor.projectId,threadId:context.threadId,messages:context.messages,customer:context.customer}),{tool:'crm'});
-    const prepared=await prepareSalesEvidence(actor,{request:options?.userRequest??'回复客户询盘邮件',history:context.messages.filter(m=>m.direction==='inbound').slice(-20).map(m=>m.text).join('\n'),productHint:context.customer?(await getCustomerByIdOrThrow(context.customer.id,actor)).interestedProducts??'':'',kind:options?.taskKind??'inquiry_reply',customerId:context.customer?.id},options?.workflow);
+    const prepared=await prepareSalesEvidence(actor,{request:options?.userRequest??'分析来信意图和买方明确提出的需求',history:context.messages.filter(m=>m.direction==='inbound').slice(-20).map(m=>m.text).join('\n'),productHint:context.customer?(await getCustomerByIdOrThrow(context.customer.id,actor)).interestedProducts??'':'',kind:options?.taskKind??'inquiry_reply',customerId:context.customer?.id},options?.workflow);
     const knowledgeContext=knowledgeForModel(prepared.bundle);
     const auditKnowledge=knowledgeForAudit(prepared.bundle);
     const knowledge=knowledgeContext.sources.map(k=>({...k,approved:true}));
@@ -306,7 +288,12 @@ export async function createMailThreadAnalysis(input: CreateAgentMailAnalysisBod
     await AgentRun.updateOne({ _id: run._id, ...identifiers }, { $set: { status: 'failed', errorCode: safeErrorCode(error), durationMs: Date.now() - startedAt } });
     await settleAgentQuota(reservation);
     if (error instanceof ApiError) throw error;
-    if(error instanceof AgentProviderError)throw new ApiError(503,'邮件分析暂时不可用','INTERNAL_ERROR',[{field:'agent',message:error.code}]);
+    if (error instanceof AgentProviderError) {
+      const message = error.code === 'OPENAI_INVALID_STRUCTURED_OUTPUT' || error.code === 'OPENAI_INCOMPLETE_RESPONSE'
+        ? '模型未返回完整的分析。可在收件箱查看原信并手动处理。'
+        : '邮件分析暂时不可用，可在收件箱手动处理。';
+      throw new ApiError(503, message, 'INTERNAL_ERROR', [{ field: 'agent', message: error.code }]);
+    }
     throw error;
   }
 }

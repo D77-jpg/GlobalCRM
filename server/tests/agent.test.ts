@@ -737,8 +737,8 @@ test('OpenAI adapter uses stateless Responses API with strict server-side tools'
         extracted: { products: [{ value: 'Lantern', evidenceMessageIds: ['m1'] }], quantity: { value: '100', evidenceMessageIds: ['m1'] }, price: { value: '', evidenceMessageIds: [] }, delivery: { value: '', evidenceMessageIds: [] }, questions: [] },
         safety: { classification: 'normal', reason: '', evidenceMessageIds: ['m1'] },
         replyDraft: { subject: 'Re: quote', bodyText: 'Dear Customer,\n\nThank you.\n\nBest regards,' },
-        statusSuggestion: { status: 'interested', reason: 'Clear inquiry' },
-        followUpSuggestion: { method: 'email', content: 'Follow up', result: 'interested', nextFollowUpAt: '2030-01-02T03:04:05.000Z' },
+        recommendation: { status: 'interested', reason: 'Clear inquiry',
+          method: 'email', content: 'Follow up', result: 'interested', nextFollowUpAt: '2030-01-02T03:04:05.000Z' },
       }), usage: { input_tokens: 30, output_tokens: 20, total_tokens: 50 } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     if (capturedBody.text) {
@@ -795,6 +795,21 @@ test('OpenAI adapter uses stateless Responses API with strict server-side tools'
     assert.equal(capturedBodies[2]?.store, false);
     const mailAnalysis = await adapter.analyzeMailThread({ input: { messages: [{ messageId: 'm1', direction: 'inbound', subject: 'Quote', from: 'buyer@example.com', to: ['sales@example.com'], text: 'Please quote 100 lanterns', sentAt: new Date().toISOString() }] }, safetyIdentifier: 'hashed-user' });
     assert.equal(mailAnalysis.intent.category, 'quotation_request');
+    assert.equal(mailAnalysis.statusSuggestion.status, 'interested');
+    assert.equal(mailAnalysis.followUpSuggestion.result, 'interested');
+    const { decodeMailAnalysis } = await import('../src/services/agent/mail-analysis-output');
+    const { usage: _usage, ...analysisBody } = mailAnalysis;
+    const evidence = { value: 'Lantern', evidenceMessageIds: ['m1'] };
+    const decodeLists = (products: unknown, questions: unknown) => decodeMailAnalysis({
+      ...analysisBody, extracted: { ...analysisBody.extracted, products, questions },
+    }).extracted;
+    assert.deepEqual(decodeLists(evidence, { value: '', evidenceMessageIds: [] }).products, [evidence]);
+    assert.deepEqual(decodeLists([], { value: 'Which size?', evidenceMessageIds: ['m1'] }).questions,
+      [{ text: 'Which size?', evidenceMessageIds: ['m1'] }]);
+    assert.deepEqual(decodeLists([], { value: '', evidenceMessageIds: [] }).questions, []);
+    assert.throws(() => decodeLists({ ...evidence, extra: true }, []), { code: 'OPENAI_INVALID_STRUCTURED_OUTPUT' });
+    assert.throws(() => decodeLists('Lantern', []), { code: 'OPENAI_INVALID_STRUCTURED_OUTPUT' });
+    assert.throws(() => decodeMailAnalysis({ ...analysisBody, recommendation: {} }), { code: 'OPENAI_INVALID_STRUCTURED_OUTPUT' });
     const mailFormat = (capturedBodies[3]?.text as { format?: { name?: string; type?: string; strict?: boolean; schema?: { additionalProperties?: boolean } } }).format;
     assert.equal(mailFormat?.name, 'mail_thread_assistant');
     assert.equal(mailFormat?.strict, true);
@@ -984,7 +999,7 @@ test('DeepSeek structured tasks reserve output for JSON and include the current 
     const adapter = new OpenAIResponsesProvider({ apiKey: 'fixture-key', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com', timeoutMs: 5000 });
     await adapter.extractCustomer({ content: 'Fictional MOQ 73', safetyIdentifier: 'fixture' });
     await adapter.analyzeCustomer({ input: { customerName: 'Fixture', sourceCatalog: [] }, safetyIdentifier: 'fixture' });
-    await adapter.analyzeMailThread({ input: { messages: [] }, safetyIdentifier: 'fixture' });
+    await assert.rejects(adapter.analyzeMailThread({ input: { messages: [] }, safetyIdentifier: 'fixture' }), { code: 'OPENAI_INVALID_STRUCTURED_OUTPUT' });
     for (const body of bodies) {
       assert.deepEqual(body.reasoning, { effort: 'none' });
       assert.ok(Number(body.max_output_tokens) <= 10000);
