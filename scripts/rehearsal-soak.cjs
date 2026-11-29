@@ -8,10 +8,10 @@ const { compose, environments } = require('./rehearsal-compose.cjs');
 const { connect } = require('./rehearsal-smoke.cjs');
 const { run: writeBatch } = require('./rehearsal-workload.cjs');
 
-const development = process.argv[2] === '--development';
-const environment = development ? 'development' : 'staging';
-const tag = process.argv[development ? 3 : 2];
-assert.equal(process.argv.length, development ? 4 : 3);
+const selected = ['--development', '--candidate'].includes(process.argv[2]);
+const environment = selected ? process.argv[2].slice(2) : 'staging';
+const tag = process.argv[selected ? 3 : 2];
+assert.equal(process.argv.length, selected ? 4 : 3);
 assert.match(tag ?? '', /^[a-z0-9][a-z0-9.-]{0,79}$/);
 const directory = path.resolve(__dirname, '../tmp/upgrade-rehearsal');
 const run = randomUUID();
@@ -31,7 +31,7 @@ function docker(args) {
 }
 
 function workload(args) {
-  const result = spawnSync(process.execPath, [path.join(__dirname, 'rehearsal-workload.cjs'), ...(development ? ['--development'] : []), tag, ...args],
+  const result = spawnSync(process.execPath, [path.join(__dirname, 'rehearsal-workload.cjs'), ...(selected ? ['--' + environment] : []), tag, ...args],
     { encoding: 'utf8', stdio: 'pipe', timeout: minute });
   assert.equal(result.status, 0, 'synthetic workload ' + args[0] + ' failed');
   return JSON.parse(result.stdout.trim().split(/\r?\n/).at(-1));

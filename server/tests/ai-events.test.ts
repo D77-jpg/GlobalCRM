@@ -129,6 +129,17 @@ async function readEvents(response: Response, started: number, onPreview?: () =>
   return { events, firstText, elapsed: performance.now() - started };
 }
 
+test('only complete sentences of the top-level customer reply are previewed, including across escape boundaries', async () => {
+  const { createReplyPreview } = await import('../src/services/workbench-reply-preview');
+  const chunks: string[] = [];
+  const feed = createReplyPreview(text => chunks.push(text));
+  const json = '{"notes":[{"reply":"Internal."}],"summary":"quoted \\"reply\\"","reply":"Use 1.25 units.\\nThen verify \\u03b1.","later":"Internal."}';
+  for (const char of json) feed(char);
+  assert.equal(chunks.at(-1), 'Use 1.25 units.\nThen verify α.');
+  assert(chunks.some(text => text.trimEnd() === 'Use 1.25 units.'));
+  assert(chunks.every(text => !text.includes('Internal') && !text.endsWith('1.')));
+});
+
 test('HTTP Copilot streams actual reply sentences before the final three-version result', async () => {
   const path = '/workbench/draft-inquiry';
   const input = { inboundText: 'Could we send our new pouch drawing for review?' };

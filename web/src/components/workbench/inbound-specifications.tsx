@@ -20,6 +20,10 @@ type Job = { status: 'new' | 'pending' | 'running' | 'ready' | 'failed' | 'stale
 type DealChoice = { id: string; title: string; stage: string | null };
 
 export function InboundSpecifications({ kind, id }: { kind: 'mail' | 'channel'; id: string }) {
+  return <SpecificationDialog key={kind + '/' + id} kind={kind} id={id} />;
+}
+
+function SpecificationDialog({ kind, id }: { kind: 'mail' | 'channel'; id: string }) {
   const { language, t } = useI18n();
   const zh = language === 'zh';
   const [open, setOpen] = React.useState(false);
@@ -29,6 +33,8 @@ export function InboundSpecifications({ kind, id }: { kind: 'mail' | 'channel'; 
   const [refreshCount, setRefreshCount] = React.useState(0);
   const [deals, setDeals] = React.useState<DealChoice[]>([]);
   const [dealId, setDealId] = React.useState('none');
+  const [dealRequest, setDealRequest] = React.useState({ customer: '', page: 1, attempt: 0 });
+  const [dealList, setDealList] = React.useState({ customer: '', page: 0, hasNext: false, failed: false });
   const route = `/inbox/specifications/${kind}/${id}`;
 
   React.useEffect(() => {
@@ -53,16 +59,26 @@ export function InboundSpecifications({ kind, id }: { kind: 'mail' | 'channel'; 
   }, [open, route, zh, refreshCount]);
 
   const customerId = job?.preview?.source.customerId;
+  const page = dealRequest.customer === customerId ? dealRequest.page : 1;
   React.useEffect(() => {
-    setDeals([]);
-    setDealId('none');
+    if (page === 1) { setDeals([]); setDealId('none'); }
+    setDealList(current => ({ ...current, failed: false }));
     if (!open || !customerId) return;
     const controller = new AbortController();
-    void apiGet<{ items: DealChoice[] }>(`/accounts/${customerId}/deals?limit=50`, { signal: controller.signal })
-      .then(result => { if (!controller.signal.aborted) setDeals(result.items.filter(row => ['inquiry', 'quoting', 'negotiating'].includes(row.stage ?? ''))); })
-      .catch(() => undefined);
+    void apiGet<{ items: DealChoice[]; hasNext: boolean }>(`/accounts/${customerId}/deals?page=${page}&limit=50`, { signal: controller.signal })
+      .then(result => {
+        if (controller.signal.aborted) return;
+        const choices = result.items.filter(row => ['inquiry', 'quoting', 'negotiating'].includes(row.stage ?? ''));
+        setDeals(current => [...new Map([...(page === 1 ? [] : current), ...choices].map(deal => [deal.id, deal])).values()]);
+        setDealList({ customer: customerId, page, hasNext: result.hasNext, failed: false });
+      }).catch(() => {
+        if (!controller.signal.aborted) setDealList({ customer: customerId, page, hasNext: false, failed: true });
+      });
     return () => controller.abort();
-  }, [open, customerId]);
+  }, [open, customerId, page, dealRequest.attempt]);
+
+  const dealsReady = dealList.customer === customerId && dealList.page === page && !dealList.failed;
+  const dealsFailed = dealList.customer === customerId && dealList.page === page && dealList.failed;
 
   async function retry(preview: Preview) {
     setSaving('retry');
@@ -75,11 +91,11 @@ export function InboundSpecifications({ kind, id }: { kind: 'mail' | 'channel'; 
     } finally { setSaving(null); }
   }
 
-  async function adopt(preview: Preview) {
+  async function adopt(preview: Preview, selectedDeal = dealId) {
     setSaving('adopt');
     setError('');
     try {
-      const result = await apiPost<{ id: string }>(`${route}/adopt`, { fingerprint: preview.fingerprint, dealId: dealId === 'none' ? undefined : dealId });
+      const result = await apiPost<{ id: string }>(`${route}/adopt`, { fingerprint: preview.fingerprint, dealId: selectedDeal === 'none' ? undefined : selectedDeal });
       setJob(current => current && { ...current, rfqId: result.id });
     } catch (reason) {
       setError(toErrorMessage(reason, zh ? '采纳失败' : 'Unable to create RFQ'));
@@ -92,7 +108,12 @@ export function InboundSpecifications({ kind, id }: { kind: 'mail' | 'channel'; 
     ? { product: '产品', material: '材质', size: '尺寸', qty: '数量', logo: '标识', color: '颜色', print: '印刷', closure: '开合', insert: '内托', packaging: '包装' }
     : { product: 'Product', material: 'Material', size: 'Size', qty: 'Quantity', logo: 'Logo', color: 'Color', print: 'Printing', closure: 'Closure', insert: 'Insert', packaging: 'Packaging' };
   return <>
-    <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>{zh ? '来信规格' : 'Inquiry specifications'}</Button>
+    <Button type="button" variant="outline" size="sm" onClick={() => {
+      setJob(undefined); setDeals([]); setDealId('none');
+      setDealRequest({ customer: '', page: 1, attempt: 0 });
+      setDealList({ customer: '', page: 0, hasNext: false, failed: false });
+      setOpen(true);
+    }}>{zh ? '来信规格' : 'Inquiry specifications'}</Button>
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-w-2xl">
         <DialogHeader><DialogTitle>{zh ? '核对来信规格' : 'Review inquiry specifications'}</DialogTitle></DialogHeader>
@@ -121,13 +142,23 @@ export function InboundSpecifications({ kind, id }: { kind: 'mail' | 'channel'; 
             </details>}
             {preview.warnings.length > 0 && <ul className="list-disc space-y-1 pl-4 text-sm text-muted-foreground">{preview.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
             {!job?.rfqId && <Button type="button" variant="outline" loading={saving === 'retry'} disabled={saving !== null} onClick={() => void retry(preview)}>{t('inbox.specRetry')}</Button>}
+            {!job?.rfqId && customerId && !dealsReady && <p role="status" className="text-sm text-muted-foreground">
+              {t(dealsFailed ? 'inbox.specDealsFailed' : 'inbox.specDealsLoading')}
+            </p>}
+            {!job?.rfqId && customerId && dealsFailed && <Button type="button" variant="outline" onClick={() => {
+              setDealList(current => ({ ...current, page: 0, failed: false }));
+              setDealRequest(current => ({ customer: customerId, page, attempt: current.attempt + 1 }));
+            }}>{t('inbox.specDealsRetry')}</Button>}
+            {!job?.rfqId && customerId && dealsFailed && <Button type="button" variant="outline" disabled={saving !== null || !preview.rfqLines.length}
+              onClick={() => void adopt(preview, 'none')}>{t('inbox.specAdoptUnlinked')}</Button>}
             {!job?.rfqId && deals.length > 0 && <Select value={dealId} onValueChange={setDealId}>
               <SelectTrigger aria-label={zh ? '关联在谈商机' : 'Link an open deal'}><SelectValue /></SelectTrigger>
               <SelectContent><SelectItem value="none">{zh ? '暂不关联商机' : 'No linked deal'}</SelectItem>
                 {deals.map(deal => <SelectItem key={deal.id} value={deal.id}>{deal.title}</SelectItem>)}
               </SelectContent>
             </Select>}
-            {!job?.rfqId && <Button type="button" loading={saving === 'adopt'} disabled={saving !== null || !preview.source.customerId || !preview.rfqLines.length}
+            {!job?.rfqId && customerId && dealsReady && dealList.hasNext && <Button type="button" variant="outline" onClick={() => setDealRequest({ customer: customerId, page: page + 1, attempt: 0 })}>{t('inbox.specDealsMore')}</Button>}
+            {!job?.rfqId && <Button type="button" loading={saving === 'adopt'} disabled={saving !== null || !preview.source.customerId || !dealsReady || !preview.rfqLines.length}
                 onClick={() => void adopt(preview)}>{zh ? '采纳为 RFQ 草稿' : 'Create RFQ draft'}</Button>}
           </>}
           {job?.rfqId && <Button asChild><Link to="/quotations?view=rfq">{zh ? '查看核价工作台' : 'Open RFQ workbench'}</Link></Button>}

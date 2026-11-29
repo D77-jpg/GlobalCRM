@@ -34,7 +34,7 @@ async function connect(environment) {
     return (await response.json()).data;
   }
   const health = await request('GET', '/health', 200);
-  assert.equal(health.appEnv, environment);
+  assert.equal(health.appEnv, environments[environment].appEnv ?? environment);
   assert.equal(health.mailChannel, 'mock');
   const { ADMIN_PASSWORD: password } = parseEnv(readFileSync(settings(environment), 'utf8'));
   await request('POST', '/auth/login', 200, { username: 'admin', password });

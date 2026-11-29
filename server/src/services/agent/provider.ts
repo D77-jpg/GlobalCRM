@@ -25,6 +25,7 @@ export interface AgentProviderRequest {
   context: { type: AgentContextType; resourceId?: string; direction?: 'inbound' | 'outbound' };
   userPrompt: string;
   safetyIdentifier: string;
+  reasoningEffort?: 'none' | 'low';
   stream?: { signal: AbortSignal; onText?: (text: string) => void };
   outputFormat?: {type:'json_schema';name:string;strict:true;schema:Record<string,unknown>}|{type:'text'};
 }

@@ -14,6 +14,7 @@ import {
 import type { AuthUser } from '../types/express';
 import { ApiError } from '../utils/ApiError';
 import type { AiProgress } from '../utils/ai-event-stream';
+import { createReplyPreview } from './workbench-reply-preview';
 import { customerRefScope, requireProjectId } from '../utils/access';
 import { getCustomerByIdOrThrow } from './customer.service';
 import { activeProducts, type ProductDto } from './product.service';
@@ -345,10 +346,10 @@ const WORKBENCH_ITEM_UPDATE_SCHEMA = {
 const WORKBENCH_MULTICHANNEL_DRAFT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['subject', 'reply', 'reply_short', 'intent_zh', 'summary_zh', 'missing', 'requests', 'commitments'],
+  required: ['reply', 'subject', 'reply_short', 'intent_zh', 'summary_zh', 'missing', 'requests', 'commitments'],
   properties: {
-    subject: { type: 'string' },
     reply: { type: 'string' },
+    subject: { type: 'string' },
     reply_short: { type: 'string' },
     intent_zh: { type: 'string' },
     summary_zh: { type: 'string' },
@@ -582,19 +583,25 @@ export async function draftMultiChannelInquiry(
   const combinedInbound = [latestInbound, attReadText].filter(Boolean).join('\n\n');
   const fullContextThread = cleanedThread || (cleanedInbound.length > latestInbound.length ? cleanedInbound : undefined);
 
-  const { ctx, policiesText, approvedQuotesText: quoteEvidence, hasConflictingQuotes, writingRulesText, signatureText } = await buildGuardContextForProject(actor, {
-    customerId: input.customerId,
-    inboundText: combinedInbound,
-    threadText: fullContextThread,
-    contactName: input.contactName,
-    attachedOutFiles: input.attachedOutFiles,
-    channel: input.channel ?? 'email',
-    complaintLevel: input.complaintLevel,
-    threadSubject: input.subject,
-    destination: input.destination,
-    scenario,
-    isOngoingThread,
-  });
+  const [guardContext, knowledge, catalogProducts, provider] = await Promise.all([
+    buildGuardContextForProject(actor, {
+      customerId: input.customerId,
+      inboundText: combinedInbound,
+      threadText: fullContextThread,
+      contactName: input.contactName,
+      attachedOutFiles: input.attachedOutFiles,
+      channel: input.channel ?? 'email',
+      complaintLevel: input.complaintLevel,
+      threadSubject: input.subject,
+      destination: input.destination,
+      scenario,
+      isOngoingThread,
+    }),
+    buildKnowledgeBundle(actor, [input.subject, combinedInbound].filter(Boolean).join('\n').slice(0, 8000), { customerId: input.customerId }),
+    activeProducts(actor),
+    resolveAgentProvider(),
+  ]);
+  const { ctx, policiesText, approvedQuotesText: quoteEvidence, hasConflictingQuotes, writingRulesText, signatureText } = guardContext;
 
   // Use the current inbound message for retrieval, keeping quoted history out of the query.
   const queryTerms = [...new Set(
@@ -603,10 +610,6 @@ export async function draftMultiChannelInquiry(
       .filter((t) => t.length >= 3 && !['the', 'and', 'for', 'with', 'that', 'this', 'from', 'your', 'our', 'please', 'thanks', 'thank', 'hello', 'dear', 'regards', 'best'].includes(t)),
   )].slice(0, 30);
 
-  const [knowledge, catalogProducts] = await Promise.all([
-    buildKnowledgeBundle(actor, [input.subject, combinedInbound].filter(Boolean).join('\n').slice(0, 8000), { customerId: input.customerId }),
-    activeProducts(actor),
-  ]);
   const customerFacing = { ...knowledge, sources: knowledge.sources.filter(s => s.accessScope !== 'admins') };
   const facts = collectConditionalEvidence(customerFacing);
   // Even an issued quote needs manual reconciliation when current evidence conflicts.
@@ -655,6 +658,19 @@ export async function draftMultiChannelInquiry(
   progress?.signal.throwIfAborted();
   progress?.stage('generating');
 
+  // Thread prefixes and standalone salutations are envelope fields. Correct
+  // those locally, leaving substantive revisions to the ordinary draft guard.
+  function draftSubject(value: string) {
+    return ctx.threadSubject?.trim() ? value : value.replace(/^(?:\s*(?:re|fw|fwd)\s*:\s*)+/i, '');
+  }
+  function draftBody(value: string) {
+    const opening = /^((?:hi|hello|dear|hey) [\p{L}'’-]+(?: [\p{L}'’-]+){0,2}[,!])[^\S\n]*\n/iu.exec(value);
+    if (opening && runDeterministicGuard('', opening[1], ctx).some(check => check.code === 'guessed_name')) {
+      return 'Hello,\n\n' + value.slice(opening[0].length).trimStart();
+    }
+    return value;
+  }
+
   let fullSubject = kbDraft.subject;
   let fullBody = kbDraft.body;
   let shortBody = kbDraft.body;
@@ -678,13 +694,10 @@ export async function draftMultiChannelInquiry(
   let usedAi = false;
   let aiFallbackReason: string | undefined;
 
-  const provider = await resolveAgentProvider();
   if (!provider.isAvailable() || provider.name === 'mock') {
     aiFallbackReason = 'AI_NOT_CONFIGURED';
   } else {
     try {
-      let raw = '';
-      let lastPreview = '';
       const attSummary = (input.inboundAttachments ?? []).length > 0
         ? (input.inboundAttachments ?? []).map((a) => `- ${a.name}｜状态：${a.status}｜${a.note || ''}`).join('\n')
         : '（无附件）';
@@ -696,6 +709,7 @@ export async function draftMultiChannelInquiry(
           '2. 同时输出完整版 reply 和简洁版 reply_short（邮件 45-110 词，IM 60 词内），两版事实承诺一致，自然段不写电报体。',
           '3. 如果来信明显是营销推广/系统通知/订阅邮件而非真实业务往来，请在 intent_zh 和 summary_zh 中明确提醒业务员无需回复。',
           '4. 严格输出符合 JSON Schema 的单个 JSON 对象，不要包含额外文字。',
+          '5. 首先输出 reply 字段并直接回应买家的问题，然后输出其他字段。没有提供联系人姓名时使用无姓名的称呼；没有原主题时自行拟一个主题，省去回复或转发前缀。',
         ].join('\n'),
         input: [{
           role: 'user',
@@ -710,6 +724,7 @@ export async function draftMultiChannelInquiry(
             `【待发送附件】\n${input.attachedOutFiles?.length ? input.attachedOutFiles.join('、') : '（无，正文不得写 attached）'}`,
             fullContextThread ? `【历史往来（最近记录）】\n${fullContextThread.slice(-6000)}` : '',
             `【当前买家最新来信】\n${combinedInbound.slice(0, 8000)}`,
+            ctx.contactName ? `【已核对联系人称呼】\n${ctx.contactName}` : '',
             input.instruction ? `【业务员额外指示】\n${input.instruction}` : '',
             `【签名（结尾原样保留）】\n${signatureText}`,
           ].filter(Boolean).join('\n\n'),
@@ -726,20 +741,11 @@ export async function draftMultiChannelInquiry(
         safetyIdentifier: 'workbench-multichannel-draft',
         stream: progress ? {
           signal: progress.signal,
-          onText(delta) {
-            if (raw.length >= 24_000) return;
-            raw = (raw + delta).slice(0, 24_000);
-            // Only the user-facing reply field may enter a provisional preview.
-            const value = /(?:^|[,{])\s*"reply"\s*:\s*"((?:[^"\\]|\\(?:["\\/bfnrt]|u[\da-fA-F]{4}))*)/.exec(raw)?.[1];
-            if (!value) return;
-            const prefix = (JSON.parse('"' + value + '"') as string).slice(0, 3000);
-            const boundary = Math.max(prefix.lastIndexOf('\n') + 1, ...Array.from(prefix.matchAll(/[.!?。！？](?=\s|$)/g), match => match.index + 1));
-            if (boundary <= lastPreview.length) return;
-            const candidate = prefix.slice(0, boundary);
-            if (runDeterministicGuard('', candidate, ctx).some(check => check.severity === 'bad')) return;
-            lastPreview = candidate;
-            progress.preview(candidate);
-          },
+          onText: createReplyPreview(candidate => {
+            const body = draftBody(candidate);
+            if (!/[.!?。！？]/u.test(body.trimEnd()) || runDeterministicGuard('', body, ctx).some(check => check.severity === 'bad')) return;
+            progress.preview(body);
+          }),
         } : undefined,
       });
       const parsed = parseJsonObjectFromText<{
@@ -754,9 +760,9 @@ export async function draftMultiChannelInquiry(
       }>(turn.text);
       if (parsed?.reply?.trim()) {
         usedAi = true;
-        fullSubject = String(parsed.subject ?? '').trim() || kbDraft.subject;
-        fullBody = parsed.reply.trim();
-        shortBody = String(parsed.reply_short ?? '').trim() || fullBody;
+        fullSubject = draftSubject(String(parsed.subject ?? '').trim()) || kbDraft.subject;
+        fullBody = draftBody(parsed.reply.trim());
+        shortBody = draftBody(String(parsed.reply_short ?? '').trim()) || fullBody;
         if (parsed.intent_zh) intentZh = parsed.intent_zh;
         if (parsed.summary_zh) summaryZh = parsed.summary_zh;
         if (Array.isArray(parsed.missing)) missingInfo = [...evidenceWarnings, ...parsed.missing.map(String).filter(Boolean)].slice(0, 10);
@@ -827,9 +833,9 @@ export async function draftMultiChannelInquiry(
               problems: [...gFull, ...gShort],
               changesZh: Array.isArray(rp.changes_zh) ? rp.changes_zh.map(String) : ['已自动修复护栏拦截项'],
             };
-            fullBody = rp.reply.trim();
-            if (rp.subject?.trim()) fullSubject = rp.subject.trim();
-            if (rp.reply_short?.trim()) shortBody = rp.reply_short.trim();
+            fullBody = draftBody(rp.reply.trim());
+            if (rp.subject?.trim()) fullSubject = draftSubject(rp.subject.trim()) || kbDraft.subject;
+            if (rp.reply_short?.trim()) shortBody = draftBody(rp.reply_short.trim());
           }
         }
       }

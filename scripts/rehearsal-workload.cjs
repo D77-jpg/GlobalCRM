@@ -5,9 +5,9 @@ const path = require('node:path');
 const { compose, environments } = require('./rehearsal-compose.cjs');
 const { connect } = require('./rehearsal-smoke.cjs');
 
-const development = process.argv[2] === '--development';
-const environment = development ? 'development' : 'staging';
-const [tag, command, argument, expected] = process.argv.slice(development ? 3 : 2);
+const selected = ['--development', '--candidate'].includes(process.argv[2]);
+const environment = selected ? process.argv[2].slice(2) : 'staging';
+const [tag, command, argument, expected] = process.argv.slice(selected ? 3 : 2);
 const output = path.resolve(__dirname, '../tmp/upgrade-rehearsal');
 
 // Executed inside the selected rehearsal stack. Check both the stack and its exact fixture database.
@@ -121,7 +121,7 @@ async function database(op, input, environment, dbName) {
 }
 
 function onDatabase(op, input) {
-  const args = [op, input, environment, environments[environment].db];
+  const args = [op, input, environments[environment].appEnv ?? environment, environments[environment].db];
   const result = compose(environment, tag, ['exec', '-T', 'server', 'node', '-'], {
     input: `(${database.toString()})(...${JSON.stringify(args)}).catch(error => { console.error(error.message); process.exitCode = 1; })`,
     stdio: ['pipe', 'inherit', 'inherit'],

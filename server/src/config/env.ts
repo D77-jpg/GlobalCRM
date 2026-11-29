@@ -26,6 +26,8 @@ export const envSchema = z.object({
   CRM_EDITION: z.enum(['saas', 'self_hosted']).default('saas'),
   /** Comma-separated exact origins allowed for internal AI gateways when CRM_EDITION=self_hosted (e.g. http://host.docker.internal:7863). */
   AI_ALLOWED_INTERNAL_ORIGINS: z.string().default(''),
+  /** Exact base URL of a relay to the official DeepSeek API. Protocol selection only. */
+  DEEPSEEK_RELAY_BASE_URL: z.string().default(''),
   /** Optional override for plan quota hard enforcement (defaults to true in saas, false in self_hosted). */
   ENFORCE_PLAN_LIMITS: z.preprocess(
     (value) => typeof value === 'string' && value.trim() === '' ? undefined : value,

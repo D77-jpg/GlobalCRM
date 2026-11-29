@@ -439,13 +439,14 @@ export class OpenAIResponsesProvider implements AgentProvider {
     return Boolean(this.config.apiKey);
   }
 
+  private usesDeepSeekProtocol(): boolean {
+    const base = this.config.baseUrl.replace(/\/+$/, '');
+    return /^deepseek-/i.test(this.model) && (new URL(base).origin === 'https://api.deepseek.com' ||
+      base === env.DEEPSEEK_RELAY_BASE_URL.trim().replace(/\/+$/, ''));
+  }
+
   private structuredOutputOptions(): { reasoning?: { effort: 'none' } } {
-    // DeepSeek reasoning shares the output budget with the required JSON payload.
-    // Keep chat reasoning and other providers unchanged.
-    if (new URL(this.config.baseUrl).hostname === 'api.deepseek.com' && /^deepseek-/i.test(this.model)) {
-      return { reasoning: { effort: 'none' } };
-    }
-    return {};
+    return this.usesDeepSeekProtocol() ? { reasoning: { effort: 'none' } } : {};
   }
 
   private static readonly chatFallbackEndpoints = new Set<string>();
@@ -532,6 +533,11 @@ export class OpenAIResponsesProvider implements AgentProvider {
         this.chatMode = true;
         OpenAIResponsesProvider.chatFallbackEndpoints.add(key);
       }
+      if (this.usesDeepSeekProtocol() && responsesBody.reasoning) {
+        const { effort } = responsesBody.reasoning as { effort: string };
+        if (effort === 'none') chatBody.thinking = { type: 'disabled' };
+        else chatBody.reasoning_effort = effort;
+      }
       const response = await guardedModelFetch(`${this.config.baseUrl.replace(/\/$/, '')}/chat/completions`, {
         method: 'POST',
         redirect: 'error',
@@ -561,6 +567,8 @@ export class OpenAIResponsesProvider implements AgentProvider {
       model: this.config.model,
       store: false,
       ...(request.outputFormat ? { text: { format: request.outputFormat }, ...this.structuredOutputOptions() } : {}),
+      ...((request.reasoningEffort || (request.stream && !request.outputFormat)) && this.usesDeepSeekProtocol()
+        ? { reasoning: { effort: request.reasoningEffort ?? 'low' } } : {}),
       instructions: request.instructions,
       input: request.input,
       tools: request.tools,

@@ -170,6 +170,18 @@ test('prose and inline clauses preserve business units, conflicts and product bo
   assert.equal(first.fields.color, undefined);
 });
 
+test('piece evidence excludes partial numbers, pack sizes and durations even with a Korean counting suffix', async () => {
+  const { attachExactSpecEvidence, inboundSpecsToRfq } = await import('../src/services/inbox-specifications');
+  for (const [expression, value, expected] of [['921개를', '921개', '921'], ['921개월', '921개', ''],
+    ['921개입', '921', ''], ['1,921개', '921개', ''], ['9.21개', '21개', '']]) {
+    const text = 'Orbit ' + expression;
+    const rows = attachExactSpecEvidence([{ id: 'mail', title: 'Synthetic', text }], [{ sourceId: 'mail', fields: [
+      { field: 'product', value: 'Orbit', quote: text }, { field: 'qty', value, quote: text },
+    ] }]);
+    assert.equal(inboundSpecsToRfq(rows)[0].qty, expected, expression);
+  }
+});
+
 test('quoted labels end at the product name while later model evidence stays linked to the right item', async () => {
   const { extractInboundSpecs, attachExactSpecEvidence, mergeInboundSpecs, inboundSpecsToRfq } = await import('../src/services/inbox-specifications');
   const text = '产品是「山。影」。想要72件。\n品名：白瓷碗。随后再谈报价。\n颜色：雾灰。需要寄样！';
@@ -203,18 +215,23 @@ test('model request reads the body beyond the old cutoff and accepts evidence fr
     assert.equal(request.outputFormat?.type, 'json_schema');
     assert.deepEqual(request.tools, []);
     const input = JSON.parse(String(request.input[0].content));
-    assert(input[0].text.includes(description));
-    assert(!input[1].text.includes('inaccessible detail'));
-    assert.equal(input[2].text, evidence[2].text);
-    assert(input.reduce((sum: number, item: {text: string}) => sum + item.text.length, 0) <= 24_000);
+    const passage = input[0].passages.find((item: {text: string}) => item.text.includes(description)).passage;
+    assert(passage >= 0);
+    type Passage = { text: string; passage: number };
+    const supplied = input.map((source: {passages: Passage[]}) => source.passages.map(item => item.text).join(''));
+    assert(!supplied[1].includes('inaccessible detail'));
+    assert.equal(supplied[2], evidence[2].text);
+    assert(supplied.join('').length <= 24_000);
     const rows = [{ sourceId:'mail', fields:[
-      {field:'product',value:'Juniper portfolio',quote:description}, {field:'color',value:'umber',quote:description},
-    ] }, {sourceId:'attachment',fields:[{field:'product',value:'inaccessible detail',quote:'inaccessible detail'}]}];
+      {field:'product',value:'Juniper portfolio',passage}, {field:'color',value:'umber',passage},
+      {field:'material',value:'portfolio',passage:999},
+    ] }, {sourceId:'attachment',fields:[{field:'product',value:'inaccessible detail',passage:0}]}];
     return {text:JSON.stringify({rows}),output:[],toolCalls:[],usage:{inputTokens:0,outputTokens:0,totalTokens:0}};
   };
   const result = await modelSpecificationSuggestions(evidence, provider);
   assert.equal(result.truncated, true);
   assert.equal(result.lines.length, 1);
+  assert.equal(result.lines[0].fields.material,undefined);
   const span = result.lines[0].fields.product!.evidence[0];
   assert.equal(evidence[0].text.slice(span.start,span.end), 'Juniper portfolio');
 });

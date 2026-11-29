@@ -8,6 +8,7 @@ const root = path.resolve(__dirname, '..');
 const environments = {
   development: { project: 'globalcrm-upgrade-dev', port: 18081, db: 'cdlm_upgrade_dev' },
   staging: { project: 'globalcrm-upgrade-stage', port: 18082, db: 'cdlm_upgrade_stage' },
+  candidate: { project: 'globalcrm-upgrade-candidate', port: 18084, db: 'cdlm_upgrade_candidate', appEnv: 'staging' },
 };
 const commands = {
   config: ['config', '--quiet'],
@@ -23,7 +24,7 @@ function settings(name) {
   const file = path.join(directory, `${project}.env`);
   const secretKeys = ['MONGO_ROOT_PASSWORD', 'JWT_SECRET', 'ADMIN_PASSWORD', 'MAIL_CREDENTIAL_ENCRYPTION_KEY'];
   const serialize = (secrets) => [
-    `APP_ENV=${name}`,
+    `APP_ENV=${environments[name].appEnv ?? name}`,
     'MONGO_ROOT_USERNAME=rehearsaladmin',
     ...secretKeys.map(key => `${key}=${secrets[key]}`),
     `MONGODB_URI=mongodb://rehearsaladmin:${secrets.MONGO_ROOT_PASSWORD}@mongo:27017/${db}?authSource=admin&replicaSet=rs0`,
@@ -77,6 +78,7 @@ function compose(name, tag, args, options = {}, workbuddy = false) {
   return spawnSync('docker', [
     '--context', context, 'compose', '-p', environments[name].project,
     '--env-file', settings(name), '-f', 'compose.yaml', '-f', 'compose.rehearsal.yaml',
+    ...(name === 'candidate' ? ['-f', 'compose.rehearsal-candidate.yaml'] : []),
     ...(workbuddy ? ['-f', 'compose.rehearsal-workbuddy.yaml'] : []), ...args,
   ], { cwd: root, env, stdio: 'inherit', ...options });
 }

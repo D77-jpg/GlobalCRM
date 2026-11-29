@@ -1005,6 +1005,13 @@ test('DeepSeek structured tasks reserve output for JSON and include the current 
     await adapter.createTurn({instructions:'Rewrite using evidence only',input:[],tools:[],context:{type:'global'},userPrompt:'Rewrite',safetyIdentifier:'fixture',outputFormat:{type:'text'}});
     assert.deepEqual(bodies[6].reasoning,{effort:'none'});assert.deepEqual(bodies[6].text,{format:{type:'text'}});
 
+    const request = {instructions:'Read the supplied evidence',input:[],tools:[],context:{type:'global' as const},
+      userPrompt:'Extract',safetyIdentifier:'fixture',outputFormat,reasoningEffort:'low' as const};
+    await adapter.createTurn(request);
+    assert.deepEqual(bodies.at(-1)?.reasoning,{effort:'low'});
+    await other.createTurn(request);
+    assert.equal(bodies.at(-1)?.reasoning,undefined);
+
   } finally { globalThis.fetch = originalFetch; }
 });
 

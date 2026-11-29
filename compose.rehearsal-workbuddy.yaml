@@ -1,5 +1,11 @@
 # Selected only by the isolated development launcher. CRM and Mongo retain their internal network.
 services:
+  server:
+    environment:
+      DEEPSEEK_RELAY_BASE_URL: http://workbuddy-model:7863/deepseek
+  worker:
+    environment:
+      DEEPSEEK_RELAY_BASE_URL: http://workbuddy-model:7863/deepseek
   workbuddy-model:
     image: ${REHEARSAL_WEB_IMAGE:?Use the rehearsal launcher}
     entrypoint: ["nginx", "-g", "daemon off;"]
