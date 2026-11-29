@@ -16,6 +16,8 @@
 
 ## 工作入口
 
+当前三版代码提交为 `ce7696c`，私有 bundle 的 SHA-256 为 `3ba3e6618dc641a63e15e6d7baec255c18a5123614abd74e5d96c421fa70ece3`。三版已另行完成大库兼容升级和空库 33 项迁移。历史六封中、英、西来信正式模型复测 25/25，独立样本保持首页的各自分母。正式模型、备份及恢复回执均在[本轮报告](phase4-acceptance.md)。
+
 二版的 25 组 419 项回归清单和每组日志摘要在 `tmp/upgrade-rehearsal/phase4-r4-regression-receipt.json`。重跑真实语义检索时使用 `tmp/upgrade-rehearsal/p3-1-python/Scripts/python.exe`、`server/.cache/knowledge-parser/assets`、`server/.cache/knowledge-semantic/model` 和同目录的 `reranker`；固定测试的 Mongo 为 7.0.14。当前开发栈中运行完整长稳，另行诊断使用临时测试库。
 
 RC3 应用交付提交为 `15c5df5`。独立裸仓已恢复同一提交和树，备份回执为 `tmp/upgrade-rehearsal/code-backups/15c5df53d394-W47Xyd/receipt.json`，bundle SHA-256 为 `76e55ffc98b046bf1bf2da8596e2824525117905198d1daec60aa7ffef6f743e`。后续扩展 SMTP 回写中断用例，按接收回执完成同一任务的人工确认；该次修改只涉及测试及记录。21 组的去重计数仍为 400。
