@@ -38,6 +38,11 @@ test('C5 browser: one-time secret, consent, account return, revoke, bilingual mo
         page.on('pageerror', () => errors.push('browser-runtime-error'));
         await page.goto(base + '/platform/oauth-clients');
         await page.getByRole('heading', { name: '登录应用登记', exact: true }).waitFor();
+        const administration = page.getByRole('group', { name: '系统管理', exact: true });
+        await administration.getByRole('link', { name: '用户管理', exact: true }).waitFor();
+        await administration.getByRole('link', { name: 'AI 配置', exact: true }).waitFor();
+        assert.equal(await administration.getByRole('link', { name: '登录应用登记', exact: true }).getAttribute('aria-current'), 'page');
+        await page.getByRole('group', { name: '业务资源', exact: true }).getByRole('link', { name: '项目工作空间', exact: true }).waitFor();
         await page.getByRole('button', { name: '登记应用', exact: true }).click();
         let dialog = page.getByRole('dialog');
         await dialog.getByLabel('应用名称', { exact: true }).fill('Fictional GlobalSite');
@@ -80,8 +85,11 @@ test('C5 browser: one-time secret, consent, account return, revoke, bilingual mo
         assert.equal(response.status, 200);
         const token = await response.json() as any;
         assert(!token.refresh_token);
-        await consent.goto(base + '/security/applications');
+        await consent.goto(base + '/');
+        await consent.getByRole('button', { name: '用户菜单', exact: true }).click();
+        await consent.getByRole('menuitem', { name: '已授权应用', exact: true }).click();
         await consent.getByRole('heading', { name: '已授权应用', exact: true }).waitFor();
+        assert.equal(await consent.getByRole('group', { name: '系统管理', exact: true }).count(), 0);
         await consent.getByText('Fictional GlobalSite', { exact: true }).waitFor();
         await consent.setViewportSize({ width: 390, height: 844 });
         assert(await consent.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));

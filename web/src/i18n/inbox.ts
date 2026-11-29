@@ -33,15 +33,6 @@ export const inboxZh = {
   'inbox.loadingPreview': '正在生成邮件预览…',
   'inbox.previewError': '无法生成邮件预览。',
   'inbox.inquiryRecipient': '收件人取自原官网询盘。',
-  'inbox.settings': '设置',
-  'settings.personal': '个人设置',
-  'settings.team': '团队与项目',
-  'settings.connections': '集成与合规',
-  'settings.system': '系统管理',
-  'settings.language': '界面语言',
-  'settings.theme': '外观',
-  'settings.light': '浅色',
-  'settings.dark': '深色',
 };
 
 export const inboxEn: Record<keyof typeof inboxZh, string> = {
@@ -79,13 +70,4 @@ export const inboxEn: Record<keyof typeof inboxZh, string> = {
   'inbox.loadingPreview': 'Preparing email preview…',
   'inbox.previewError': 'Could not prepare the email preview.',
   'inbox.inquiryRecipient': 'The recipient comes from the original website inquiry.',
-  'inbox.settings': 'Settings',
-  'settings.personal': 'Personal settings',
-  'settings.team': 'Team and projects',
-  'settings.connections': 'Integrations and compliance',
-  'settings.system': 'System administration',
-  'settings.language': 'Display language',
-  'settings.theme': 'Appearance',
-  'settings.light': 'Light',
-  'settings.dark': 'Dark',
 };

@@ -28,12 +28,12 @@ import {
   Users,
 } from 'lucide-react';
 
-export type SettingsGroup = 'personal' | 'team' | 'connections' | 'system';
+export type NavGroup = 'workspace' | 'resources' | 'manage' | 'account';
 
 export interface NavItem {
   to: string;
   labelKey: TranslationKey;
-  group: 'workspace' | 'secondary' | SettingsGroup;
+  group: NavGroup;
   icon: React.ComponentType<{ className?: string }>;
   end?: boolean;
   adminOnly?: boolean;
@@ -45,32 +45,33 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   // 工作空间 · 核心外贸销售主链路
   { to: ROUTES.dashboard, labelKey: 'nav.dashboard', group: 'workspace', icon: LayoutDashboard, end: true },
-  { to: ROUTES.prospecting, labelKey: 'nav.prospecting', group: 'workspace', icon: Target, end: false },
-  { to: ROUTES.customs, labelKey: 'nav.tradeIntelligence', group: 'secondary', icon: Globe2 },
-  { to: ROUTES.outreachAutomation, labelKey: 'nav.outreach', group: 'secondary', icon: Bot },
-  { to: ROUTES.letters, labelKey: 'nav.letters', group: 'secondary', icon: Send },
-  { to: ROUTES.customers, labelKey: 'nav.customers', group: 'workspace', icon: Users, end: false },
+  { to: ROUTES.prospecting, labelKey: 'nav.prospecting', group: 'workspace', icon: Target },
+  { to: ROUTES.customers, labelKey: 'nav.customers', group: 'workspace', icon: Users },
+  { to: ROUTES.customs, labelKey: 'nav.tradeIntelligence', group: 'workspace', icon: Globe2 },
   { to: '/inbox', labelKey: 'inbox.title', group: 'workspace', icon: Inbox },
-  { to: '/mail', labelKey: 'nav.mail', group: 'secondary', icon: Mail },
-  { to: ROUTES.channels, labelKey: 'nav.channels', group: 'secondary', icon: MessageSquare },
-  { to: ROUTES.quotations, labelKey: 'nav.quotations', group: 'workspace', icon: ReceiptText, end: false },
-  { to: '/knowledge', labelKey: 'nav.knowledge', group: 'workspace', icon: BookOpen, end: false },
-  { to: ROUTES.templates, labelKey: 'nav.templates', group: 'secondary', icon: FileText },
-  { to: ROUTES.products, labelKey: 'nav.products', group: 'workspace', icon: Package, end: false },
-  { to: '/settings', labelKey: 'inbox.settings', group: 'workspace', icon: Settings2, end: true },
+  { to: '/mail', labelKey: 'nav.mail', group: 'workspace', icon: Mail },
+  { to: ROUTES.channels, labelKey: 'nav.channels', group: 'workspace', icon: MessageSquare },
+  { to: ROUTES.quotations, labelKey: 'nav.quotations', group: 'workspace', icon: ReceiptText },
+  { to: ROUTES.outreachAutomation, labelKey: 'nav.outreach', group: 'workspace', icon: Bot },
+  { to: ROUTES.letters, labelKey: 'nav.letters', group: 'workspace', icon: Send },
 
-  { to: ROUTES.oauthApplications, labelKey: 'oauth.title', group: 'personal', icon: ShieldCheck },
-  { to: ROUTES.projects, labelKey: 'nav.projects', group: 'team', icon: FolderKanban, end: true, managerOnly: true },
-  { to: ROUTES.onboarding, labelKey: 'nav.onboarding', group: 'team', icon: Sparkles, managerOnly: true },
-  { to: ROUTES.users, labelKey: 'nav.users', group: 'team', icon: UserCog, adminOnly: true },
-  { to: ROUTES.organization, labelKey: 'nav.organization', group: 'team', icon: Building2, managerOnly: true },
-  { to: '/projects/integrations', labelKey: 'integrations.title', group: 'connections', icon: KeyRound, end: true, managerOnly: true },
-  { to: ROUTES.mailCompliance, labelKey: 'nav.compliance', group: 'connections', icon: ShieldCheck, managerOnly: true },
-  { to: ROUTES.oauthClients, labelKey: 'oauth.clients', group: 'connections', icon: KeyRound, platformOnly: true, featureFlag: 'multiOrg' },
-  { to: ROUTES.aiSettings, labelKey: 'nav.aiSettings', group: 'system', icon: Settings2, adminOnly: true },
-  { to: ROUTES.agentDiagnostics, labelKey: 'nav.agentDiagnostics', group: 'system', icon: Activity, adminOnly: true },
-  { to: ROUTES.billing, labelKey: 'nav.billing', group: 'system', icon: CreditCard, adminOnly: true, featureFlag: 'billing' },
-  { to: ROUTES.platform, labelKey: 'nav.platform', group: 'system', icon: Globe2, platformOnly: true, featureFlag: 'multiOrg' },
+  { to: '/knowledge', labelKey: 'nav.knowledge', group: 'resources', icon: BookOpen },
+  { to: ROUTES.products, labelKey: 'nav.products', group: 'resources', icon: Package },
+  { to: ROUTES.templates, labelKey: 'nav.templates', group: 'resources', icon: FileText },
+  { to: ROUTES.projects, labelKey: 'nav.projects', group: 'resources', icon: FolderKanban, end: true, managerOnly: true },
+
+  { to: ROUTES.onboarding, labelKey: 'nav.onboarding', group: 'manage', icon: Sparkles, managerOnly: true },
+  { to: ROUTES.users, labelKey: 'nav.users', group: 'manage', icon: UserCog, adminOnly: true },
+  { to: '/projects/integrations', labelKey: 'integrations.title', group: 'manage', icon: KeyRound, end: true, managerOnly: true },
+  { to: ROUTES.mailCompliance, labelKey: 'nav.compliance', group: 'manage', icon: ShieldCheck, managerOnly: true },
+  { to: ROUTES.agentDiagnostics, labelKey: 'nav.agentDiagnostics', group: 'manage', icon: Activity, adminOnly: true },
+  { to: ROUTES.aiSettings, labelKey: 'nav.aiSettings', group: 'manage', icon: Settings2, adminOnly: true },
+  { to: ROUTES.organization, labelKey: 'nav.organization', group: 'manage', icon: Building2, managerOnly: true },
+  { to: ROUTES.billing, labelKey: 'nav.billing', group: 'manage', icon: CreditCard, adminOnly: true, featureFlag: 'billing' },
+  { to: ROUTES.oauthClients, labelKey: 'oauth.clients', group: 'manage', icon: KeyRound, platformOnly: true, featureFlag: 'multiOrg' },
+  { to: ROUTES.platform, labelKey: 'nav.platform', group: 'manage', icon: Globe2, end: true, platformOnly: true, featureFlag: 'multiOrg' },
+
+  { to: ROUTES.oauthApplications, labelKey: 'oauth.title', group: 'account', icon: ShieldCheck },
 ];
 
 export function useVisibleNavItems() {

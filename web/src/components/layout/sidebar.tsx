@@ -9,7 +9,7 @@ import { Link, NavLink } from 'react-router-dom';
 import { Check, ChevronsUpDown, X } from 'lucide-react';
 import { ROUTES, USER_ROLE_LABEL } from '@/constants';
 import { PRODUCT_NAME } from '@/constants/brand';
-import { useVisibleNavItems } from './navigation';
+import { useVisibleNavItems, type NavGroup } from './navigation';
 import { useAuthStore } from '@/store/auth.store';
 import { cn } from '@/lib/utils';
 import { initials } from '@/lib/format';
@@ -144,46 +144,66 @@ function SidebarWorkspaceCard({ collapsed }: { collapsed: boolean }): React.JSX.
   );
 }
 
+const sidebarGroups = [
+  { key: 'workspace', zh: '工作空间', en: 'Workspace' },
+  { key: 'resources', zh: '业务资源', en: 'Resources' },
+  { key: 'manage', zh: '系统管理', en: 'Administration' },
+] as const satisfies ReadonlyArray<{ key: NavGroup; zh: string; en: string }>;
+
 function NavList({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }): React.JSX.Element {
-  const { t } = useI18n();
-  const items = useVisibleNavItems().filter(item => item.group === 'workspace' || item.group === 'secondary');
+  const { t, language } = useI18n();
+  const items = useVisibleNavItems();
 
   return (
-    <nav className="sidebar-project-list flex-1 space-y-0.5 overflow-y-auto px-3 py-2" aria-label={t('nav.main')}>
-      {items.map((item) => (
-        <NavLink
-          key={item.to}
-          to={item.to}
-          end={item.end}
-          onClick={onNavigate}
-          title={collapsed ? t(item.labelKey) : undefined}
-          aria-label={collapsed ? t(item.labelKey) : undefined}
-          className={({ isActive }) =>
-            cn(
-              'group relative flex min-h-9 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[0.8125rem] font-medium transition-[background-color,color] duration-150',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
-              !collapsed && item.group === 'secondary' && 'ml-5 min-h-8 gap-2 border-l border-sidebar-border pl-3 text-xs font-normal',
-              collapsed && 'justify-center px-0',
-              isActive
-                ? 'bg-card font-semibold text-foreground shadow-[0_1px_2px_hsl(40_10%_8%_/_0.06)] ring-1 ring-border/90'
-                : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/70 hover:text-foreground',
-            )
-          }
-        >
-          {({ isActive }) => (
-            <>
-              <item.icon
-                className={cn(
-                  'h-4 w-4 shrink-0 transition-colors',
-                  isActive ? 'text-foreground' : 'text-muted-foreground group-hover:text-foreground',
+    <nav className="sidebar-project-list flex-1 space-y-4 overflow-y-auto px-3 py-2" aria-label={t('nav.main')}>
+      {sidebarGroups.map(group => {
+        const links = items.filter(item => item.group === group.key);
+        if (!links.length) return null;
+        return (
+          <div key={group.key} className="space-y-0.5" role="group" aria-label={group[language]}>
+            {collapsed ? (
+              <div className="mx-auto my-2 h-px w-6 bg-sidebar-border" aria-hidden />
+            ) : (
+              <p className="mb-1.5 px-2.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/75">
+                {group[language]}
+              </p>
+            )}
+            {links.map(item => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                onClick={onNavigate}
+                title={collapsed ? t(item.labelKey) : undefined}
+                aria-label={collapsed ? t(item.labelKey) : undefined}
+                className={({ isActive }) =>
+                  cn(
+                    'group relative flex min-h-9 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[0.8125rem] font-medium transition-[background-color,color] duration-150',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+                    collapsed && 'justify-center px-0',
+                    isActive
+                      ? 'bg-card font-semibold text-foreground shadow-[0_1px_2px_hsl(40_10%_8%_/_0.06)] ring-1 ring-border/90'
+                      : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/70 hover:text-foreground',
+                  )
+                }
+              >
+                {({ isActive }) => (
+                  <>
+                    <item.icon
+                      className={cn(
+                        'h-4 w-4 shrink-0 transition-colors',
+                        isActive ? 'text-foreground' : 'text-muted-foreground group-hover:text-foreground',
+                      )}
+                      aria-hidden
+                    />
+                    {!collapsed && <span className="truncate">{t(item.labelKey)}</span>}
+                  </>
                 )}
-                aria-hidden
-              />
-              {!collapsed ? <span className="truncate">{t(item.labelKey)}</span> : null}
-            </>
-          )}
-        </NavLink>
-      ))}
+              </NavLink>
+            ))}
+          </div>
+        );
+      })}
     </nav>
   );
 }

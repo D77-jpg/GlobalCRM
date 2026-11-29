@@ -4,7 +4,8 @@
 import type * as React from 'react';
 import { Link } from 'react-router-dom';
 import { useI18n } from '@/i18n';
-import { LogOut, LifeBuoy, UserRound } from 'lucide-react';
+import { LogOut, LifeBuoy, ShieldCheck } from 'lucide-react';
+import { ROUTES } from '@/constants';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -53,7 +54,7 @@ export function UserMenu({ className }: { className?: string }): React.JSX.Eleme
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem asChild>
-          <Link to="/settings"><UserRound aria-hidden />{t('settings.personal')}</Link>
+          <Link to={ROUTES.oauthApplications}><ShieldCheck aria-hidden />{t('oauth.title')}</Link>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => window.open('/help', '_blank', 'noopener,noreferrer')}>
           <LifeBuoy aria-hidden />

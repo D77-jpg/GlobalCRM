@@ -16,7 +16,7 @@
  * 首屏只需要登录页 + 仪表盘，其余按需加载。
  */
 import * as React from 'react';
-import { createBrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, Navigate } from 'react-router-dom';
 import { GuestRoute, ProtectedRoute, AdminRoute, PlatformRoute, ScrollToTop } from './guards';
 import { PageLoader } from '@/components/common/page-loader';
 import { ROUTES } from '@/constants';
@@ -38,7 +38,6 @@ const ProspectingPage = React.lazy(() => import('@/pages/prospecting').then((m) 
 const OutreachAutomationPage = React.lazy(() => import('@/pages/outreach-automation').then((m) => ({ default: m.OutreachAutomationPage })));
 const MailPage = React.lazy(() => import('@/pages/mail').then(m => ({ default: m.MailPage })));
 const InboxPage = React.lazy(() => import('@/pages/inbox').then(m => ({ default: m.InboxPage })));
-const SettingsPage = React.lazy(() => import('@/pages/settings').then(m => ({ default: m.SettingsPage })));
 const ChannelsPage = React.lazy(() => import('@/pages/channels').then((m) => ({ default: m.ChannelsPage })));
 const LettersPage = React.lazy(() => import('@/pages/letters').then((m) => ({ default: m.LettersPage })));
 const KnowledgePage = React.lazy(() => import('@/pages/knowledge').then(m=>({default:m.KnowledgePage})));
@@ -125,7 +124,7 @@ export const router = createBrowserRouter([
       { path: 'outreach-automation', element: withSuspense(<OutreachAutomationPage />) },
       { path: 'mail', element: withSuspense(<MailPage />) },
       { path: 'inbox', element: withSuspense(<InboxPage />) },
-      { path: 'settings', element: withSuspense(<SettingsPage />) },
+      { path: 'settings', element: <Navigate to={ROUTES.oauthApplications} replace /> },
       { path: 'channels', element: withSuspense(<ChannelsPage />) },
       { path: 'letters', element: withSuspense(<LettersPage />) },
       { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
