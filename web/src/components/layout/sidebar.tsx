@@ -6,36 +6,11 @@
  */
 import * as React from 'react';
 import { Link, NavLink } from 'react-router-dom';
-import {
-  Activity,
-  BookOpen,
-  Bot,
-  Building2,
-  Check,
-  ChevronsUpDown,
-  CreditCard,
-  FileText,
-  FolderKanban,
-  Globe2,
-  KeyRound,
-  LayoutDashboard,
-  Mail,
-  MessageSquare,
-  Package,
-  ReceiptText,
-  Send,
-  Settings2,
-  ShieldCheck,
-  Sparkles,
-  Target,
-  UserCog,
-  Users,
-  X,
-} from 'lucide-react';
+import { Check, ChevronsUpDown, X } from 'lucide-react';
 import { ROUTES, USER_ROLE_LABEL } from '@/constants';
 import { PRODUCT_NAME } from '@/constants/brand';
-import { selectDeploymentFeatures, useMetaStore } from '@/store/meta.store';
-import { selectCanManageProjects, selectIsAdmin, selectIsPlatformAdmin, useAuthStore } from '@/store/auth.store';
+import { useVisibleNavItems } from './navigation';
+import { useAuthStore } from '@/store/auth.store';
 import { cn } from '@/lib/utils';
 import { initials } from '@/lib/format';
 import { useProjectStore } from '@/store/project.store';
@@ -48,55 +23,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu';
-import { useI18n, type TranslationKey } from '@/i18n';
-
-export type NavGroupKey = 'workspace' | 'resources' | 'manage';
-
-export interface NavItem {
-  to: string;
-  labelKey: TranslationKey;
-  group: NavGroupKey;
-  icon: React.ComponentType<{ className?: string }>;
-  end?: boolean;
-  adminOnly?: boolean;
-  managerOnly?: boolean;
-  platformOnly?: boolean;
-  featureFlag?: 'billing' | 'multiOrg';
-}
-
-export const NAV_ITEMS: NavItem[] = [
-  // 工作空间 · 核心外贸销售主链路
-  { to: ROUTES.dashboard, labelKey: 'nav.dashboard', group: 'workspace', icon: LayoutDashboard, end: true },
-  { to: ROUTES.prospecting, labelKey: 'nav.prospecting', group: 'workspace', icon: Target, end: false },
-  { to: ROUTES.customers, labelKey: 'nav.customers', group: 'workspace', icon: Users, end: false },
-  { to: '/inbox', labelKey: 'inbox.title', group: 'workspace', icon: Mail, end: false },
-  { to: ROUTES.quotations, labelKey: 'nav.quotations', group: 'workspace', icon: ReceiptText, end: false },
-  { to: '/knowledge', labelKey: 'nav.knowledge', group: 'workspace', icon: BookOpen, end: false },
-  { to: ROUTES.products, labelKey: 'nav.products', group: 'workspace', icon: Package, end: false },
-  { to: '/settings', labelKey: 'inbox.settings', group: 'workspace', icon: Settings2, end: true },
-
-  // 业务资源 · 知识、产品、模板与项目空间
-  { to: ROUTES.customs, labelKey: 'nav.tradeIntelligence', group: 'resources', icon: Globe2, end: false },
-  { to: '/mail', labelKey: 'nav.mail', group: 'resources', icon: Mail, end: false },
-  { to: ROUTES.channels, labelKey: 'nav.channels', group: 'resources', icon: MessageSquare, end: false },
-  { to: ROUTES.outreachAutomation, labelKey: 'nav.outreach', group: 'resources', icon: Bot, end: false },
-  { to: ROUTES.letters, labelKey: 'nav.letters', group: 'resources', icon: Send, end: false },
-  { to: ROUTES.templates, labelKey: 'nav.templates', group: 'resources', icon: FileText, end: false },
-  { to: ROUTES.projects, labelKey: 'nav.projects', group: 'resources', icon: FolderKanban, end: true, managerOnly: true },
-
-  // 系统管理 · 引导、团队、集成、合规与 AI 治理
-  { to: ROUTES.onboarding, labelKey: 'nav.onboarding', group: 'manage', icon: Sparkles, end: false, managerOnly: true },
-  { to: ROUTES.users, labelKey: 'nav.users', group: 'manage', icon: UserCog, end: false, adminOnly: true },
-  { to: '/projects/integrations', labelKey: 'integrations.title', group: 'manage', icon: KeyRound, end: true, managerOnly: true },
-  { to: ROUTES.mailCompliance, labelKey: 'nav.compliance', group: 'manage', icon: ShieldCheck, end: false, managerOnly: true },
-  { to: ROUTES.agentDiagnostics, labelKey: 'nav.agentDiagnostics', group: 'manage', icon: Activity, end: false, adminOnly: true },
-  { to: ROUTES.aiSettings, labelKey: 'nav.aiSettings', group: 'manage', icon: Settings2, end: false, adminOnly: true },
-  { to: ROUTES.organization, labelKey: 'nav.organization', group: 'manage', icon: Building2, end: false, managerOnly: true },
-  { to: ROUTES.billing, labelKey: 'nav.billing', group: 'manage', icon: CreditCard, end: false, adminOnly: true, featureFlag: 'billing' },
-  { to: ROUTES.oauthApplications, labelKey: 'oauth.title', group: 'manage', icon: ShieldCheck, end: false },
-  { to: ROUTES.oauthClients, labelKey: 'oauth.clients', group: 'manage', icon: KeyRound, end: false, platformOnly: true, featureFlag: 'multiOrg' },
-  { to: ROUTES.platform, labelKey: 'nav.platform', group: 'manage', icon: Globe2, end: false, platformOnly: true, featureFlag: 'multiOrg' },
-];
+import { useI18n } from '@/i18n';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -218,71 +145,44 @@ function SidebarWorkspaceCard({ collapsed }: { collapsed: boolean }): React.JSX.
 }
 
 function NavList({ collapsed, onNavigate }: { collapsed: boolean; onNavigate?: () => void }): React.JSX.Element {
-  const { t, language } = useI18n();
-  const isAdmin = useAuthStore(selectIsAdmin);
-  const isPlatformAdmin = useAuthStore(selectIsPlatformAdmin);
-  const canManageProjects = useAuthStore(selectCanManageProjects);
-  const features = useMetaStore(selectDeploymentFeatures);
-
-  const items = React.useMemo(
-    () => NAV_ITEMS.filter(
-      (item) => item.group === 'workspace' && (!item.adminOnly || isAdmin)
-        && (!item.managerOnly || canManageProjects)
-        && (!item.platformOnly || isPlatformAdmin)
-        && (!item.featureFlag || features[item.featureFlag]),
-    ),
-    [isAdmin, isPlatformAdmin, canManageProjects, features],
-  );
-
-  const rawGroups: Array<{ key: NavGroupKey; label: string; items: NavItem[] }> = [
-    { key: 'workspace', label: language === 'zh' ? '工作空间' : 'Workspace', items: items.filter((item) => item.group === 'workspace') },
-  ];
-  const groups = rawGroups.filter((g) => g.items.length > 0);
+  const { t } = useI18n();
+  const items = useVisibleNavItems().filter(item => item.group === 'workspace' || item.group === 'secondary');
 
   return (
-    <nav className="sidebar-project-list flex-1 space-y-4 overflow-y-auto px-3 py-2" aria-label={t('nav.main')}>
-      {groups.map((group) => (
-        <div key={group.key} className="space-y-0.5">
-          {!collapsed ? (
-            <p className="mb-1.5 px-2.5 text-[10.5px] font-semibold uppercase tracking-[0.08em] text-muted-foreground/75">
-              {group.label}
-            </p>
-          ) : (
-            <div className="mx-auto my-2 h-px w-6 bg-sidebar-border" aria-hidden />
+    <nav className="sidebar-project-list flex-1 space-y-0.5 overflow-y-auto px-3 py-2" aria-label={t('nav.main')}>
+      {items.map((item) => (
+        <NavLink
+          key={item.to}
+          to={item.to}
+          end={item.end}
+          onClick={onNavigate}
+          title={collapsed ? t(item.labelKey) : undefined}
+          aria-label={collapsed ? t(item.labelKey) : undefined}
+          className={({ isActive }) =>
+            cn(
+              'group relative flex min-h-9 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[0.8125rem] font-medium transition-[background-color,color] duration-150',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
+              !collapsed && item.group === 'secondary' && 'ml-5 min-h-8 gap-2 border-l border-sidebar-border pl-3 text-xs font-normal',
+              collapsed && 'justify-center px-0',
+              isActive
+                ? 'bg-card font-semibold text-foreground shadow-[0_1px_2px_hsl(40_10%_8%_/_0.06)] ring-1 ring-border/90'
+                : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/70 hover:text-foreground',
+            )
+          }
+        >
+          {({ isActive }) => (
+            <>
+              <item.icon
+                className={cn(
+                  'h-4 w-4 shrink-0 transition-colors',
+                  isActive ? 'text-foreground' : 'text-muted-foreground group-hover:text-foreground',
+                )}
+                aria-hidden
+              />
+              {!collapsed ? <span className="truncate">{t(item.labelKey)}</span> : null}
+            </>
           )}
-          {group.items.map((item) => (
-            <NavLink
-              key={`${group.key}-${item.labelKey}-${item.to}`}
-              to={item.to}
-              end={item.end}
-              onClick={onNavigate}
-              title={collapsed ? t(item.labelKey) : undefined}
-              className={({ isActive }) =>
-                cn(
-                  'group relative flex min-h-9 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-[0.8125rem] font-medium transition-[background-color,color] duration-150',
-                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
-                  collapsed && 'justify-center px-0',
-                  isActive
-                    ? 'bg-card font-semibold text-foreground shadow-[0_1px_2px_hsl(40_10%_8%_/_0.06)] ring-1 ring-border/90'
-                    : 'text-sidebar-foreground/75 hover:bg-sidebar-accent/70 hover:text-foreground',
-                )
-              }
-            >
-              {({ isActive }) => (
-                <>
-                  <item.icon
-                    className={cn(
-                      'h-4 w-4 shrink-0 transition-colors',
-                      isActive ? 'text-foreground' : 'text-muted-foreground group-hover:text-foreground',
-                    )}
-                    aria-hidden
-                  />
-                  {!collapsed ? <span className="truncate">{t(item.labelKey)}</span> : null}
-                </>
-              )}
-            </NavLink>
-          ))}
-        </div>
+        </NavLink>
       ))}
     </nav>
   );

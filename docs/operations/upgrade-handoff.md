@@ -1,5 +1,9 @@
 # GlobalCRM 升级会话交接
 
+## 当前体验入口 · 11 月 29 日界面整改
+
+18092 上的 `phase4-ui9-web` 和 `phase4-ui9-api` 专供修正版体验，沿用 R8 候选数据和 Worker。18090 仍指向原冻结 Web。下次会话先查下方 R8 长稳，再看[业务退回原因和本轮实测](phase4-acceptance.md)。11 月 29 日 21:48 北京时间原报告为 317 次探测、32/144 批已写且已对账，心跳正常。技术复验已完成，业务评价等待用户体验。只有用户认可的具体制品可进入后续最终候选验收。隔离预览脚本在 `tmp/upgrade-rehearsal/ui9-preview.cjs`，本地浏览器证据以 `ui9-` 开头。
+
 ## Phase 4 当前交接 · 冻结候选 R8
 
 本地分支 `feat/globalsite-phase4-final`，应用标签 `phase4-final-20261129-r8` 指向 `c4201f2`，独立候选 `phase4-final8` 使用 18090。先查[实时状态与逐分钟记录](../../tmp/upgrade-rehearsal/final8-soak-status.md)。原验收命令为 `node scripts/rehearsal-soak-report.cjs 797c3c48-f554-4c15-b52b-1104872cc7e1`。本机观察器将终态写入同目录 `final8-soak-terminal.json`。完整 24 小时、144 批均对账、容器身份稳定和原报告器所有断言通过后，方可登记该项通过。18088 的 R7 对照及此前四个窗口分别留存。
