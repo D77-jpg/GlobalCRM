@@ -1,6 +1,12 @@
 # GlobalCRM 升级会话交接
 
-## Phase 4 当前交接 · 2026-11-29
+## Phase 4 当前交接 · 冻结候选 R8
+
+本地分支 `feat/globalsite-phase4-final`，应用标签 `phase4-final-20261129-r8` 指向 `c4201f2`，独立候选 `phase4-final8` 使用 18090。先查[实时状态与逐分钟记录](../../tmp/upgrade-rehearsal/final8-soak-status.md)。原验收命令为 `node scripts/rehearsal-soak-report.cjs 797c3c48-f554-4c15-b52b-1104872cc7e1`。本机观察器将终态写入同目录 `final8-soak-terminal.json`。完整 24 小时、144 批均对账、容器身份稳定和原报告器所有断言通过后，方可登记该项通过。18088 的 R7 对照及此前四个窗口分别留存。
+
+技术证据、74.0 分口径、已测与待签事项见[本版验收报告](phase4-acceptance.md)。36 封技术样本已揭封，后续只作固定回归。三品牌另有九封供业务独立标注。用户可直接使用[人工验收操作单](phase4-final-uat.md)；不在聊天或 Git 中传递凭证。
+
+## 历史交接 · R6
 
 **本轮上线裁决为 No-Go，复评 73.5/100，原始目标 5/8。** 本地附注标签 `phase4-rc-20261129-r6-reply1` 冻结在 `60163d5`。续接时先读[冻结验收结论与遗留问题](phase4-acceptance.md)、[业务签认及未使用的后备盲样](phase4-business-acceptance.md)和[生产切换与回退方案](phase4-production-cutover.md)。16:04 的四窗口已对账 61、65、9、5 批；逐一检查下列运行号、心跳和最终窗口接续日志。
 
