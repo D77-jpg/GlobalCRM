@@ -78,6 +78,26 @@ function* labeledClauses(text: string) {
   }
 }
 
+const closingQuote: Record<string, string> = { '「': '」', '『': '』', '“': '”', '"': '"' };
+
+// Use the same span for extraction and for assigning model evidence to a product.
+// A label in a letter can be followed by another sentence on the same line.
+function labeledValue(text: string) {
+  const match = labelExpression.exec(text);
+  if (!match) return;
+  const raw = match[2];
+  const start = text.lastIndexOf(raw);
+  const close = closingQuote[raw.charAt(0)];
+  if (close) {
+    const end = raw.indexOf(close, 1);
+    if (end > 1 && /^(?:\s*$|\s*[。！？.!?])/.test(raw.slice(end + 1))) {
+      return { label: match[1], value: raw.slice(1, end), at: start + 1 };
+    }
+  }
+  const value = raw.split(/[。！？]/, 1)[0].trimEnd();
+  return { label: match[1], value, at: start };
+}
+
 // Extract only explicit purchase lines. An unlabeled adjective, a unit price, or a catalog
 // default is not evidence for an RFQ field. More complex sentences go to the model/reviewer.
 const purchaseIntent = /\b(?:order|purchase|need|require|quote|quotation|buy|pedir|comprar|solicitar|cotizar|necesitamos|requerimos|solicitamos)\b/i;
@@ -120,10 +140,10 @@ export function extractInboundSpecs(sources: InboundSpecText[]): InboundSpecLine
     let current: CandidateSet | undefined;
     let unknownProduct = false;
     for (const segment of labeledClauses(source.text)) {
-      const match = labelExpression.exec(segment.text);
-      const label = match && fieldExpressions.find(([, expression]) => expression.test(match[1]))?.[0];
-      const proposals = match && label
-        ? [{ field: label, value: match[2].trim(), at: segment.text.lastIndexOf(match[2]) }]
+      const labeled = labeledValue(segment.text);
+      const label = labeled && fieldExpressions.find(([, expression]) => expression.test(labeled.label))?.[0];
+      const proposals = labeled && label
+        ? [{ field: label, value: labeled.value, at: labeled.at }]
         : purchaseFields(segment.text);
       for (const { field, value, at } of proposals) {
         const usable = Boolean(value) && value.length <= limits[field] && !unspecified.test(value);
@@ -186,9 +206,9 @@ export function attachExactSpecEvidence(sources: InboundSpecText[], rows: {
     const source = sources.find(item => item.id === row.sourceId);
     if (!source) continue;
     const productBlocks = blocksBySource.get(source.id) ?? [...labeledClauses(source.text)].flatMap(segment => {
-      const label = labelExpression.exec(segment.text);
-      return label && productLabel.test(label[1])
-        ? [{ at: segment.start, product: canonical(label[2]) }] : [];
+      const labeled = labeledValue(segment.text);
+      return labeled && productLabel.test(labeled.label)
+        ? [{ at: segment.start, product: canonical(labeled.value) }] : [];
     }).reverse();
     blocksBySource.set(source.id, productBlocks);
     const product = row.fields.find(item => item.field === 'product')?.value;

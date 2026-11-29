@@ -84,11 +84,16 @@ function compose(name, tag, args, options = {}, workbuddy = false) {
 if (require.main === module) {
   const [name, tag, command, ...extra] = process.argv.slice(2);
   try {
-    const workbuddy = name === 'development' && ['up-workbuddy', 'stop-workbuddy'].includes(command);
+    const modelCommands = {
+      'up-workbuddy': commands.up,
+      'refresh-model-relay': ['up', '--no-deps', '--no-build', '--pull', 'never', '--force-recreate', '--wait', '--wait-timeout', '240', 'workbuddy-model'],
+      'stop-workbuddy': ['stop', 'workbuddy-model'],
+    };
+    const workbuddy = name === 'development' && Object.hasOwn(modelCommands, command);
     if (extra.length || (!workbuddy && !Object.hasOwn(commands, command))) {
-      throw new Error('Choose config, build, up, ps, stop or development-only up-workbuddy / stop-workbuddy.');
+      throw new Error('Choose config, build, up, ps, stop or development-only up-workbuddy / refresh-model-relay / stop-workbuddy.');
     }
-    const args = command === 'stop-workbuddy' ? ['stop', 'workbuddy-model'] : workbuddy ? commands.up : commands[command];
+    const args = workbuddy ? modelCommands[command] : commands[command];
     const result = compose(name, tag, args, {}, workbuddy);
     if (result.error) throw result.error;
     process.exitCode = result.status ?? 1;

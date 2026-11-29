@@ -170,6 +170,26 @@ test('prose and inline clauses preserve business units, conflicts and product bo
   assert.equal(first.fields.color, undefined);
 });
 
+test('quoted labels end at the product name while later model evidence stays linked to the right item', async () => {
+  const { extractInboundSpecs, attachExactSpecEvidence, mergeInboundSpecs, inboundSpecsToRfq } = await import('../src/services/inbox-specifications');
+  const text = '产品是「山。影」。想要72件。\n品名：白瓷碗。随后再谈报价。\n颜色：雾灰。需要寄样！';
+  const source = { id: 'letter', title: 'Synthetic order', text };
+  const base = extractInboundSpecs([source]);
+  const model = attachExactSpecEvidence([source], [{ sourceId: source.id, fields: [
+    { field: 'product', value: '山。影', quote: '产品是「山。影」' },
+    { field: 'qty', value: '72件', quote: '想要72件。' },
+    { field: 'color', value: '雾灰', quote: '颜色：雾灰。' },
+  ] }]);
+  const lines = mergeInboundSpecs(base, model);
+  assert.deepEqual(inboundSpecsToRfq(lines), [
+    { product: '山。影', qty: '72', pricingStatus: 'pending' },
+    { product: '白瓷碗', color: '雾灰', qty: '', pricingStatus: 'pending' },
+  ]);
+  for (const line of lines) for (const field of Object.values(line.fields)) {
+    for (const span of field.evidence) assert.equal(text.slice(span.start, span.end), field.value);
+  }
+});
+
 test('model request reads the body beyond the old cutoff and accepts evidence from the supplied context only', async () => {
   const { modelSpecificationSuggestions } = await import('../src/services/inbox-specification-preview.service');
   const { MockAgentProvider } = await import('../src/services/agent/mock-provider');

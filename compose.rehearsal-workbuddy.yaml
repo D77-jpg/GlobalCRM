@@ -22,6 +22,21 @@ configs:
         server {
           listen 7863;
           location = /ready { return 204; }
+          location ~ ^/deepseek/(models|responses|chat/completions)$$ {
+            limit_except GET POST { deny all; }
+            resolver 127.0.0.11 valid=60s ipv6=off;
+            set $$official_host api.deepseek.com;
+            proxy_pass https://$$official_host/$$1;
+            proxy_set_header Host api.deepseek.com;
+            proxy_ssl_server_name on;
+            proxy_ssl_name api.deepseek.com;
+            proxy_ssl_verify on;
+            proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_buffering off;
+            proxy_read_timeout 180s;
+          }
           location ~ ^/v1/(models|responses|chat/completions)$$ {
             limit_except GET POST { deny all; }
             proxy_pass http://workbuddy-host:7863;
