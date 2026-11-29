@@ -1,0 +1,11 @@
+# A separate copy of the release candidate for official model checks. Only the
+# web UI publishes a loopback port. The entire project uses one private bridge.
+services:
+  web:
+    networks: !override [internal]
+networks:
+  internal:
+    internal: false
+    ipam:
+      config:
+        - subnet: 10.252.249.0/27

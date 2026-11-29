@@ -2,6 +2,10 @@
 
 ## Phase 4 当前交接 · 2026-11-29
 
+**优先接续冻结候选 R5。** 代码 `3d403e1`，镜像 `phase4-r5-ai3`。18081 开发、18082 预发、18084 候选分别运行独立长稳。用 `node scripts/rehearsal-soak-report.cjs <运行号>` 核对三条日志，运行号依次为 `07c0bda2-f4c2-450c-9231-142d78c9f730`、`1ef1d53e-b880-4551-9a8f-cd366d948761`、`2a7d80a4-7c16-410f-aa18-ca881707b777`。候选自 11 月 29 日 14:38 起计，满 24 小时并完成 144 批对账后才可登记通过。
+
+R5 新盲样已揭封，下轮只能作为已见回归。官方正式时序和四组评分，以及浏览器、规模与回退收据，均由[验收报告](phase4-acceptance.md)链接。18086 的单网络副本已预填用户指定的 `GlobalCRM-Phase4-RC-AI`，尚待凭证绑定与激活。接续时先核当前模型目录，再用真实浏览器确认首次正文、三个版本及风险检查，记录真实模型和版本别名。域名、正式数据和业务放行仍由业务所有者验收。
+
 从 `feat/globalsite-phase4-audit` 接续。开发端 18081 当前镜像为 `phase4-r4-spec2`，预发 18082 长稳镜像为 `phase4-rc3`。两份 PDF 原件在 `outputs/`，原始证据和测试程序在本机 `tmp/upgrade-rehearsal/`。先读[验收报告](phase4-acceptance.md)、[路线图](upgrade-roadmap.md)及[开发模型接入说明](upgrade-release.md)。根三检、来信到 640 件报价、回退重升和五份文档哈希已复验。
 
 先执行 `node scripts/rehearsal-soak-report.cjs 1ef1d53e-b880-4551-9a8f-cd366d948761`。旧运行 `cc8dce2c-009c-4458-8bc5-f9700b024aa5` 已中断，两个运行分开计时。新窗口于 11 月 29 日 05:19:27 启动，采样 PID 261292，汇总观察 PID 265296。按运行号、最后心跳及宿主机进程核对；结束后按运行号保存 RC3 本身的结论。旧 `phase4-after-soak.cjs`、`phase4-web3-stage.cjs`、`phase4-final-report.cjs` 固定了历史运行与镜像，仅是旧批次回执工具。二版后端需自己的完整窗口和升退证据。

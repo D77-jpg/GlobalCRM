@@ -9,6 +9,7 @@ const environments = {
   development: { project: 'globalcrm-upgrade-dev', port: 18081, db: 'cdlm_upgrade_dev' },
   staging: { project: 'globalcrm-upgrade-stage', port: 18082, db: 'cdlm_upgrade_stage' },
   candidate: { project: 'globalcrm-upgrade-candidate', port: 18084, db: 'cdlm_upgrade_candidate', appEnv: 'staging' },
+  'model-check': { project: 'globalcrm-model-check', port: 18086, db: 'cdlm_model_check', appEnv: 'staging' },
 };
 const commands = {
   config: ['config', '--quiet'],
@@ -79,6 +80,7 @@ function compose(name, tag, args, options = {}, workbuddy = false) {
     '--context', context, 'compose', '-p', environments[name].project,
     '--env-file', settings(name), '-f', 'compose.yaml', '-f', 'compose.rehearsal.yaml',
     ...(name === 'candidate' ? ['-f', 'compose.rehearsal-candidate.yaml'] : []),
+    ...(name === 'model-check' ? ['-f', 'compose.rehearsal-model-check.yaml'] : []),
     ...(workbuddy ? ['-f', 'compose.rehearsal-workbuddy.yaml'] : []), ...args,
   ], { cwd: root, env, stdio: 'inherit', ...options });
 }
