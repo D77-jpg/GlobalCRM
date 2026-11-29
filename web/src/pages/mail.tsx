@@ -25,6 +25,7 @@ import { toast } from 'sonner';
 import { apiGet, apiPost, toErrorMessage } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { formatDateTime } from '@/lib/format';
+import { draftTextToHtml } from '@/lib/outreach-composer';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -693,7 +694,7 @@ export function MailPage(): React.JSX.Element {
             threadText={(detail?.thread.slice(-12).map((m) => `${m.direction === 'inbound' ? 'Buyer' : 'Us'}: ${(m.text?.trim() || stripMailHtml(m.html)).slice(0, 2200)}`).join('\n\n') || '').slice(-25000)}
             sourceMailId={detail?.mail.id}
             onApplyReply={detail?.customer ? (draft) => {
-              setReplySeed(draft);
+              setReplySeed({ subject: draft.subject, content: draftTextToHtml(draft.content) });
               openReply();
             } : undefined}
           />

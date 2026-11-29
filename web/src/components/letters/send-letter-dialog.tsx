@@ -395,7 +395,7 @@ export function SendLetterDialog({
     const signerName = authUser?.displayName || senderStatus?.account?.displayName || '';
     const values: SendLetterFormValues = {
       subject: reply ? (/^re:/i.test(reply.subject) ? reply.subject : 'Re: ' + reply.subject) : source.subject ?? '',
-      content: reply ? '' : quotationReply ? source.content ?? '' : appendSignatureHtml(source.content ?? '', signerName, signature),
+      content: reply ? initialDraft?.content ?? '' : quotationReply ? source.content ?? '' : appendSignatureHtml(source.content ?? '', signerName, signature),
       recipientEmail: reply?.from ?? activeLetter?.recipientEmail ?? customer?.email ?? '',
       ...(canEditCopies ? {
         cc: (reply?.cc ?? activeLetter?.cc ?? []).join(', '),
