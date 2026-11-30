@@ -685,6 +685,24 @@ test('unsubscribe, bounce, and rejection are server-detected and cannot produce 
   assert.equal(mailWorkflow.detectProtectedMailSignal({ text: 'Please stop emailing me' }).classification, 'unsubscribe');
 });
 
+test('a neutral notice with a possible refusal phrase does not justify a lost-stage suggestion, while contact protection remains', async()=>{
+  const {Customer}=await import('../src/models');
+  const {MailMessage}=await import('../src/models/MailMessage');
+  const {MockAgentProvider}=await import('../src/services/agent/mock-provider');
+  const judgments=[{intent:'neutral',safety:'normal',lost:false},{intent:'rejection',safety:'rejection',lost:true},{intent:'neutral',safety:'rejection',lost:false},{intent:'rejection',safety:'normal',lost:false}] as const;
+  for(const [index,judgment] of judgments.entries()){
+    const customer=await Customer.create({projectId:projectA,ownerId:userA,name:'Fictional notice review',email:'notice-review-'+index+'@example.test',status:'pending',source:'manual'});
+    const mail=await MailMessage.create({visibility:'project_shared',projectId:projectA,customerId:customer._id,dedupKey:'notice-stage-'+index,threadId:'notice-stage-'+index,from:customer.email,to:['review@example.test'],subject:'Fictional review',text:judgment.lost?'We are not interested in the product.':'会议记录已经收到，不需要另行报价。此邮件没有新的采购请求。',sentAt:new Date()});
+    const provider=new MockAgentProvider(),analyze=provider.analyzeMailThread.bind(provider);
+    provider.analyzeMailThread=async input=>{const output=await analyze(input);output.intent.category=judgment.intent;output.safety.classification=judgment.safety;output.statusSuggestion.status=judgment.lost?'lost':'pending';return output;};
+    const analysis=await mailWorkflow.createMailThreadAnalysis({mailId:mail.id,direction:'inbound',idempotencyKey:'notice-stage-'+index},actorA,{provider});
+    assert.equal(analysis.safety.marketingBlocked,true);assert.equal(analysis.replyStatus,'blocked');assert.equal(analysis.replyDraft.bodyText,'');assert.equal(analysis.followUpSuggestion.nextFollowUpAt,null);
+    assert.equal(analysis.statusSuggestion.status,judgment.lost?'lost':'pending');
+    if(!judgment.lost){assert.match(analysis.safety.reason,/复核/);assert(!analysis.followUpSuggestion.content.includes('客户明确拒绝'));}
+    assert.equal((await Customer.findById(customer._id))!.status,'pending','analysis never changes the actual business stage');
+  }
+});
+
 test('a later neutral reply cannot erase a prior opt-out in the same thread', async () => {
   const { Customer, DevelopmentLetter } = await import('../src/models');
   const { MailMessage } = await import('../src/models/MailMessage');

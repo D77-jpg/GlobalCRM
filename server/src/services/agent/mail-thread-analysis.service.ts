@@ -206,14 +206,21 @@ export async function createMailThreadAnalysis(input: CreateAgentMailAnalysisBod
     const deterministic = safetySource ? detectProtectedMailSignal(safetySource) : { classification: 'normal' as const, reason: '' };
     const classification = deterministic.classification !== 'normal' ? deterministic.classification : generated.safety.classification;
     const marketingBlocked = classification !== 'normal';
+    // A broad refusal phrase is enough to stop automatic contact, but not to
+    // conclude that a customer is lost when the semantic analysis found a neutral notice.
+    const rejectionNeedsReview = classification === 'rejection'
+      && (generated.intent.category !== 'rejection' || generated.safety.classification !== 'rejection');
+    const safetyReason = rejectionNeedsReview
+      ? '来信包含可能的拒绝表述，但语义判断未确认；保留当前客户阶段，请人工复核。'
+      : deterministic.reason || generated.safety.reason;
     const evidenceMessageIds = deterministic.classification !== 'normal' && safetySource ? [safetySource.messageId] : generated.safety.evidenceMessageIds;
     const currentStatus = context.customer?.status ?? 'pending';
     if (marketingBlocked) {
       generated.replyDraft = { subject: '', bodyText: '' };
-      generated.statusSuggestion = { status: classification === 'bounce' ? currentStatus as typeof generated.statusSuggestion.status : 'lost', reason: deterministic.reason || generated.safety.reason || '检测到受保护信号，建议停止营销。' };
+      generated.statusSuggestion = { status: classification === 'bounce' || rejectionNeedsReview ? currentStatus as typeof generated.statusSuggestion.status : 'lost', reason: safetyReason || '检测到受保护信号，建议停止营销。' };
       generated.followUpSuggestion = {
         method: 'email', result: classification === 'bounce' ? 'no_reply' : 'no_need', nextFollowUpAt: '',
-        content: `${classification === 'unsubscribe' ? '客户退订' : classification === 'bounce' ? '邮件退信' : classification === 'spam' ? '垃圾邮件' : '客户明确拒绝'}：${deterministic.reason || generated.safety.reason}`,
+        content: `${rejectionNeedsReview ? '待人工复核' : classification === 'unsubscribe' ? '客户退订' : classification === 'bounce' ? '邮件退信' : classification === 'spam' ? '垃圾邮件' : '客户明确拒绝'}：${safetyReason}`,
       };
     }
     // Build follow-up provenance from actual thread mail, without changing either provider's output schema.
@@ -231,7 +238,7 @@ export async function createMailThreadAnalysis(input: CreateAgentMailAnalysisBod
     const actualMail = marketingBlocked && safetySource?.messageId === followUpEvidenceIds[0] ? safetySource : evidenceMail;
     const mailExcerpt = clipped(actualMail?.text || actualMail?.subject, 180).replace(/\s+/g, ' ');
     const followUpReason = marketingBlocked
-      ? (deterministic.reason || generated.safety.reason || generated.statusSuggestion.reason)
+      ? (safetyReason || generated.statusSuggestion.reason)
       : `${generated.statusSuggestion.reason}${mailExcerpt ? `（邮件内容：${mailExcerpt}）` : ''}`;
     if (!marketingBlocked && generated.followUpSuggestion.nextFollowUpAt &&
       (!Number.isFinite(Date.parse(generated.followUpSuggestion.nextFollowUpAt)) ||
@@ -261,7 +268,7 @@ export async function createMailThreadAnalysis(input: CreateAgentMailAnalysisBod
           ? [{ messageId: safetySource.messageId, direction: 'inbound' as const, subject: clipped(safetySource.subject, 300), sentAt: safetySource.sentAt }] : [])]
           .map((item) => ({ messageId: item.messageId, direction: item.direction, subject: item.subject, sentAt: new Date(item.sentAt), label: `${item.direction === 'inbound' ? '收件' : '发件'} · ${item.subject || '无主题'}` })),
         summary: generated.summary, intent: generated.intent, extracted: generated.extracted,
-        safety: { classification, marketingBlocked, reason: deterministic.reason || generated.safety.reason, evidenceMessageIds },
+        safety: { classification, marketingBlocked, reason: safetyReason, evidenceMessageIds },
         replyDraft: generated.replyDraft, statusSuggestion: generated.statusSuggestion,
         followUpSuggestion: { ...generated.followUpSuggestion, reason: clipped(followUpReason, 1200), evidenceMessageIds: followUpEvidenceIds, nextFollowUpAt }, replyStatus: marketingBlocked ? 'blocked' : 'editable',
       });

@@ -315,3 +315,32 @@ test('automatic mail intake reuses OCR and survives duplicate adoption, failure,
   assert.equal(stale.preview, undefined);
   assert.equal(await models.CustomerRfq.countDocuments({ customerId }), 1);
 });
+
+test('HTML-only and multipart reply mail use the current visible body, with scoped evidence and stale-result protection', async () => {
+  const { MailMessage } = await import('../src/models/MailMessage');
+  const { runWithTenant } = await import('../src/models/tenant-context');
+  const { runInboundSpecificationJob } = await import('../src/services/inbox-specification-job.service');
+  const cases = [
+    {product:'Morrow gift pouch',qty:'380',text:'',html:'<html><head><style>.x{content:"Product: Style noise"}</style></head><body><p>Product: Morrow gift pouch</p><p>Quantity: 380 pcs</p><script>Product: Script noise</script></body></html>'},
+    {product:'Valley sleeve',qty:'620',text:'Product: Valley sleeve\nQuantity: 620 pcs\nProduct: Previous order\nQuantity: 9000 pcs',html:'<p>Product: Valley sleeve</p><p>Quantity: 620 pcs</p><div class="gmail_quote"><p>Product: Previous order</p><p>Quantity: 9000 pcs</p></div>'},
+    {product:'海晏礼盒',qty:'640',text:'',html:'<p>产品：海晏礼盒</p><p>数量：640 件</p><div class="gmail_quote"><p>产品：旧礼盒</p><p>数量：9000 件</p></div>'},
+  ];
+  for(const [index,item] of cases.entries()) {
+    const mail=await runWithTenant({organizationId},()=>MailMessage.create({projectId,customerId,mailboxUserId:ownerId,visibility:'private',dedupKey:'p33-html-'+index,threadId:'p33-html-'+index,messageId:'p33-html-'+index+'@example.test',from:'p33-buyer@example.test',to:['fixture@example.test'],subject:'Fictional HTML-only purchase',text:item.text,html:item.html,sentAt:new Date()}));
+    const route=`/inbox/specifications/mail/${mail.id}`;
+    await request('GET',route,404,undefined,colleagueHeaders);
+    await request('GET',route,404,undefined,foreignHeaders);
+    await request('POST',route,202,{});
+    await runInboundSpecificationJob();
+    const ready=await request('GET',route,200);assert.equal(ready.status,'ready');
+    assert.equal(ready.preview.rfqLines.length,1);assert.equal(ready.preview.rfqLines[0].product,item.product);assert.equal(ready.preview.rfqLines[0].qty,item.qty);
+    assert.equal(ready.preview.rfqLines[0].pricingStatus,'pending');
+    for(const field of Object.values(ready.preview.lines[0].fields) as {evidence:{quote:string}[]}[]) {
+      for(const proof of field.evidence)assert(!/Previous order|9000|Style noise|Script noise/.test(proof.quote));
+    }
+    if(index===0) {
+      mail.html=mail.html.replace('380 pcs','450 pcs');await mail.save();
+      const stale=await request('GET',route,200);assert.equal(stale.status,'stale','HTML body changes must invalidate the saved preview');
+    }
+  }
+});

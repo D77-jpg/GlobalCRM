@@ -16,6 +16,7 @@ import { parserConfig, runParser } from './knowledge/parser-process';
 import { getObject } from './storage.service';
 import { attachExactSpecEvidence, extractInboundSpecs, inboundSpecFields, inboundSpecsToRfq, mergeInboundSpecs, type InboundSpecText } from './inbox-specifications';
 import { getCustomerByIdOrThrow } from './customer.service';
+import { freshReplyText } from '../utils/text';
 
 export type InboundSpecificationKind = 'mail' | 'channel';
 
@@ -58,7 +59,7 @@ async function material(kind: InboundSpecificationKind, id: string, actor: AuthU
         read: () => getObject(`mail/${String(message.projectId)}/${filename}`, parserConfig.maxBytes) }];
     });
     return { title: message.subject || '来信规格', customerId: String(message.customerId ?? ''),
-      text: stripQuotedReplyHistory(message.text ?? ''), files, waitingForAttachment: false };
+      text: stripQuotedReplyHistory(freshReplyText(message.text, message.html)), files, waitingForAttachment: false };
   }
   const { message, conversation } = await scopedChannelMessage(id, actor);
   const media = message.media;
