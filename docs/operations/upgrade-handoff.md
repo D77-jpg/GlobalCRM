@@ -2,6 +2,8 @@
 
 ## 最新：顶部统一页签已经实现并隔离验收
 
+应用已提交为 **`cd37669`**，工作树已检查干净。私有bundle已独立恢复并核对提交/树，回执 `tmp/upgrade-rehearsal/code-backups/cd37669afe73-96qvZ7/receipt.json`，bundle SHA-256 `14b60f0343db96a58bdf623eb797e19f73d8ab96f2fff058fc93d8eb6b922e25`。本地冻结网页逐文件摘要另见 `workspace-frozen-receipt.json`。17:42再次确认原采样240064/观察280380均存活。正式生产始终未变，没有公开推送。
+
 当前分支 `feat/globalsite-business-tabs`，AI修复先提交 `68dd050` 且私有bundle恢复核验通过。用户已认可方案1效果图，本批应用实现可在 **http://work.localhost:18100/** 体验；用户尚未验收新应用，不能把设计批准当业务签认。原18094及生产不变。[本批说明、126项检查、实际业务、权限与回退证据](upgrade-business-tabs-evidence.md)
 
 真实浏览器已打开今日工作+3客户+邮件+报价，切换保留邮件/任务笔记，关闭未保存邮件有提醒，存草稿/报价/任务并刷新回读通过；品牌位置隔离，临时转交后缓存页被拒绝且负责人已恢复。新→旧→新Web实际演练完成，最终恢复新制品；截图及原始回执只在 `tmp/upgrade-rehearsal/workspace-*`，新独立合成库 `cdlm_business_tabs_1796029822137`。浏览器保留 tab5 的页签体验版，原用户18094页未改。
