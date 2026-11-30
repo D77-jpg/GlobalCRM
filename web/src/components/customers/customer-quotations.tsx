@@ -10,6 +10,7 @@
  *   时间线通过 followup.store 的 fetchTimeline 刷新——CustomerActivity 响应式订阅，无需改动 V1 组件
  */
 import * as React from 'react';
+import { quotationWriteMessage } from '@/lib/quotation-version';
 import { toast } from 'sonner';
 import { Calculator, Plus, ReceiptText } from 'lucide-react';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -92,14 +93,14 @@ export function CustomerQuotations({ customerId, onCustomerChanged }: CustomerQu
   const confirmDelete = React.useCallback(async () => {
     if (!deleteTarget) return;
     try {
-      await deleteQuotation(customerId, deleteTarget.id);
+      await deleteQuotation(customerId, deleteTarget.id, deleteTarget.version);
       toast.success(`报价单 ${deleteTarget.quotationNo} 已删除`);
       setDeleteTarget(null);
       setViewOpen(false);
       setViewTarget(null);
       handleChanged();
     } catch (caught) {
-      toast.error('删除报价单失败', { description: caught instanceof Error ? caught.message : '请稍后重试' });
+      toast.error('删除报价单失败', { description: quotationWriteMessage(caught, '请稍后重试') });
     }
   }, [customerId, deleteQuotation, deleteTarget, handleChanged]);
 

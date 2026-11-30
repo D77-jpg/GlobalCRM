@@ -1,5 +1,17 @@
 # GlobalCRM 升级会话交接
 
+## 最新：补齐当前Web的报价跨会话版本保护
+
+从 `7c8a735` 继续，当前 `feat/globalsite-quotation-concurrency`。原来只有服务端CAS，乙的旧页面在甲保存后仍可覆盖；现用打开时version的If-Match，在原权限校验后检查并原子保存。编辑、状态、审批、删除、批量均接入，冲突412保留输入。新GET ETag、条件写入和正反HTTP用例已单独冻结；原GlobalSite契约不变，无迁移，无新界面布局。[本批协议、147项验证和真实双网页证据](quotation-write-preconditions.md)
+
+新隔离入口 `http://quote.localhost:18104/`，镜像 `quote-lock1`、容器 `globalcrm-quote-lock-browser`、独立合成库与目录见 `tmp/upgrade-rehearsal/quote-lock-preview-latest.json`。两个浏览器页面验证甲保存、乙冲突且输入保留，甲刷新不变。原18100页签体验版、18094及生产均未换。新→旧→新API读取报价、草稿、任务摘要一致，0外发。
+
+**边界必须保留：**旧请求不带版本暂兼容，不能说旧网页/脚本已有延迟覆盖保护。上线前须刷新全部团队客户端；旧API回退需暂停写入并协调前后端版本。此放行要求不能被“数据可读”代替。当前候选已接入的入口均带版本，缺版本不猜测；不自动覆盖或静默重试。
+
+本轮原R8记录于17:55继续前进，343探测、34/144批对账；同一原运行号仍需完整终态，不覆盖新AI/页签/报价候选。下一步继续AI规格材料范围和西语数量归一及原功能缺口，全局AI新界面仍先出图。所有已揭封样本只作回归，不改原评分/答案。
+
+RFQ自身旧模型的versionKey关闭，未见内容version；后续要独立核查多人编辑，不把本次Quotation保护算到RFQ。已保留浏览器tab6的18104候选，第二个并发测试页已丢弃其纯测试未保存输入并关闭；18100原用户体验页仍保留。
+
 ## 最新：顶部统一页签已经实现并隔离验收
 
 应用已提交为 **`cd37669`**，工作树已检查干净。私有bundle已独立恢复并核对提交/树，回执 `tmp/upgrade-rehearsal/code-backups/cd37669afe73-96qvZ7/receipt.json`，bundle SHA-256 `14b60f0343db96a58bdf623eb797e19f73d8ab96f2fff058fc93d8eb6b922e25`。本地冻结网页逐文件摘要另见 `workspace-frozen-receipt.json`。17:42再次确认原采样240064/观察280380均存活。正式生产始终未变，没有公开推送。

@@ -1,4 +1,6 @@
 export const workbenchZh = {
+  'quote.versionMissing': '暂时没有这份报价的版本信息，请刷新后再修改；本次没有提交。',
+  'quote.versionChanged': '这份报价已被其他操作更新。你的输入仍保留，请先复制未保存内容，再刷新核对最新报价。',
   'nav.channels': '全渠道 / WhatsApp',
   'nav.quotations': '报价与 RFQ',
   'workbench.policiesTitle': '对外口径与红线',
@@ -33,6 +35,8 @@ export const workbenchZh = {
 } as const;
 
 export const workbenchEn: Record<keyof typeof workbenchZh, string> = {
+  'quote.versionMissing': 'The quote version is unavailable. Refresh before editing; nothing was submitted.',
+  'quote.versionChanged': 'This quote was updated elsewhere. Your input is preserved. Copy your unsaved changes, then refresh and review the latest quote.',
   'nav.channels': 'WhatsApp & Channels',
   'nav.quotations': 'Quotes & RFQ',
   'workbench.policiesTitle': 'Policies & Guardrails',

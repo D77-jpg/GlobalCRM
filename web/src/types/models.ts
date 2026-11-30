@@ -747,6 +747,7 @@ export interface QuotationExchangeRate {
 
 export interface Quotation {
   id: string;
+  version?: number;
   quotationNo: string;
   customerId: string;
   /** 顶层列表 / 详情后端 populate 附带的客户摘要（结构与开发信一致，只读） */

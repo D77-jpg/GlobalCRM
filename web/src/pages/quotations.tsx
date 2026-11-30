@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { quotationWriteHeaders, quotationWriteMessage } from '@/lib/quotation-version';
 import { useWorkspaceDirty, useWorkspacePage } from '@/components/workspace/workspace-context';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -148,7 +149,7 @@ export function QuotationsPage(): React.JSX.Element {
     if (!pickedQuotes.length) return;
     setBulkBusy(true);
     try {
-      const entries = pickedQuotes.map(quote => ({ customerId: quote.customerId, quotationId: quote.id }));
+      const entries = pickedQuotes.map(quote => { quotationWriteHeaders(quote.id, quote.version); return { customerId: quote.customerId, quotationId: quote.id, expectedVersion: quote.version }; });
       await apiPost('/quotations/bulk/status', { status: 'sent', entries });
       setBulkSelection({ projectId, ids: [] });
       setBulkOpen(false);
@@ -156,12 +157,13 @@ export function QuotationsPage(): React.JSX.Element {
       await loadAll();
     } catch (reason) {
       setBulkOpen(false);
-      toast.error(toErrorMessage(reason));
+      toast.error(quotationWriteMessage(reason));
     } finally { setBulkBusy(false); }
   }
 
   // Builder state
   const [editingId, setEditingId] = React.useState<string | null>(null);
+  const [editingVersion, setEditingVersion] = React.useState<number>();
   usePageTitle(editingId ? quotations.find(item => item.id === editingId)?.quotationNo || '报价与 RFQ 工作台' : '报价与 RFQ 工作台');
   const [customerId, setCustomerId] = React.useState(preselectedCustomerId);
   const [productSearch, setProductSearch] = React.useState('');
@@ -407,7 +409,7 @@ export function QuotationsPage(): React.JSX.Element {
       };
       let saved: Quotation;
       if (editingId) {
-        saved = await apiPut<Quotation>(`/customers/${customerId}/quotations/${editingId}`, payload);
+        saved = await apiPut<Quotation>(`/customers/${customerId}/quotations/${editingId}`, payload, { headers: quotationWriteHeaders(editingId, editingVersion) });
         toast.success(`报价单 ${saved.quotationNo} 已更新`);
       } else {
         saved = await apiPost<Quotation>('/quotations', payload);
@@ -415,12 +417,13 @@ export function QuotationsPage(): React.JSX.Element {
         toast.success(`报价单 ${saved.quotationNo} 已创建`);
       }
       setLockedRate(saved.exchangeRate);
+      setEditingVersion(saved.version);
       setRows(previous => previous.map(row => ({ ...row, exchangeRateVersion: undefined })));
       setBuilderSaved(builderSignature);
       if (workspace) setParams({ quotationId: saved.id }, { replace: true });
       await loadAll();
     } catch (e) {
-      toast.error(toErrorMessage(e, '保存报价单失败'));
+      toast.error(quotationWriteMessage(e, '保存报价单失败'));
     } finally {
       setSaving(false);
     }
@@ -430,6 +433,7 @@ export function QuotationsPage(): React.JSX.Element {
     if (workspace && !restoring && editingId !== q.id) { workspace.open('/quotations?quotationId=' + q.id); return; }
     cleanBuilder.current = true;
     setEditingId(q.id);
+    setEditingVersion(q.version);
     setCustomerId(q.customerId);
     setTitle(q.title);
     setCurrency(q.currency);
@@ -459,9 +463,10 @@ export function QuotationsPage(): React.JSX.Element {
     if (q.items[0]) void fetchHistoryForProduct(q.items[0].sku || q.items[0].productName);
   };
   const requestedQuotation = params.get('quotationId');
+  const loadedQuotationId = React.useRef(editingId);loadedQuotationId.current=editingId;
   const restoreQuotation = React.useRef(loadQuotationToEditor); restoreQuotation.current = loadQuotationToEditor;
   React.useEffect(() => {
-    if (!requestedQuotation || !/^[a-f\d]{24}$/i.test(requestedQuotation)) return;
+    if (!requestedQuotation || !/^[a-f\d]{24}$/i.test(requestedQuotation) || requestedQuotation === loadedQuotationId.current) return;
     let active = true;
     void apiGet<Quotation>('/quotations/' + requestedQuotation).then(quotation => {
       if (active) restoreQuotation.current(quotation, true);
@@ -480,21 +485,23 @@ export function QuotationsPage(): React.JSX.Element {
 
   const submitApproval = async (id: string) => {
     try {
-      await apiPost(`/quotations/${id}/submit-approval`, {});
+      const saved = await apiPost<Quotation>(`/quotations/${id}/submit-approval`, {}, { headers: quotationWriteHeaders(id, id===editingId?editingVersion:quotations.find(q=>q.id===id)?.version) });
+      if(id===editingId)setEditingVersion(saved.version);
       toast.success('已提交主管审批');
       await loadAll();
     } catch (e) {
-      toast.error(toErrorMessage(e));
+      toast.error(quotationWriteMessage(e));
     }
   };
 
   const reviewApproval = async (id: string, decision: 'approved' | 'rejected') => {
     try {
-      await apiPost(`/quotations/${id}/review-approval`, { decision });
+      const saved = await apiPost<Quotation>(`/quotations/${id}/review-approval`, { decision }, { headers: quotationWriteHeaders(id, id===editingId?editingVersion:quotations.find(q=>q.id===id)?.version) });
+      if(id===editingId)setEditingVersion(saved.version);
       toast.success(decision === 'approved' ? '报价单已核准' : '报价单已驳回');
       await loadAll();
     } catch (e) {
-      toast.error(toErrorMessage(e));
+      toast.error(quotationWriteMessage(e));
     }
   };
 

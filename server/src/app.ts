@@ -63,8 +63,8 @@ const corsOptions: cors.CorsOptions = {
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Project-Id', 'X-CSRF-Token'],
-  exposedHeaders: ['X-Project-Id', 'X-Request-Id'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Project-Id', 'X-CSRF-Token', 'If-Match'],
+  exposedHeaders: ['X-Project-Id', 'X-Request-Id', 'ETag'],
   maxAge: 86400,
 };
 

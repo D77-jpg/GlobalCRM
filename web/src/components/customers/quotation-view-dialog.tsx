@@ -24,7 +24,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Table, TableBody, TableCell, TableFooter, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { QuotationStatusBadge } from '@/components/common/status-badge';
 import { formatDate, formatDateTime, formatMoney, formatNumber } from '@/lib/format';
-import { ApiClientError, toErrorMessage } from '@/lib/api';
+import { quotationWriteMessage } from '@/lib/quotation-version';
 import { QUOTATION_STATUS_OPTIONS } from '@/constants';
 import { useQuotationStore } from '@/store/quotation.store';
 import type { Quotation, QuotationStatus } from '@/types';
@@ -84,13 +84,13 @@ export function QuotationViewDialog({
     try {
       await updateQuotationStatus(customerId, quotation.id, {
         status: pendingStatus,
-      });
+      }, quotation.version);
       toast.success('报价单状态已更新');
       onChanged?.();
       onOpenChange(false);
     } catch (caught) {
       setError(
-        caught instanceof ApiClientError ? caught.message : toErrorMessage(caught, '状态更新失败，请稍后重试'),
+        quotationWriteMessage(caught, '状态更新失败，请稍后重试'),
       );
     } finally {
       setUpdating(false);

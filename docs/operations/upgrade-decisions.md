@@ -1,5 +1,9 @@
 # GlobalCRM 升级架构决策
 
+## 报价采用打开时的内容版本，不偷换新版本覆盖
+
+沿用Quotation已有version与CAS，增加JSON强ETag及If-Match条件，不改原请求体/DTO和数据库结构。权限先于版本检查；版本过期412、表单保留、不自动重试。批量每条带expectedVersion，整批事务检查。原调用未携带条件暂兼容，明确要求正式上线全员刷新；旧API回退须暂停写入和协调客户端，这一风险没有用“旧库能读”掩盖。[协议和证据](quotation-write-preconditions.md)
+
 ## 已认可方案1的页面保留实现
 
 本批通过独立React root及公开MemoryRouter承载各业务页，不嵌套Router、不使用私有Context、不使用iframe或放宽安全头。共享登录和明确的当前项目，跨品牌切换沿原刷新方式，以user/project隔离页签位置；不支持在一屏混用不同品牌。原全局详情store改为页面作用域，旧调用保留默认store，退出清理各作用域。管理/凭据页不纳入业务缓存。

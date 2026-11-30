@@ -11,6 +11,7 @@
  * 以便弹窗读取字段级 details（如「报价单编号已存在」409）做逐项提示。
  */
 import { createPageStore as create } from '@/lib/page-store';
+import { quotationWriteHeaders } from '@/lib/quotation-version';
 import { apiDelete, apiGet, apiPost, apiPut, toErrorMessage } from '@/lib/api';
 import type {
   DeleteQuotationResult,
@@ -30,9 +31,9 @@ interface QuotationState {
 
   fetchQuotations: (customerId: string) => Promise<void>;
   createQuotation: (customerId: string, input: QuotationInput) => Promise<Quotation>;
-  updateQuotation: (customerId: string, quotationId: string, input: QuotationInput) => Promise<Quotation>;
-  updateQuotationStatus: (customerId: string, quotationId: string, input: QuotationStatusInput) => Promise<Quotation>;
-  deleteQuotation: (customerId: string, quotationId: string) => Promise<boolean>;
+  updateQuotation: (customerId: string, quotationId: string, input: QuotationInput, version?: number) => Promise<Quotation>;
+  updateQuotationStatus: (customerId: string, quotationId: string, input: QuotationStatusInput, version?: number) => Promise<Quotation>;
+  deleteQuotation: (customerId: string, quotationId: string, version?: number) => Promise<boolean>;
   reset: () => void;
 }
 
@@ -67,10 +68,10 @@ export const useQuotationStore = create<QuotationState>()((set, get) => ({
     }
   },
 
-  async updateQuotation(customerId, quotationId, input) {
+  async updateQuotation(customerId, quotationId, input, version) {
     set({ mutating: true, error: null });
     try {
-      const quotation = await apiPut<Quotation>(`/customers/${customerId}/quotations/${quotationId}`, input);
+      const quotation = await apiPut<Quotation>(`/customers/${customerId}/quotations/${quotationId}`, input, { headers: quotationWriteHeaders(quotationId, version) });
       set({ mutating: false });
       await get().fetchQuotations(customerId);
       return quotation;
@@ -80,12 +81,13 @@ export const useQuotationStore = create<QuotationState>()((set, get) => ({
     }
   },
 
-  async updateQuotationStatus(customerId, quotationId, input) {
+  async updateQuotationStatus(customerId, quotationId, input, version) {
     set({ mutating: true, error: null });
     try {
       const quotation = await apiPut<Quotation>(
         `/customers/${customerId}/quotations/${quotationId}/status`,
         input,
+        { headers: quotationWriteHeaders(quotationId, version) },
       );
       set({ mutating: false });
       await get().fetchQuotations(customerId);
@@ -96,10 +98,10 @@ export const useQuotationStore = create<QuotationState>()((set, get) => ({
     }
   },
 
-  async deleteQuotation(customerId, quotationId) {
+  async deleteQuotation(customerId, quotationId, version) {
     set({ mutating: true, error: null });
     try {
-      await apiDelete<DeleteQuotationResult>(`/customers/${customerId}/quotations/${quotationId}`);
+      await apiDelete<DeleteQuotationResult>(`/customers/${customerId}/quotations/${quotationId}`, { headers: quotationWriteHeaders(quotationId, version) });
       set({
         mutating: false,
         quotations: get().quotations.filter((item) => item.id !== quotationId),

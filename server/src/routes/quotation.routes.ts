@@ -45,7 +45,7 @@ router.get('/summary', getQuotationSummaryHandler);
 router.get('/history-by-product', listProductHistoricalQuotesHandler);
 router.post('/', validate({ body: createQuotationSchema }), createQuotationHandler);
 const bulkStatusBody = updateQuotationStatusSchema.extend({
-  entries: z.array(z.object({ customerId: objectIdSchema, quotationId: objectIdSchema })).min(1).max(20),
+  entries: z.array(z.object({ customerId: objectIdSchema, quotationId: objectIdSchema, expectedVersion: z.number().int().min(1).max(Number.MAX_SAFE_INTEGER).optional() })).min(1).max(20),
 }).refine(row => new Set(row.entries.map(entry => entry.quotationId.toLowerCase())).size === row.entries.length, {
   message: '批量报价单不能重复',
 });

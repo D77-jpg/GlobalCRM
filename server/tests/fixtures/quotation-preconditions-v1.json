@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "etagPrefix": "quotation:",
+  "staleStatus": 412,
+  "staleCode": "CONFLICT",
+  "malformedStatus": 400,
+  "legacyWithoutCondition": 200,
+  "protectedOperations": ["edit", "status", "submit-approval", "review-approval", "delete", "bulk-status"]
+}

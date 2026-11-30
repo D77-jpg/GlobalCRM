@@ -9,6 +9,7 @@
  */
 import * as React from 'react';
 import { useWorkspaceDirty } from '@/components/workspace/workspace-context';
+import { quotationWriteMessage } from '@/lib/quotation-version';
 import { useForm, useFieldArray, useWatch, type Control } from 'react-hook-form';
 import { formResolver } from '@/lib/form-resolver';
 import { toast } from 'sonner';
@@ -186,7 +187,7 @@ export function QuotationFormDialog({
       try {
         const payload = toPayload(values);
         if (quotation) {
-          await updateQuotation(customerId, quotation.id, payload);
+          await updateQuotation(customerId, quotation.id, payload, quotation.version);
           toast.success(
             payload.status === 'sent' ? '报价单已更新（未自动发邮件给客户）' : '报价单已更新',
             { description: payload.status === 'sent' ? '如需发送给客户，请下载 PDF 或在邮件中附上报价。' : undefined },
@@ -207,7 +208,7 @@ export function QuotationFormDialog({
             const path = detail.path ?? detail.field ?? '';
             if (path && detail.message) setError(path as keyof QuotationFormValues, { message: detail.message });
           }
-          setServerError(error.message);
+          setServerError(quotationWriteMessage(error));
         } else {
           setServerError(toErrorMessage(error, '保存失败，请稍后重试'));
         }
