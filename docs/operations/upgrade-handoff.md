@@ -1,5 +1,21 @@
 # GlobalCRM 升级会话交接
 
+## 最新接续：邮件大库扫描索引已交付，自动记忆整体继续
+
+分支feat/globalsite-memory-capacity，应用72f99a22c5041f2813e97fd89ba932393ce837fb，从8c8c3e3接续。[八项证据和未完范围](customer-memory-capacity-evidence.md)。只补MailMessage的memory_mail_recent索引/036迁移，无UI/规则/模型变更。根三检/345项（262+83）通过、11既有lint警告、skip=0，5加载顺序/新测试独立类型检查通过；测试类型修正后容量单独终态通过，不能再加计一次。
+
+临时Mongo单用户本人客户邮件容量：30000客户/30001来信，最近20条检查由30000降20，3轮558/370/403ms、82任务，旧记录更新/小ID晚提交均找到。不是多用户/混合归属/其他三源或生产拓扑容量。explain诊断超16MB不是应用分页错误；前后原始回执及失败日志memory-capacity-*保留。
+
+18132仍globalcrm-customer-memory-api、cdlm_memory_preview_1796063726354，无Web/常驻Worker，当前个人自动设置关闭。新镜像memory-capacity1、sha256:bd655ec92721220415124185b928f52317f7e42074e2b0fa555fdd0936f3625e。036已应用重跑0项，实际Node22/HTTP原额度等待通过；100次/388409tokens/预留0未改，无新正式模型结果。918API/6解析/原29Python包逐项核对提交。
+
+实际新→兼容旧→新、116集合/10742文档/726索引恢复差异0。兼容旧memory-capacity-bridge1/sha256:d14602c2fcb8d217eaa38b602312f99958477e26e10254b449ca8272c0113c98，基于c9c09e9旧程序仅补036迁移/registry两文件，保留035旧任务接口（不是404），切换时周期关闭。memory-capacity-{http,restore-receipt,frozen,bridge-frozen,code-backup}.json定位。
+
+当前指针memory-capacity-preview.json，启停memory-capacity-start.cjs（--bridge仅回退）；旧customer-memory/memory-automation启停文件历史，不误用覆盖。已成功HTTP脚本含非幂等夹具，不重跑；只读原隔离配置，不再读生产。18124/18126/18128/18130及生产不改。
+
+03:37原R8进程240064/280380已宿主只读确认存活，925探测、93/144已对账，最早12/1 12:13:28满24h，只覆盖c4201f2。8点新UTC日后先查实际原配额再做正式模型验证，不提额/清桶/造账号。
+
+继续自动偏好正式模型/独立样本、合并冲突/其他容量、相关UI先出图；报价正式模型/多轮/出稿/改价/审核/队列、全局受控操作/三策略/早会、相似成交容量/尾延迟/复核、报价50条/相似卡/遮挡先出图、全站双语、三品牌人工/真实渠道/试点、最终统一联合/对应长稳/生产规模迁移回退/用户验收和生产批准全部保留。旧71分不是完成率，生产暂缓，总目标继续。
+
 ## 最新接续：自动偏好任务后台技术批次已提交，整体继续
 
 分支feat/globalsite-memory-automation，应用c9c09e9f68d516942dace881e60c041f421fdc0e，从8e207ba接续。[本批八项证据](customer-memory-automation-evidence.md)。根三检/344项（214+47+83）通过、11既有lint警告，skip=0；新15项及旧7项已包含。对照保留上批原246项覆盖。五种构建后加载、新测试独立类型检查和实际Node22加载通过。测试和部署终态见memory-automation-*日志/回执，失败日志保留；不重复poll已终态session。
