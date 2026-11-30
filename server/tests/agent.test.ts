@@ -1651,3 +1651,56 @@ for (const change of ['owner', 'company'] as const) test(`record answers recheck
   assert.equal(result.degraded, true); assert.doesNotMatch(result.assistantMessage.content, /Fictional Original Company/);
   assert.equal(await models.DevelopmentLetter.countDocuments({ customerId: customer._id }), 0);
 });
+
+test('quotation reads carry only the authorized customer identity and still deny foreign owners', async () => {
+  const models = await import('../src/models');
+  const customer = await models.Customer.create({ projectId: projectA, ownerId: userA, name: 'Fictional context buyer', company: 'Fictional Context Company', email: 'context-only@example.test', notes: 'PRIVATE_CONTEXT_NOTE', source: 'manual' });
+  await models.Quotation.create({ projectId: projectA, customerId: customer._id, quotationNo: 'CONTEXT-ONLY', title: 'Isolated quotation', currency: 'EUR', status: 'draft', items: [{ productName: 'Fictional item', quantity: 37, unitPrice: 4.61 }] });
+  const result = await tools.executeAgentTool('get_customer_quotations', { actor: actorA }, { customerId: customer.id, limit: 2 }) as { customer: { id: string; name: string; company: string }; items: { quotationNo: string; currency: string }[] };
+  assert.deepEqual(result.customer, { id: customer.id, name: customer.name, company: customer.company });
+  assert.equal(result.items[0]!.quotationNo, 'CONTEXT-ONLY'); assert.equal(result.items[0]!.currency, 'EUR');
+  assert.doesNotMatch(JSON.stringify(result.customer), /PRIVATE_CONTEXT_NOTE|context-only@example/);
+  await assert.rejects(() => tools.executeAgentTool('get_customer_quotations', { actor: actorB }, { customerId: customer.id, limit: 2 }));
+});
+
+test('quotation answer identity is invalidated when its customer company changes while the model waits', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const models = await import('../src/models');
+  const customer = await models.Customer.create({ projectId: projectA, ownerId: userA, name: 'Fictional quotation race', company: 'Fictional Before Rename', source: 'manual' });
+  const session = await service.createAgentSession({ context: { type: 'customer', resourceId: customer.id } }, actorA);
+  const provider = new MockAgentProvider(); let round = 0;
+  provider.createTurn = async () => {
+    if (++round === 1) return { text: '', output: [], toolCalls: [{ callId: 'quotation-context-race', name: 'get_customer_quotations', arguments: JSON.stringify({ customerId: customer.id, limit: 2 }) }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+    await models.Customer.updateOne({ _id: customer._id }, { $set: { company: 'Fictional After Rename' } });
+    return { text: '公司为 Fictional Before Rename，目前没有可见报价。', output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+  };
+  const answer = await service.sendAgentMessage(session.id, '只读查询当前客户的公司与最近两条报价。', actorA, 'quotation-context-race', provider);
+  assert.equal(answer.degraded, true); assert.doesNotMatch(answer.assistantMessage.content, /Fictional Before Rename/);
+});
+
+test('the real-provider plan path sends referenced records once and renders facts before checking', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const models = await import('../src/models');
+  const customer = await models.Customer.create({ projectId: projectA, ownerId: userA, name: 'Fictional Contact', company: 'Fictional Plan Company', source: 'manual' });
+  const session = await service.createAgentSession({ context: { type: 'customer', resourceId: customer.id } }, actorA);
+  const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let generations = 0, audits = 0;
+  provider.createTurn = async request => {
+    if (request.outputFormat?.type === 'json_schema' && request.outputFormat.name === 'business_answer_entailment') {
+      audits++;
+      const payload = JSON.parse((request.input[0]!.content as { text: string }[])[0]!.text) as { segments: { id: string; text: string }[] };
+      assert(payload.segments.some(part => part.text.includes('Fictional Plan Company')));
+      assert(payload.segments.every(part => !part.text.includes('"blocks":')));
+      return { text: JSON.stringify({ checks: payload.segments.map(part => ({ id: part.id, status: 'supported', sourceIds: ['crm-record:1'], reason: 'Synthetic grounded field' })) }), output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+    }
+    if (++generations === 1) { assert.equal(request.outputFormat, undefined); return { text: '', output: [], toolCalls: [{ callId: 'plan-read', name: 'get_current_customer', arguments: JSON.stringify({ customerId: customer.id }) }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } }; }
+    assert.equal(request.outputFormat?.type, 'json_schema');
+    const last = request.input.find(item => item.type === 'function_call_output' && item.call_id === 'plan-read');
+    const output = JSON.parse(String(last!.output));
+    assert.equal(output.data, undefined); assert(output.answerEvidence.some((part: { sourceId: string }) => part.sourceId === 'crm-record:1'));
+    return { text: JSON.stringify({ blocks: [{ kind: 'facts', entries: [{ label: '公司', sourceId: 'crm-record:1', path: '/record/company' }] }] }), output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+  };
+  const answer = await service.sendAgentMessage(session.id, '只查这位客户的公司名称。', actorA, 'referenced-plan', provider);
+  assert.equal(answer.degraded, false); assert.equal(generations, 2); assert.equal(audits, 1);
+  assert.match(answer.assistantMessage.content, /Fictional Plan Company/); assert.match(answer.assistantMessage.content, /已核对 CRM 资料/);
+  assert.equal(await models.DevelopmentLetter.countDocuments({ customerId: customer._id }), 0);
+});

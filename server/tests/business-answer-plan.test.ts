@@ -1,0 +1,122 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { businessAnswerPlanFor, renderBusinessAnswerPlan } from '../src/services/agent/business-answer-plan';
+
+const customer = { sourceId: 'crm-record:1', text: JSON.stringify({ record: { id: 'fictional-customer', name: 'Different contact name', company: 'Fictional & Co.', quantity: null, zero: 0, enabled: false } }) };
+const quotation = (id: string, currency: string, unitPrice: number) => ({ sourceId: id, text: JSON.stringify({ record: { quotationNo: id + '-quotation', currency, status: 'draft', items: [{ quantity: 73, unitPrice }] } }) });
+const fact = (label: string, path: string, sourceId = customer.sourceId) => ({ label, path, sourceId });
+const facts = (entries: ReturnType<typeof fact>[]) => ({ kind: 'facts', entries, columns: [], sourceIds: [], text: '' });
+const prose = (text: string) => ({ kind: 'text', entries: [], columns: [], sourceIds: [], text });
+
+test('the server supplies exact record values, preserving distinct company/contact, zero, false and missing data', () => {
+  const body = renderBusinessAnswerPlan({ blocks: [facts([fact('公司', '/record/company'), fact('联系人', '/record/name'), fact('数量', '/record/quantity'), fact('零值', '/record/zero'), fact('启用', '/record/enabled')])] }, [customer]);
+  assert.match(body, /公司：Fictional & Co\./); assert.match(body, /联系人：Different contact name/);
+  assert.match(body, /数量：当前返回资料未提供/); assert.match(body, /零值：0/); assert.match(body, /启用：否/);
+});
+
+test('table row currency and price come from the same selected record without model arithmetic', () => {
+  const a = quotation('crm-record:2:1', 'EUR', 4.61), b = quotation('crm-record:2:2', 'USD', 7.83);
+  const body = renderBusinessAnswerPlan({ blocks: [{ kind: 'table', entries: [], columns: [
+    { label: '编号', path: '/record/quotationNo' }, { label: '币种', path: '/record/currency' }, { label: '单价', path: '/record/items/0/unitPrice' }, { label: '状态', path: '/record/status' },
+  ], sourceIds: [a.sourceId, b.sourceId], text: '' }] }, [a, b]);
+  assert.match(body, /crm-record:2:1-quotation \| EUR \| 4\.61 \| 草稿（draft）/);
+  assert.match(body, /crm-record:2:2-quotation \| USD \| 7\.83 \| 草稿（draft）/);
+  assert.match(body, /\| --- \| --- \| --- \| --- \|/);
+});
+
+test('a model cannot add its own factual value, extra action, duplicate row or foreign source', () => {
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [facts([{ ...fact('公司', '/record/company'), value: 'Invented company' }])] }, [customer]));
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [facts([fact('公司', '/record/company')])], sendEmail: true }, [customer]));
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [facts([fact('公司', '/record/company', 'other-project:1')])] }, [customer]));
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [{ kind: 'table', entries: [], columns: [{ label: '公司', path: '/record/company' }], sourceIds: [customer.sourceId, customer.sourceId], text: '' }] }, [customer]));
+});
+
+test('a compatible provider may omit unused empty containers, but cannot omit required reference content', () => {
+  const body = renderBusinessAnswerPlan({ blocks: [{ kind: 'facts', entries: [fact('公司', '/record/company')] }] }, [customer]);
+  assert.match(body, /Fictional & Co\./);
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [{ kind: 'facts' }] }, [customer]));
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [{ kind: 'facts', entries: [{ label: '公司', sourceId: customer.sourceId }] }] }, [customer]));
+});
+
+test('lookup cannot traverse prototypes, dump objects, or interpret invalid pointers', () => {
+  for (const path of ['/__proto__/secret', '/record/constructor/name', 'record/company', '/record~9company', '/record']) {
+    assert.throws(() => renderBusinessAnswerPlan({ blocks: [facts([fact('字段', path)])] }, [customer]));
+  }
+});
+
+test('an absent field is scoped to returned data and is never rendered as zero or no customer need', () => {
+  const body = renderBusinessAnswerPlan({ blocks: [facts([fact('采购预算', '/record/budget')])] }, [customer]);
+  assert.equal(body, '- 采购预算：当前返回资料未提供');
+  assert.doesNotMatch(body, /无需|没有需求|：0/);
+});
+
+test('an incorrect JSON root cannot disguise existing data as a missing business field', () => {
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [facts([fact('公司', '/company')])] }, [customer]), /INVALID_BUSINESS_POINTER_ROOT/);
+  const format = businessAnswerPlanFor([customer]);
+  const properties = format.schema.properties.blocks.items.properties;
+  const pattern = (properties.columns.items.properties.path as { pattern?: string }).pattern!;
+  assert.ok(new RegExp(pattern).test('/record/company'));
+  assert.ok(new RegExp(pattern).test('/record/budget'));
+  assert.equal(new RegExp(pattern).test('/company'), false);
+  assert.deepEqual((properties.entries.items.properties.sourceId as { enum?: string[] }).enum, [customer.sourceId]);
+  const next = businessAnswerPlanFor([{ sourceId: 'crm-context:9', text: '{"customer":{"name":"Fictional"}}' }]);
+  assert.notDeepEqual(next, format);
+});
+
+test('business values cannot turn into Markdown links, HTML, injected rows or new headings', () => {
+  const source = { sourceId: 'crm-record:4', text: JSON.stringify({ record: { company: '[Fake](https://example.invalid)\n# Header | injected' } }) };
+  const body = renderBusinessAnswerPlan({ blocks: [facts([fact('公司', '/record/company', source.sourceId)])] }, [source]);
+  assert.doesNotMatch(body, /\n#|\]\(https/); assert.match(body, /\\\[Fake/); assert.match(body, /\\\| injected/);
+});
+
+test('only an already authorized matching customer identity can frame an answer', () => {
+  const query = { name: 'get_current_customer', arguments: { customerId: 'fictional-customer' }, sourceId: customer.sourceId, snapshot: JSON.stringify(JSON.parse(customer.text).record) };
+  const parsed = { blocks: [facts([fact('数量', '/record/quantity')])] };
+  const own = renderBusinessAnswerPlan(parsed, [customer], [query], 'fictional-customer');
+  assert.ok(own.startsWith('公司：Fictional & Co.\n\n'));
+  const different = renderBusinessAnswerPlan(parsed, [customer], [query], 'another-customer');
+  assert.equal(different, '- 数量：当前返回资料未提供');
+});
+
+test('prose remains separate for entailment, and unrelated state enums do not become customer stages', () => {
+  const task = { sourceId: 'crm-record:5', text: JSON.stringify({ record: { status: 'pending', kind: 'payment' } }) };
+  const body = renderBusinessAnswerPlan({ blocks: [facts([fact('记录状态', '/record/status', task.sourceId)]), prose('这部分解释仍须通过完整事实核对。')] }, [task]);
+  assert.match(body, /记录状态：pending/); assert.doesNotMatch(body, /待开发/);
+  assert.match(body, /\n\n这部分解释/);
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [prose('a'), prose('b'), prose('c')] }, [task]));
+});
+
+test('several queried customers cannot be silently framed as just the current customer', () => {
+  const queries = ['customer-a', 'customer-b'].map(id => ({ name: 'get_customer_quotations', arguments: { customerId: id, limit: 2 }, sourceId: id,
+    snapshot: JSON.stringify({ customer: { id, name: id, company: id + ' Company' }, items: [] }) }));
+  const body = renderBusinessAnswerPlan({ blocks: [prose('两个客户的记录须分别对照。')] }, [customer], queries, 'customer-a');
+  assert.equal(body, '两个客户的记录须分别对照。');
+});
+
+test('prose may identify existing evidence but unknown or repeated references still fail', () => {
+  const block = { ...prose('这只是待核查的解释。'), sourceIds: [customer.sourceId] };
+  const body = renderBusinessAnswerPlan({ blocks: [block] }, [customer]);
+  assert.equal(body, '这只是待核查的解释。');
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [{ ...block, sourceIds: ['other-project:1'] }] }, [customer]));
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [{ ...block, sourceIds: [customer.sourceId, customer.sourceId] }] }, [customer]));
+});
+
+test('facts can carry valid redundant evidence references without changing selected values', () => {
+  const block = { ...facts([fact('公司', '/record/company')]), sourceIds: [customer.sourceId] };
+  assert.match(renderBusinessAnswerPlan({ blocks: [block] }, [customer]), /公司：Fictional & Co\./);
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [{ ...block, sourceIds: ['foreign:1'] }] }, [customer]));
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [{ ...block, sourceIds: [customer.sourceId, customer.sourceId] }] }, [customer]));
+});
+
+test('an exact schema-root type echo is harmless but unknown keys and action fields remain forbidden', () => {
+  const block = facts([fact('公司', '/record/company')]);
+  assert.match(renderBusinessAnswerPlan({ blocks: [block], type: 'object' }, [customer]), /Fictional & Co\./);
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [block], type: 'send_email' }, [customer]));
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [block], type: 'object', send: true }, [customer]));
+});
+
+test('a nested quotation timeline status uses the original quotation label, not another record enum', () => {
+  const source = { sourceId: 'crm-record:8:1', text: JSON.stringify({ record: { type: 'quotation', quotation: { quotationNo: 'ISOLATED-NESTED', status: 'draft' } } }) };
+  const body = renderBusinessAnswerPlan({ blocks: [facts([fact('状态', '/record/quotation/status', source.sourceId)])] }, [source]);
+  assert.equal(body, '- 状态：草稿（draft）');
+});

@@ -1,0 +1,64 @@
+import { z } from 'zod';
+import type { SemanticCheck } from './fact-verifier';
+
+const verdict = z.object({ checks: z.array(z.object({
+  id: z.string(), status: z.enum(['supported', 'unsupported', 'contradicted', 'unverifiable', 'non_claim']),
+  sourceIds: z.array(z.string().max(200)).max(8), reason: z.string().max(600),
+}).strict()).max(64) }).strict();
+
+export const businessAnswerVerdictFormat = { type: 'json_schema' as const, name: 'business_answer_entailment', strict: true as const,
+  schema: { type: 'object', additionalProperties: false, required: ['checks'], properties: { checks: { type: 'array', items: {
+    type: 'object', additionalProperties: false, required: ['id', 'status', 'sourceIds', 'reason'], properties: {
+      id: { type: 'string' }, status: { type: 'string', enum: ['supported', 'unsupported', 'contradicted', 'unverifiable', 'non_claim'] },
+      sourceIds: { type: 'array', items: { type: 'string' } }, reason: { type: 'string' },
+    },
+  } } } },
+};
+
+export function businessAnswerVerdictFor(evidence: { sourceId: string }[], blocks: { id: string }[]) {
+  const format = structuredClone(businessAnswerVerdictFormat);
+  Object.assign(format.schema.properties.checks.items.properties.sourceIds.items, { enum: evidence.map(source => source.sourceId) });
+  Object.assign(format.schema.properties.checks.items.properties.id, { enum: blocks.map(block => block.id) });
+  return format;
+}
+
+/** Select existing evidence, never let the model rewrite it or count offsets.
+ * Entailment still covers the whole answer block; every selected reference
+ * must exist in this exact authorized snapshot. */
+export function businessAnswerChecks(parsed: unknown, evidence: { sourceId: string; text: string }[]): SemanticCheck[] {
+  const result = verdict.parse(parsed);
+  const sources = new Map(evidence.map(source => [source.sourceId, source.text]));
+  if (sources.size !== evidence.length) throw Error('DUPLICATE_BUSINESS_EVIDENCE');
+  return result.checks.map(check => {
+    if (new Set(check.sourceIds).size !== check.sourceIds.length) throw Error('DUPLICATE_BUSINESS_REFERENCE');
+    const quotes = check.sourceIds.map(sourceId => {
+      const text = sources.get(sourceId);
+      if (!text) throw Error('UNKNOWN_BUSINESS_REFERENCE');
+      return { sourceId, quote: text, start: 0, end: Array.from(text).length };
+    });
+    return { id: check.id, status: check.status, reason: check.reason, quotes };
+  });
+}
+
+export function businessQueryEvidence(queries: { name: string; arguments: unknown; sourceId: string; snapshot: string }[]) {
+  const evidence: { sourceId: string; text: string }[] = [];
+  for (const query of queries) {
+    const data: unknown = JSON.parse(query.snapshot);
+    const records = data && typeof data === 'object' && 'items' in data && Array.isArray(data.items) ? data.items : undefined;
+    const queryId = query.sourceId.replace('crm-record:', 'crm-query:');
+    evidence.push({ sourceId: queryId, text: JSON.stringify({ tool: query.name, arguments: query.arguments,
+      ...(records ? { returnedRecords: records.length } : {}) }) });
+    const customer = query.name === 'get_current_customer' ? data : data && typeof data === 'object' && 'customer' in data ? data.customer : undefined;
+    if (customer && typeof customer === 'object' && 'id' in customer && 'name' in customer) {
+      evidence.push({ sourceId: query.sourceId.replace('crm-record:', 'crm-context:'), text: JSON.stringify({ queryId,
+        customer: { id: customer.id, name: customer.name, company: 'company' in customer ? customer.company : null } }) });
+    }
+    if (records) records.forEach((record, index) => evidence.push({ sourceId: `${query.sourceId}:${index + 1}`, text: JSON.stringify({ queryId, record }) }));
+    else evidence.push({ sourceId: query.sourceId, text: JSON.stringify({ queryId, record: data }) });
+  }
+  // This branch executes registered read tools only; this describes its own
+  // business side effects, never another actor, historical event or future task.
+  evidence.push({ sourceId: 'crm-operation:read-only', text: JSON.stringify({ scope: 'this answer request only',
+    executedReadTools: queries.map(query => query.name), changedCustomerQuotationOrOrderRecords: false, sentOutboundMessages: false, createdAgentTasks: false }) });
+  return evidence;
+}

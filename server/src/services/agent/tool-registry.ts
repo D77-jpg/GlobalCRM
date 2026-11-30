@@ -123,8 +123,8 @@ const tools: RegisteredAgentTool[] = [
     parameters: { type: 'object', properties: { customerId: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, required: ['customerId', 'limit'], additionalProperties: false },
     execute: async ({ actor }, input) => {
       const { customerId, limit } = z.object({ customerId: objectId, limit: z.number().int().min(1).max(100) }).strict().parse(input);
-      await getCustomerByIdOrThrow(customerId, actor);
-      return { items: await listCustomerQuotations(customerId, limit, actor) };
+      const customer = await getCustomerByIdOrThrow(customerId, actor);
+      return { customer: { id: customer.id, name: customer.name, company: customer.company ?? null }, items: await listCustomerQuotations(customerId, limit, actor) };
     },
   },
   {
