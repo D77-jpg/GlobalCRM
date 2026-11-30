@@ -6,6 +6,7 @@ import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess } from '../utils/pagination';
 import { draftInquiryReply, listGlobalSiteInquiries, listInquiryReplyQuotations } from '../services/integration-inquiry.service';
 import { adoptInboundSpecification, getInboundSpecification } from '../services/inbox-specification-job.service';
+import { findInboundSimilarDeals } from '../services/inbound-similar-deals.service';
 
 const query = z.object({
   filter: z.enum(INBOX_FILTERS).default('all'), search: z.string().trim().min(1).max(160).optional(),
@@ -26,6 +27,12 @@ router.get('/', validate({ query }), asyncHandler(async (req, res) => {
   sendSuccess(res, await listInbox(req.user!, query.parse(req.query)));
 }));
 const specificationParams = z.object({ kind: z.enum(['mail', 'channel']), id: inquiryId });
+router.post('/specifications/:kind/:id/similar-deals', validate({ params: specificationParams,
+  body: z.object({ fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+}), asyncHandler(async (req, res) => {
+  const { kind, id } = specificationParams.parse(req.params);
+  sendSuccess(res, await findInboundSimilarDeals(kind, id, req.body.fingerprint, req.user!));
+}));
 router.get('/specifications/:kind/:id', validate({ params: specificationParams }), asyncHandler(async (req, res) => {
   const { kind, id } = specificationParams.parse(req.params);
   sendSuccess(res, await getInboundSpecification(kind, id, req.user!));
