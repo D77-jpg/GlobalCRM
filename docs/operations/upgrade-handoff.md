@@ -1,6 +1,22 @@
 # GlobalCRM 升级会话交接
 
-## 当前接续 · R11已提交，内部问答整体仍未通过
+## 当前接续 · R13，后台已验，最终正式模型待续
+
+分支 `feat/globalsite-ai-answer`，应用 `c36b3ab32233ee58564f9e4d865071b92f523988`。[最新八项证据](business-answer-followup-evidence.md)。原71分/生产暂缓/总目标active，用户认可桌宠无需重问；本批Web不改。
+
+18126 `http://ai-check.localhost:18126/`、`globalcrm-answer-browser`、库 `cdlm_answer_preview_1796052781184`，镜像 `globalcrm-rehearsal-server:business-answer13`，ID `sha256:4ac9aaf12b06594007368bab4d5e98951e0c7dbd21711b787ab63bb6f30e6221`。900API/244Web/6解析文件及Linux JS/29包Python已固定，回执 `business-answer-frozen.json`。18124/R8/生产不动。
+
+根三检与287项（204相关/安全/健康/流式/模型+83集成）通过。首次宿主/测试基础设施失败日志保留，确认孤儿测试后仅清理其PID281328；Node直写日志+test-concurrency2最终完成，原内置性能标准未改。四个无核查器Mock收紧为失败断言，原权限/去重等保留。两套正式模型封存题目/答案/评分不变，R11字段12/12不冒充R13最终通过。
+
+R12真实同题复现后安全码为BUSINESS_ANSWER_UNVERIFIED、读取0，定位模型沿用旧聊天却无本轮CRM证据。R13为同客户对话刷新上轮本地读取请求，重查原权限和版本、不复用旧快照，不重放外部网站/解析/异客/写操作。失败消息/运行和幂等回读如实记失败。真实R13同题已有客户/报价两笔成功读取，随后原限额拦截，仍未通过最终模型验收。证据 `business-answer-r13-reads.json`、`business-answer-r13-browser.json/.jpg`；CUA tab19 markHandoff，viewport已reset，最后browser-complete已发，tab18不动。
+
+UTC日2026-11-30原配额100次/500000token已用100次/388409token、预留0，最早北京时间12月1日08:00新UTC日恢复。不能提额度/删桶/另建副本规避；先继续无模型后台工作。下一次复验针对已定位根因，不反复全刷12组。R13失败分支运行统计仍会丢计数，实际两读取以AgentAction为准，另列待修；回答重复/内部代码/超范围结论、邮件/全局追问和刷新预算体验也仍待验。
+
+R13独立恢复114集合/10622文档/716索引、6附件差异0；实际R13→companion5→R13，13集合摘要差异0、非草稿发送0。回执 `business-answer-restore-receipt.json`/`business-answer-rollback.json`；session62998已终态，不再poll。companion5回退须暂停新AI能力。私有bundle恢复回执由 `business-answer-followup-code-backup.json` 定位，不公开推送。
+
+继续报价上下文/受控自然语言、三策略回复、自动偏好/定时早会、相似成交大库/尾延迟；报价50条和相似卡UI先出图。三品牌人工/真实渠道/试点、最终联合回归/匹配长稳和生产审批保留。原R8运行号 `ee393ff5-0a9d-4288-b7e9-4a6732d1a9e9` 00:02为710探测/71已对账，最早12/1 12:13:28满24h，仅证明c4201f2，不动进程。
+
+## 历史接续 · R11，以上述R13为准
 
 分支 `feat/globalsite-ai-answer`，应用 `c93fc87c0ea268cd229ade5b9874b564a2e61fdd`。原71分、生产No-Go、总目标active。用户已认可柯基接入；只修后台，不重复问同一UI，18124、R8和生产不动。[本批八项证据及失败](business-answer-evidence.md)。
 
