@@ -1,5 +1,21 @@
 # GlobalCRM 升级会话交接
 
+## 最新接续：自然语言业务建议技术批次已验，正式模型/完整体验继续
+
+当前分支feat/globalsite-controlled-chat，从e318366接续；基础应用ab51d03，最终应用eeebaa9ef798a332c607432258e4513b3812b82f。[八项证据与全部未完范围](controlled-chat-evidence.md)。原UI/公开接口/旧快照不改，新增AI_CONTROLLED_CHAT_ENABLED默认false。三工具只读，服务端独立核对本条明确委托、当前来源/竞争来源/权限后才存原主管待审；原六种建议、事务、版本、幂等保持。全局原文搜索唯一客户，显式换客不重绑会话；不猜时区/完整历史。
+
+第四版根三检/360项（277+83）、11既有lint警告/0错误、skip=0，8种默认关闭加载/新测试独立TS已通过；3种实际Node22启用加载为16工具。最终日志controlled-chat-*-v4.log，76018/63870、60814/33495均已终态，不再poll或重跑成功非幂等夹具。首轮夹具AgentTask导出和联合类型已修；前三版回执保留。私有候选不让主管越权，两提议入口一致409，须人核实成共享记录；内部reviewAccess不进入原DTO，不自动复制或公开原文。
+
+18132复用cdlm_memory_preview_1796063726354，globalcrm-customer-memory-api，无Web/常驻Worker，个人自动偏好关闭。最终controlled-chat4、sha256:da54041132aa0de04180b793c9b0a5bc0d13efc3b5caf43e4af76077e0ea217e。实际HTTP来源/预览零业务写入，私有候选POST409、主管GET404；原100次/388409tokens/预留0未变，chat如实失败。正式模型/独立业务盲验/小精灵整链未通过，不以替身模型顶替。最早08:00新UTC日后先查真实配额，不提额/清桶/造模型账号，不再读生产密钥。
+
+实际新→原未改memory-capacity1→同第四版，切换摘要一致；旧版手工提交的原RFQ建议获主管批准产1份草稿，新版回读和重复批准同结果，不冒充自然语言成功/全过程业务写入0。恢复116集合/10798文档/726索引零差异，未声明附件/生产规模/零停机；922API/6解析/原29Python包逐项核对应用，controlled-chat-{http,restore-receipt,frozen,node22-smoke-v4}.json定位。
+
+当前指针controlled-chat-preview.json，启动controlled-chat-start.cjs，--old仅回未改memory-capacity1。HTTP非幂等夹具已成功不重跑；build-next.cjs 4已执行，不能重复同号。旧memory-capacity/customer-memory等启停历史，不覆盖当前服务。私有bundle以controlled-chat-code-backup.json定位，核对恢复/fsck；证据/配置/备份仅本地，禁止公开推送。
+
+18124/18126/18128/18130、原R8/生产不改。04:25原R8状态973探测、97/144对账，最早12/1 12:13:28满24h；状态页不等于宿主存活证据，继续时须只读确认进程，只覆盖c4201f2。最新本轮进度报告仍原71分/5票8目标，非最新总开发完成率。
+
+继续正式模型准确性/多轮/简洁性/结论范围，报价原小精灵出稿/改价旧稿保护/审核/队列全链、全局受控自然语言，三种有依据回复，自动偏好多源合并/冲突/独立复核及定时早会。相似成交80候选/24k/容量/尾延迟/复标、报价50条/相似结果/遮挡/双语先出图、三品牌人工/真实渠道/试点，最终统一版本联合/对应长稳/生产规模迁移回退/用户业务验收和生产审批全部保留。已认可布局接线不重复审批，新增UI/确认交互先出图；总目标active，生产暂缓。
+
 ## 最新接续：邮件大库扫描索引已交付，自动记忆整体继续
 
 分支feat/globalsite-memory-capacity，应用72f99a22c5041f2813e97fd89ba932393ce837fb，从8c8c3e3接续。[八项证据和未完范围](customer-memory-capacity-evidence.md)。只补MailMessage的memory_mail_recent索引/036迁移，无UI/规则/模型变更。根三检/345项（262+83）通过、11既有lint警告、skip=0，5加载顺序/新测试独立类型检查通过；测试类型修正后容量单独终态通过，不能再加计一次。
