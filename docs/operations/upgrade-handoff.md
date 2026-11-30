@@ -1,6 +1,22 @@
 # GlobalCRM 升级会话交接
 
-## 当前接续 · R13，后台已验，最终正式模型待续
+## 当前接续 · AI运行统计已修，继续报价上下文与原待办
+
+分支 `feat/globalsite-ai-runtime`，应用 `6aa9925ae1fb2bfb26cd4e2f355763f7793b653d`，接续605aa11。[本批八项证据](ai-runtime-usage-evidence.md)。原71分/生产暂缓/总目标active，Web及所有未获批UI不动。
+
+18126同入口/容器/合成库不换，镜像 `globalcrm-rehearsal-server:ai-runtime1`，ID `sha256:09181c46f8e5bb525e4543c9522e9c06fe5bdd08eca8792730f1fa80a86da56a`。900API/244Web/6解析文件、Linux JS/锁及29包Python核对，回执 `ai-runtime-frozen.json`。原R13 pin保留，新增 `ai-runtime-image-pin.json`；启动/切换/恢复/回退/冻结脚本为 `ai-runtime-*.cjs`，仍操作 `business-answer-preview-latest.json` 所指18126，不能再用旧R13启动脚本换回旧制品。
+
+291个不同检查（208相关/安全/健康/模型/流式+83集成）及根三检通过，11既有lint警告。真实HTTP已证明失败仍记2读取、已知模型用量0；幂等回读同一失败消息、不重复读取。已知生成/重整/核查用量计入运行总计而不重复结算；晚期结算失败复用同一回复。底层账务写入不明需核对，未知模型用量不猜。测试4个新场景已含208中，不重复计数，原答案/阈值/评分均未改。
+
+当前正式模型原配额仍UTC日2026-11-30的100次/388409token/预留0，最早北京时间08:00新日；本批只跑限额失败HTTP，没有新的模型质量通过。HTTP脚本登录资料只在内存中，既有POST成功码201，脚本初次错误预期200已按原契约纠正，应用未改。证据 `ai-runtime-http.json`/`ai-runtime-recent-runs.json`；不反复刷12组、不提高限额/删桶/重建副本。
+
+恢复114集合/10636文档/716索引与6附件差异0，实际ai-runtime1→companion5→ai-runtime1，13集合摘要差异0、非草稿发送0。回执 `ai-runtime-restore-receipt.json`/`ai-runtime-rollback.json`，session27509已终态。companion5回退缺新AI保护/统计，暂停相应功能。私有bundle恢复回执由 `ai-runtime-code-backup.json` 定位，不公开推送。
+
+下一步报价上下文：现AgentContextType/验证仅global/customer/mail，routeContext只识别客户/邮件；先确定兼容契约及绑定当前报价的后台，保留原桌宠布局。受控自然语言/三策略/自动长期偏好/定时早会、相似成交容量/尾延迟、报价50条及相似卡先出图、AI结论边界/正式模型/邮件全局追问、三品牌人工/真实渠道/试点、最终统一候选联合回归/匹配长稳/生产审批均保留。
+
+用户刚询问整体完成度，已用大白话说明基础业务首轮/15人工作台/页签完成，AI仍部分，最终整体验收未完；不把71分当开发百分比，也不报无依据的85%。原R8采样240064/观察280380已宿主只读确认存活，00:17为725探测/73已对账，最早12:13:28满24h，仅覆盖c4201f2，不动进程。原18124用户正在使用，勿切换其页面或重启。
+
+## 历史接续 · R13，以上述ai-runtime1为准
 
 分支 `feat/globalsite-ai-answer`，应用 `c36b3ab32233ee58564f9e4d865071b92f523988`。[最新八项证据](business-answer-followup-evidence.md)。原71分/生产暂缓/总目标active，用户认可桌宠无需重问；本批Web不改。
 
