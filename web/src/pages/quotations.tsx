@@ -715,7 +715,13 @@ export function QuotationsPage(): React.JSX.Element {
                   <CardDescription className="text-xs">支持 Incoterms、目的港、预估运费、待核价行标记与一键 PDF 导出</CardDescription>
                 </div>
                 {editingId ? (
-                  <Button size="sm" variant="ghost" onClick={() => { setEditingId(null); setLockedRate(undefined); setTitle(''); setEstimatedFreight(0); setStatus('draft'); setRows([EMPTY_ROW()]); setQuoteCheckResult(null); }}>
+                  <Button size="sm" variant="ghost" onClick={() => {
+                    // A new draft is a different workspace object. Keep this
+                    // saved quotation open and never leave its ID on a blank form.
+                    if (workspace) { workspace.open('/quotations' + (customerId ? '?customerId=' + encodeURIComponent(customerId) : '')); return; }
+                    setParams(previous => { const next = new URLSearchParams(previous); next.delete('quotationId'); return next; }, { replace: true });
+                    setEditingId(null); setEditingVersion(undefined); setLockedRate(undefined); setTitle(''); setEstimatedFreight(0); setStatus('draft'); setRows([EMPTY_ROW()]); setQuoteCheckResult(null); setHistoryRefs([]);
+                  }}>
                     新建空白单
                   </Button>
                 ) : null}

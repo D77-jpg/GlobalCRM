@@ -10,6 +10,7 @@ import type { PaginationParams } from './api';
 export type AgentContext =
   | { type: 'global' }
   | { type: 'customer'; resourceId: string }
+  | { type: 'quotation'; resourceId: string }
   | { type: 'mail'; resourceId: string; direction: 'inbound' | 'outbound' };
 
 export interface AgentSession {

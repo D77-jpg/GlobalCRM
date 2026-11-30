@@ -8,6 +8,7 @@ import { formatDateTime } from '@/lib/format';
 import { taskCounts, visibleTasks, type TaskFilter } from '@/lib/agent-workflow';
 import { TaskProcessPanel, type TaskWorkflowStep } from './task-process-panel';
 export interface AgentTask {
+ sourceQuotationId?:string;
  kind?:'first_outreach'|'inquiry_reply'|'followup_review'|'quotation_explanation'|'sample_reply';outreachStep?:number;sourceMailId?:string;mailAnalysisId?:string;automatic?:boolean;
  needsRefresh?:boolean;workflowEpoch?:number;workflowCalls?:number;workflowActiveMs?:number;workflow?:TaskWorkflowStep[];previousArtifacts?:{draftId?:string;at:string}[];
  id:string; sessionId:string; goal:string; version:number;
@@ -31,6 +32,8 @@ const descriptions: Record<AgentTask['status'], string> = {
   failed: '暂未完成，请查看原因后重试。', cancelled: '任务已停止，已保存的结果保留。',
 };
 interface Props {
+  description?: string;
+  emptyDescription?: string;
   drafts?: React.ReactNode;
   tasks: AgentTask[]; loaded: boolean; loadError: string;
   onTaskUpdated: (task: AgentTask) => void;
@@ -39,7 +42,7 @@ interface Props {
   onMailAnalysis?: (task: AgentTask) => void;
   focusTaskId?: string | null;
 }
-export function AgentTasks({ drafts, tasks, loaded, loadError, onTaskUpdated, autoOpenTaskId, onOpenDraft, onMailAnalysis, focusTaskId }: Props) {
+export function AgentTasks({ description, emptyDescription, drafts, tasks, loaded, loadError, onTaskUpdated, autoOpenTaskId, onOpenDraft, onMailAnalysis, focusTaskId }: Props) {
   const [error, setError] = React.useState('');
   const [busy, setBusy] = React.useState('');
   const [filter, setFilter] = React.useState<TaskFilter>('pending');
@@ -71,7 +74,7 @@ export function AgentTasks({ drafts, tasks, loaded, loadError, onTaskUpdated, au
     {drafts&&<div className="mb-6">{drafts}</div>}
     <header className="mb-4">
       <h3 className="text-base font-semibold">助手任务进度</h3>
-      <p className="mt-2 text-sm leading-6 text-muted-foreground">这里保留助手的准备过程；已保存的草稿请从上方审核。关闭助手后，准备中的任务仍会继续。</p>
+      <p className="mt-2 text-sm leading-6 text-muted-foreground">{description ?? '这里保留助手的准备过程；已保存的草稿请从上方审核。关闭助手后，准备中的任务仍会继续。'}</p>
     </header>
     <div className="mb-3 flex flex-wrap gap-2" role="group" aria-label="筛选待办">
       {([
@@ -93,7 +96,7 @@ export function AgentTasks({ drafts, tasks, loaded, loadError, onTaskUpdated, au
     {loaded && rows.length === 0 && <div className="py-8">
       <ListChecks className="mb-3 h-7 w-7 text-muted-foreground" aria-hidden />
       <p className="text-sm font-medium">{tasks.length ? '这个范围内暂无任务' : '暂无助手任务'}</p>
-      <p className="mt-2 text-sm leading-6 text-muted-foreground">{tasks.length ? '可以切换范围，查看准备中的任务和已结束记录。' : '手动保存或较早生成的草稿也可在上方审核，无需重新准备。'}</p>
+      <p className="mt-2 text-sm leading-6 text-muted-foreground">{tasks.length ? '可以切换范围，查看准备中的任务和已结束记录。' : emptyDescription ?? '手动保存或较早生成的草稿也可在上方审核，无需重新准备。'}</p>
     </div>}
     <div className="divide-y">{rows.map(task => <section key={task.id} ref={task.id === pinnedId ? focusRef : undefined} className={'py-5 first:pt-1 ' + (task.id === pinnedId ? 'rounded-lg bg-primary/5 px-3' : '')}>
       <div className="flex items-start justify-between gap-3">
