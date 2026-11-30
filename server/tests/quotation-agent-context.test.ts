@@ -54,6 +54,91 @@ async function fixture(projectId = actor.projectId!) {
   return { customer, quotation };
 }
 
+async function approvedFixture() {
+  const f=await fixture();
+  await models.Customer.updateOne({_id:f.customer._id},{$set:{email:`quotation-${f.customer.id}@example.test`}});
+  await models.Quotation.updateOne({_id:f.quotation._id},{$set:{approvalStatus:'approved',validityDate:new Date(Date.now()+86400000)}});
+  return f;
+}
+
+test('approved quote evidence binds each exact line without authorizing a different quote, customer or version', async()=>own(async()=>{
+  const f=await approvedFixture();
+  const {readApprovedAgentQuotation}=await import('../src/services/agent/quotation-context');
+  const {collectConditionalEvidence}=await import('../src/services/agent/conditional-facts');
+  const result=await readApprovedAgentQuotation(f.quotation.id,actor);
+  assert.equal(String(result.attachment.quotationId),f.quotation.id);assert.equal(result.attachment.version,1);
+  const context={customerId:f.customer.id,quotationId:f.quotation.id,quotationVersion:1,products:result.source.products};
+  const bundle={projectId:actor.projectId!,status:'ready' as const,sources:[result.source],issues:[],topics:['price' as const],factContext:context};
+  const lines=collectConditionalEvidence(bundle);
+  assert.equal(lines.length,2);assert(lines.every(line=>line.status==='applicable'));
+  assert.deepEqual(lines.map(line=>line.term.value),['4.2','2.1']);assert.deepEqual(lines.map(line=>line.term.scope?.quantity?.min),[10,3]);
+  for(const patch of [{quotationId:new Types.ObjectId().toHexString()},{quotationVersion:2},{customerId:new Types.ObjectId().toHexString()}]){
+    assert(collectConditionalEvidence(bundle,{...context,...patch}).every(line=>line.status!=='applicable'));
+  }
+  await assert.rejects(()=>readApprovedAgentQuotation(f.quotation.id,foreignSales));
+}));
+
+test('new quotation tasks bind their server-owned quote and retain idempotency without accepting another customer or outreach sequence',async()=>own(async()=>{
+ const f=await approvedFixture(),other=await approvedFixture();
+ const s=await service.createAgentSession({context:{type:'quotation',resourceId:f.quotation.id}},actor);
+ const tasks=await import('../src/services/agent/task.service');
+ const input={sessionId:s.id,goal:'请给当前报价准备说明邮件，不要发送',requestKey:'quote-mail-create'};
+ const first=await tasks.createAgentTask(input,actor),repeat=await tasks.createAgentTask(input,actor);
+ assert.equal(first.id,repeat.id);assert.equal(first.customerId,f.customer.id);assert.equal(first.sourceQuotationId,f.quotation.id);assert.equal(first.kind,'quotation_explanation');
+ await assert.rejects(()=>tasks.createAgentTask({...input,requestKey:'quote-mail-wrong',customerId:other.customer.id},actor));
+ await assert.rejects(()=>tasks.createAgentTask({...input,requestKey:'quote-mail-sequence',outreachStep:1},actor));
+ await assert.rejects(()=>tasks.createAgentTask({...input,requestKey:'quote-mail-first',goal:'请给这个客户写第一封开发信'},actor));
+ const {AgentTask}=await import('../src/models/AgentTask');assert.equal(await AgentTask.countDocuments({sessionId:s.id}),1);
+ assert.equal(await models.DevelopmentLetter.countDocuments({customerId:f.customer._id}),0);
+}));
+
+test('price edits and revoked approvals invalidate the original bound evidence and locked PDF',async()=>own(async()=>{
+ const f=await approvedFixture();const {readApprovedAgentQuotation}=await import('../src/services/agent/quotation-context');
+ const {auditGroundedEmail,knowledgeFreshness}=await import('../src/services/agent/knowledge-grounding');
+ const {renderLockedQuotationPdf}=await import('../src/services/quotation-pdf.service');
+ const initial=await readApprovedAgentQuotation(f.quotation.id,actor);
+ const bundle={projectId:actor.projectId!,status:'ready' as const,sources:[initial.source],issues:[],topics:['price' as const],factContext:{customerId:f.customer.id,quotationId:f.quotation.id,quotationVersion:1,products:initial.source.products}};
+ const review=auditGroundedEmail('',bundle,{taskType:'quotation_explanation',customerId:f.customer.id}).review;
+ assert.equal((await knowledgeFreshness(review,actor)).changed.length,0);
+ await models.Quotation.updateOne({_id:f.quotation._id},{$set:{'items.0.unitPrice':7.81},$inc:{version:1}});
+ assert.equal((await knowledgeFreshness(review,actor)).changed.length,1);
+ await assert.rejects(()=>renderLockedQuotationPdf({projectId:actor.projectId!,organizationId:actor.organizationId!,customerId:f.customer.id,attachment:initial.attachment}));
+ const changed=await readApprovedAgentQuotation(f.quotation.id,actor);assert.equal(changed.quotation.items[0]!.unitPrice,7.81);
+ await models.Quotation.updateOne({_id:f.quotation._id},{$set:{approvalStatus:'rejected'}});
+ await assert.rejects(()=>readApprovedAgentQuotation(f.quotation.id,actor));
+ assert.equal(await models.DevelopmentLetter.countDocuments({customerId:f.customer._id}),0);
+}));
+
+test('quotation task prepares one locked draft and never sends; a later edit blocks old draft review',async()=>own(async()=>{
+ const f=await approvedFixture();const s=await service.createAgentSession({context:{type:'quotation',resourceId:f.quotation.id}},actor);
+ await models.Quotation.create({projectId:actor.projectId,customerId:f.customer._id,quotationNo:'QCTX-MAIL-OTHER',title:'Unrelated accepted quotation',currency:'EUR',status:'accepted',approvalStatus:'approved',validityDate:new Date(Date.now()+86400000),items:[{productName:'Different item',quantity:700,unitPrice:119.37}]});
+ const tasks=await import('../src/services/agent/task.service'),{MockAgentProvider}=await import('../src/services/agent/mock-provider');
+ const task=await tasks.createAgentTask({sessionId:s.id,goal:'请给当前报价准备说明邮件，不要发送',requestKey:'quote-mail-full'},actor);
+ await tasks.processAgentTask(task.id,new MockAgentProvider());
+ const done=await tasks.getAgentTask(task.id,actor);assert.equal(done.status,'awaiting_review');assert(done.draftId);
+ const draft=await models.DevelopmentLetter.findById(done.draftId);assert(draft);assert.equal(draft.status,'draft');
+ assert.equal(String(draft.quotationAttachment?.quotationId),f.quotation.id);assert.equal(draft.quotationAttachment?.version,1);
+ assert.equal(draft.agentOutreachId,undefined);assert.equal(draft.knowledgeReview?.sources.filter(source=>source.kind==='quotation').length,1);
+ assert.equal(draft.knowledgeReview?.sources.find(source=>source.kind==='quotation')?.quotationId,f.quotation.id);
+ assert.match(draft.contentText,/4\.2/);assert.match(draft.contentText,/2\.1/);assert.doesNotMatch(draft.contentText,/EUR|119\.37/);
+ const originalBody=draft.contentText;
+ await models.Quotation.updateOne({_id:f.quotation._id},{$set:{'items.0.unitPrice':8.97},$inc:{version:1}});
+ const changed=await tasks.getAgentTask(task.id,actor);assert.equal(changed.needsRefresh,true);assert.equal(changed.draftId,undefined);assert.equal(changed.staleDraftId,draft.id);
+ const {previewLetterQuotation}=await import('../src/services/letter.service');await assert.rejects(()=>previewLetterQuotation(draft.id,actor));
+ assert.equal((await models.DevelopmentLetter.findById(draft.id))?.contentText,originalBody);
+ assert.equal(await models.DevelopmentLetter.countDocuments({customerId:f.customer._id,status:{$ne:'draft'}}),0);
+}));
+
+test('model-wait quote edits fail the task without saving an obsolete draft',async()=>own(async()=>{
+ const f=await approvedFixture();const s=await service.createAgentSession({context:{type:'quotation',resourceId:f.quotation.id}},actor);
+ const tasks=await import('../src/services/agent/task.service'),{MockAgentProvider}=await import('../src/services/agent/mock-provider');
+ const provider=new MockAgentProvider(),analyze=provider.analyzeCustomer.bind(provider);
+ provider.analyzeCustomer=async request=>{const result=await analyze(request);await models.Quotation.updateOne({_id:f.quotation._id},{$set:{'items.0.unitPrice':19.21},$inc:{version:1}});return result;};
+ const task=await tasks.createAgentTask({sessionId:s.id,goal:'请给当前报价准备说明邮件，不要发送',requestKey:'quote-mail-race'},actor);
+ await tasks.processAgentTask(task.id,provider);assert.equal((await tasks.getAgentTask(task.id,actor)).status,'failed');
+ assert.equal(await models.DevelopmentLetter.countDocuments({customerId:f.customer._id}),0);
+}));
+
 async function providerFor(quotationId: string, mutate?: () => Promise<void>) {
   const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
   const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let generations = 0, checks = 0;
@@ -169,7 +254,7 @@ test('quotation draft requests cannot silently degrade into an unrelated custome
   const tasks = await import('../src/services/agent/task.service');
   const { AgentTask } = await import('../src/models/AgentTask');
   await assert.rejects(() => tasks.createAgentTask({ sessionId: s.id, goal: '请给这份报价准备说明邮件，不要发送', requestKey: 'quote-guarded-draft' }, actor), error => {
-    assert.equal((error as { code?: string }).code, 'QUOTATION_CONTEXT_READ_ONLY'); return true;
+    assert.equal((error as { code?: string }).code, 'CONFLICT'); return true;
   });
   const { agentFailure } = await import('../src/services/agent/agent-errors');
   const { ApiError } = await import('../src/utils/ApiError');
@@ -205,7 +290,7 @@ test('real Cookie/CSRF HTTP freezes the new context separately and retains the t
   const saved = (await sessions.json()).data.find((row: { context: { type: string; resourceId?: string } }) => row.context.type === 'quotation' && row.context.resourceId === f.quotation.id);
   assert(saved);
   const guard = await fetch(base + '/api/agent/sessions/' + saved.id + '/messages', { method: 'POST', headers, body: JSON.stringify({ content: '请给这个客户写报价说明邮件，不要发送', idempotencyKey: 'quotation-http-write-guard' }) });
-  assert.equal(guard.status, 201);const blocked=(await guard.json()).data;assert.equal(blocked.degraded,true);assert.match(blocked.assistantMessage.content,/邮件准备尚未接通/);
+  assert.equal(guard.status, 201);const blocked=(await guard.json()).data;assert.equal(blocked.degraded,true);assert.match(blocked.assistantMessage.content,/先在报价页完成核准/);
   const expected = JSON.parse(await readFile(resolve('tests/snapshots/quotation-agent-context.json'), 'utf8'));
   assert.deepEqual({ sessions: observed, forgedStatus: forged.status }, expected);
 });

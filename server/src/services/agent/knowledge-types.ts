@@ -12,6 +12,8 @@ export interface KnowledgeTerm {
   min?: number; max?: number; mode: 'reference'|'confirmed'|'needs_confirmation';
 }
 export interface KnowledgeSource {
+  /** Server-created binding for an explanation of one approved saved quote. */
+  quotationBinding?: { etag: string };
   index?:{scores?:Record<string,number>;selection:'explicit'|'semantic';generation:string;model:string;modelName:string;revision:string;dimension:number;manifest:string;chunks:{id:string;contentHash:string;location:Record<string,unknown>;sourceRefs:Record<string,unknown>[]}[]};
   publication?:{contentHash:string;location:Record<string,unknown>;sourceRefs:Record<string,unknown>[]};
   sourceId: string; knowledgeId?: string; quotationId?: string; agreementId?:string; policyId?:string; customerId?:string; version: number; title: string;

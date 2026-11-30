@@ -12,6 +12,7 @@ export interface IAgentTask {
  /** 同一客户三封开发信序列中的位置；为空表示普通首封/回复任务。 */
  outreachStep?: 1|2|3;
  requestSignature?:string; requestKey: string; goal: string; customerId?: Types.ObjectId; query?: string;
+ sourceQuotationId?: Types.ObjectId;
  candidates: {id: string; name: string; company?: string}[];
  analysisId?: Types.ObjectId; draftId?: Types.ObjectId; sentLetterId?: Types.ObjectId;
  status: TaskStatus; version: number; attempts: number; completedSteps: TaskStep[]; currentStep?: TaskStep;
@@ -28,6 +29,7 @@ const schema = new Schema<IAgentTask>({
  outreachStep:{type:Number,enum:[1,2,3]},
  requestSignature:String, requestKey: {type: String, required: true, maxlength: 128}, goal: {type: String, required: true, maxlength: 8000},
  customerId: Schema.Types.ObjectId, query: {type: String, maxlength: 120},
+ sourceQuotationId: Schema.Types.ObjectId,
  candidates: [{_id: false, id: String, name: String, company: String}],
  analysisId: Schema.Types.ObjectId, draftId: Schema.Types.ObjectId, sentLetterId: Schema.Types.ObjectId,
  status: {type: String, required: true, enum: ['queued','running','waiting_input','paused','awaiting_review','completed','failed','cancelled']},

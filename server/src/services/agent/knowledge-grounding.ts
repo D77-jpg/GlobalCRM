@@ -11,6 +11,7 @@ import type {AuthUser} from '../../types/express';
 import {requireProjectId} from '../../utils/access';
 import {getCustomerByIdOrThrow} from '../customer.service';
 import {canCiteOfficialQuotation} from '../quotation-approval-policy.service';
+import {readApprovedAgentQuotation} from './quotation-context';
 import {listConfirmedExternalPolicies} from '../workbench-policy.service';
 import {renderSignatureText,signatureName,type LetterSignature} from '../letter-signature';
 import {policyTopics,productApplies,retrieveKnowledge,revisionActive} from './knowledge.service';
@@ -299,6 +300,12 @@ export async function knowledgeFreshness(review:Pick<KnowledgeReview,'projectId'
     if(!v||v.version!==source.version)result.changed.push({sourceId:source.sourceId,title:source.title,reason:'客户约定已变化、停用或失效'});
    }else if(source.quotationId){
     if(!review.context.customerId){result.changed.push({sourceId:source.sourceId,title:source.title,reason:'缺少客户范围'});continue;}
+    if(source.quotationBinding){
+     try{const current=await readApprovedAgentQuotation(source.quotationId,actor);
+      if(current.quotation.customerId!==review.context.customerId||current.quotation.version!==source.version||current.attachment.etag!==source.quotationBinding.etag)result.changed.push({sourceId:source.sourceId,title:source.title,reason:'当前报价版本或核准附件已变化'});
+     }catch{result.changed.push({sourceId:source.sourceId,title:source.title,reason:'当前报价已变更、撤回或失效'});}
+     continue;
+    }
     const customer=await getCustomerByIdOrThrow(review.context.customerId,actor);
     const q=await Quotation.findOne({_id:source.quotationId,projectId:requireProjectId(actor),organizationId:customer.organizationId,customerId:customer._id,status:'accepted',validityDate:{$gt:new Date()}}).select('+approvalFingerprint');
     if(!q||q.version!==source.version||!await canCiteOfficialQuotation(q))result.changed.push({sourceId:source.sourceId,title:source.title,reason:'客户报价已变化或失效'});

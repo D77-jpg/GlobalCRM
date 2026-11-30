@@ -13,7 +13,7 @@ export const factScopeInput=z.object({
  certificate:z.object({number:z.string().trim().min(1).max(120),issuer:z.string().trim().min(1).max(160),products:z.array(z.string().trim().min(1).max(100)).min(1).max(20),validUntil:z.string().datetime({offset:true})}).strict().optional(),
 }).strict().superRefine((v,c)=>{if(v.validUntil&&v.validFrom&&v.validUntil<=v.validFrom)c.addIssue({code:'custom',message:'条件失效时间须晚于生效时间'});});
 export type FactScope=z.infer<typeof factScopeInput>;
-export interface FactContext {products?:string[];processes?:string[];quantity?:number;quantityUnit?:string;origin?:string;destination?:string;incoterm?:string;customerId?:string;asOf?:string}
+export interface FactContext {products?:string[];processes?:string[];quantity?:number;quantityUnit?:string;origin?:string;destination?:string;incoterm?:string;customerId?:string;asOf?:string;quotationId?:string;quotationVersion?:number}
 export interface ConditionalEvidence {
  id:string;sourceId:string;version:number;topic:PolicyTopic;term:KnowledgeTerm;
  status:'applicable'|'needs_confirmation'|'not_applicable'|'expired'|'conflict';reasons:string[];
@@ -52,10 +52,18 @@ export function factApplies(term:KnowledgeTerm,source:KnowledgeSource,context:Fa
  return {status:reasons.length?'needs_confirmation':'applicable',reasons};
 }
 export function collectConditionalEvidence(bundle:KnowledgeBundle,context:FactContext=bundle.factContext??{}):ConditionalEvidence[]{
- const rows=bundle.sources.flatMap(source=>source.terms.map((term,index):ConditionalEvidence=>({id:source.sourceId+':term:'+(term.publicationIndex??index),sourceId:source.sourceId,version:source.version,topic:term.topic,term,...factApplies(term,source,context),location:{kind:source.kind==='quotation'?'quotation_item':source.kind==='agreement'?'agreement_term':'publication_term',index:term.publicationIndex??index}})));
+ const rows=bundle.sources.flatMap(source=>source.terms.map((term,index):ConditionalEvidence=>{
+  // Explain each saved quote line at its own exact product/quantity. This
+  // context never applies to a new order, another quote or a changed version.
+  const bound=source.kind==='quotation'&&source.quotationBinding&&source.quotationId===context.quotationId&&source.version===context.quotationVersion&&source.customerId===context.customerId;
+  const line=bound&&term.topic==='price'&&term.scope?.quantity?.min===term.scope?.quantity?.max&&term.scope?.quantity?.min!==undefined
+    ? {...context,products:term.scope.products,quantity:term.scope.quantity.min,quantityUnit:term.scope.quantity.unit}:context;
+  return {id:source.sourceId+':term:'+(term.publicationIndex??index),sourceId:source.sourceId,version:source.version,topic:term.topic,term,...factApplies(term,source,line),location:{kind:source.kind==='quotation'?'quotation_item':source.kind==='agreement'?'agreement_term':'publication_term',index:term.publicationIndex??index}};
+ }));
  for(let i=0;i<rows.length;i++)for(let j=i+1;j<rows.length;j++){
   const a=rows[i],b=rows[j];if(a.topic!==b.topic)continue;
   const sourceA=bundle.sources.find(s=>s.sourceId===a.sourceId)!,sourceB=bundle.sources.find(s=>s.sourceId===b.sourceId)!;
+  if(a.sourceId===b.sourceId&&sourceA.quotationBinding&&sourceA.quotationId===context.quotationId&&sourceA.version===context.quotationVersion&&sourceA.customerId===context.customerId&&a.topic==='price'&&a.location.index!==b.location.index)continue;
   // Historical identical literal conditions with incompatible values are a warning,
   // never an inference that those unreviewed conditions apply to this customer.
   const legacyCollision=a.status==='needs_confirmation'&&b.status==='needs_confirmation'&&!a.term.scope&&!b.term.scope&&a.term.mode==='confirmed'&&b.term.mode==='confirmed'

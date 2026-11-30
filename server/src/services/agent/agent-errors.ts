@@ -13,6 +13,7 @@ export function agentFailure(error: unknown): { code: string; message: string; r
   if (code === 'TASK_BUDGET_EXCEEDED') return {code,message:'本任务的模型预算已用完。已完成结果保留，请缩小资料范围后新建任务。',retryable:false};
   if (code === 'RATE_LIMITED') return { code, message: '本日 Agent 使用额度已达上限，请稍后或调整额度后继续。', retryable: false };
   if (code === 'QUOTATION_CONTEXT_READ_ONLY') return { code, message: '报价专属邮件准备尚未接通。当前可先核对已保存报价，或在原工作台人工处理。', retryable: false };
+  if (code === 'QUOTATION_APPROVAL_REQUIRED') return { code, message: '当前报价尚未核准、已变更或过期。请先在报价页完成核准，再准备说明邮件。', retryable: false };
   if (['NOT_FOUND', 'FORBIDDEN', 'UNAUTHORIZED'].includes(code)) return { code, message: '客户、会话或账号权限已变化，请重新选择有权访问的客户。', retryable: false };
   if (code === 'PAYLOAD_TOO_LARGE') return { code, message: '本次资料超过处理上限，请减少范围后重试。', retryable: false };
   if (/NOT_CONFIGURED/.test(code)) return { code, message: 'AI 模型尚未配置，请先由管理员完成配置。', retryable: false };

@@ -119,7 +119,7 @@ function clipped(value: unknown, max = 3000): string {
   return String(value ?? '').trim().slice(0, max);
 }
 
-async function buildAnalysisInput(customerId: string, actor: AuthUser, knowledgeIds?:string[], goal='', workflow?:EvidenceWorkflow, taskKind?:SalesMailKind, outreachStep?:number, previousOutreach?:CustomerAnalysisInput['previousOutreach'], forcedSegmentCode?:string): Promise<{ input: CustomerAnalysisInput; sources: AgentAnalysisSource[]; knowledgeBundle:KnowledgeBundle; signature: LetterSignature; brandRevision?: number; writingVersion: string; experimentId?: string; experimentArm?: 'control' | 'treatment'; customerTier: CustomerTierBucket; approvedOffers?: ProjectApprovedOffer[]; importedPlaybook?: Awaited<ReturnType<typeof loadImportedPlaybook>>; playbookBaseInput: Parameters<typeof selectOutreachPlaybook>[0] }> {
+async function buildAnalysisInput(customerId: string, actor: AuthUser, knowledgeIds?:string[], goal='', workflow?:EvidenceWorkflow, taskKind?:SalesMailKind, outreachStep?:number, previousOutreach?:CustomerAnalysisInput['previousOutreach'], forcedSegmentCode?:string, quotationId?:string): Promise<{ input: CustomerAnalysisInput; sources: AgentAnalysisSource[]; knowledgeBundle:KnowledgeBundle; signature: LetterSignature; brandRevision?: number; writingVersion: string; experimentId?: string; experimentArm?: 'control' | 'treatment'; customerTier: CustomerTierBucket; approvedOffers?: ProjectApprovedOffer[]; importedPlaybook?: Awaited<ReturnType<typeof loadImportedPlaybook>>; playbookBaseInput: Parameters<typeof selectOutreachPlaybook>[0] }> {
   const customer = await getCustomerByIdOrThrow(customerId, actor);
   const projectId = requireProjectId(actor);
   const project = await Project.findById(projectId).select('code slug name industry companyName website mailFrom senderName brandProfile').lean();
@@ -188,7 +188,7 @@ async function buildAnalysisInput(customerId: string, actor: AuthUser, knowledge
     : '';
   const productHint=([customer.interestedProducts,customer.productCategory,customer.industry,websiteHint,customsCategories].filter(Boolean).join(' ').trim().slice(0,600)
     || [project?.industry,project?.companyName,salesProfile.offerSummary].filter(Boolean).join(' ').slice(0,300));
-  const prepared=await prepareSalesEvidence(actor,{request:goal,history:inbound.slice().reverse().map(m=>m.text).join('\n'),productHint,kind:taskKind??salesMailKind(goal),customerId,ids:knowledgeIds},workflow);
+  const prepared=await prepareSalesEvidence(actor,{request:goal,history:inbound.slice().reverse().map(m=>m.text).join('\n'),productHint,kind:taskKind??salesMailKind(goal),customerId,ids:knowledgeIds,quotationId},workflow);
   const knowledgeContext=prepared.bundle;
   const knowledge=knowledgeContext.sources;
   // The catalog repeats every source for citation lookup; provenance diagnostics
@@ -329,7 +329,7 @@ function recommendationEvidence(recommendations: AgentAnalysisClaim[]): { reason
   return { reason: recommendation.rationale!.trim(), sourceIds: recommendation.sourceIds };
 }
 
-export async function createCustomerAnalysis(input: CreateAgentCustomerAnalysisBody, actor: AuthUser, options?: { firstOutreach?: boolean; userRequest?: string; provider?: AgentProvider; knowledgeIds?:string[]; taskId?:string;workflow?:EvidenceWorkflow;taskKind?:SalesMailKind;customerResearch?:CustomerResearchStatus;outreachStep?:number;previousOutreach?:CustomerAnalysisInput['previousOutreach'];forcedSegmentCode?:string;dualAngle?:boolean }) {
+export async function createCustomerAnalysis(input: CreateAgentCustomerAnalysisBody, actor: AuthUser, options?: { firstOutreach?: boolean; userRequest?: string; provider?: AgentProvider; knowledgeIds?:string[]; taskId?:string;workflow?:EvidenceWorkflow;taskKind?:SalesMailKind;customerResearch?:CustomerResearchStatus;outreachStep?:number;previousOutreach?:CustomerAnalysisInput['previousOutreach'];forcedSegmentCode?:string;dualAngle?:boolean;quotationId?:string }) {
   const identifiers = scope(actor);
   await getCustomerByIdOrThrow(input.customerId, actor);
   const existing = await AgentCustomerAnalysis.findOne({ ...identifiers, requestKey: input.idempotencyKey });
@@ -346,7 +346,7 @@ export async function createCustomerAnalysis(input: CreateAgentCustomerAnalysisB
     if (!activeProvider.isAvailable()) throw new AgentProviderError('AGENT_NOT_CONFIGURED');
     const taskKind=options?.taskKind??(options?.firstOutreach?'first_outreach':options?.userRequest?salesMailKind(options.userRequest):'followup_review');
     const research=options?.customerResearch??await ensureCustomerResearch(input.customerId,actor,{requestKey:input.idempotencyKey});
-    const context = await buildAnalysisInput(input.customerId, actor,options?.knowledgeIds,options?.userRequest,options?.workflow,taskKind,options?.outreachStep,options?.previousOutreach,options?.forcedSegmentCode);
+    const context = await buildAnalysisInput(input.customerId, actor,options?.knowledgeIds,options?.userRequest,options?.workflow,taskKind,options?.outreachStep,options?.previousOutreach,options?.forcedSegmentCode,options?.quotationId);
     context.input.userRequest=options?.userRequest;context.input.customerResearch=research;
     if (research.state !== 'ready' && !context.input.sourceCatalog.some((s) => s.kind === 'website')) {
       context.input.sparseCustomerContext = true;
