@@ -1607,3 +1607,47 @@ test('pending review exposes only the currently due outreach step', async () => 
   const third = await letterService.listLetters(query, actorA);
   assert.deepEqual(third.items.map((item) => item.outreachStep), [3]);
 });
+
+test('an empty-knowledge streamed tool exchange keeps its reasoning mode through the tool result', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const { AgentProviderError } = await import('../src/services/agent/provider');
+  const models = await import('../src/models');
+  const project = await models.Project.create({ name: 'Isolated reasoning mode', slug: 'reasoning-mode', code: 'MODE', companyName: 'Fictional only', mailProfileKey: 'default' });
+  await models.User.updateOne({ _id: userA }, { $addToSet: { projectIds: project._id } });
+  const actor = { ...actorA, projectId: project.id };
+  const customer = await models.Customer.create({ projectId: project._id, ownerId: userA, name: 'Fictional mode buyer', email: 'reasoning-mode@example.test', source: 'manual' });
+  const session = await service.createAgentSession({ context: { type: 'customer', resourceId: customer.id } }, actor);
+  const provider = new MockAgentProvider(), original = provider.createTurn.bind(provider);
+  const modes: unknown[] = [];
+  provider.createTurn = async request => {
+    if (request.outputFormat) return original(request);
+    modes.push(request.reasoningEffort);
+    if (modes.length === 1) return { text: '', output: [{ type: 'function_call', call_id: 'mode-query', name: 'search_customers', arguments: JSON.stringify({ query: 'Fictional mode buyer' }) }], toolCalls: [{ callId: 'mode-query', name: 'search_customers', arguments: JSON.stringify({ query: 'Fictional mode buyer' }) }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+    // Providers cannot recover reasoning which a non-thinking preceding turn
+    // never generated. Emulate the official protocol failure, not a happy stub.
+    if (request.reasoningEffort !== modes[0]) throw new AgentProviderError('OPENAI_HTTP_400');
+    assert(request.input.some(item => item.type === 'function_call_output' && item.call_id === 'mode-query'));
+    return { text: '查询已完成，采购规格尚未确认。', output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+  };
+  const result = await service.sendAgentMessage(session.id, '只读查询当前客户的公司名称和采购信息。', actor, 'mode-stability', provider, { signal: new AbortController().signal, stage: () => {}, preview: () => {} });
+  assert.equal(result.degraded, false);
+  assert.deepEqual(modes, ['none', 'none']);
+  assert.equal(await models.AgentAction.countDocuments({ sessionId: session.id, executionStatus: 'succeeded' }), 1);
+  assert.equal(await models.DevelopmentLetter.countDocuments({ customerId: customer._id }), 0);
+});
+
+for (const change of ['owner', 'company'] as const) test(`record answers recheck ${change} changes after the model waits`, async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const models = await import('../src/models');
+  const customer = await models.Customer.create({ projectId: projectA, ownerId: userA, name: 'Fictional answer race', company: 'Fictional Original Company', email: `answer-race-${change}@example.test`, source: 'manual' });
+  const session = await service.createAgentSession({ context: { type: 'customer', resourceId: customer.id } }, actorA);
+  const provider = new MockAgentProvider(); let round = 0;
+  provider.createTurn = async () => {
+    if (++round === 1) return { text: '', output: [], toolCalls: [{ callId: 'race-read', name: 'get_current_customer', arguments: JSON.stringify({ customerId: customer.id }) }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+    await models.Customer.updateOne({ _id: customer._id }, { $set: change === 'owner' ? { ownerId: userB } : { company: 'Fictional Changed Company' } });
+    return { text: '公司为 Fictional Original Company。', output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+  };
+  const result = await service.sendAgentMessage(session.id, '只读查询当前客户的公司名称。', actorA, `answer-race-${change}`, provider);
+  assert.equal(result.degraded, true); assert.doesNotMatch(result.assistantMessage.content, /Fictional Original Company/);
+  assert.equal(await models.DevelopmentLetter.countDocuments({ customerId: customer._id }), 0);
+});

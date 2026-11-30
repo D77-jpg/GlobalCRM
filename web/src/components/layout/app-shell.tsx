@@ -18,6 +18,8 @@ import { CommandPalette } from './command-palette';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { selectIsReadOnly, useAuthStore } from '@/store/auth.store';
 import { useI18n } from '@/i18n';
+import { AgentCompanion } from '@/components/agent/agent-companion';
+import { useProjectStore } from '@/store/project.store';
 
 const LazyAgentPanel = React.lazy(() =>
   import('@/components/agent/agent-panel').then((m) => ({ default: m.AgentPanel })),
@@ -29,6 +31,8 @@ const SIDEBAR_WIDTH_COLLAPSED = '4.25rem';
 export function AppShell(): React.JSX.Element {
   const { t } = useI18n();
   const readOnly = useAuthStore(selectIsReadOnly);
+  const actorId = useAuthStore(s => s.user?.id);
+  const projectId = useProjectStore(s => s.activeProject?.id);
   const collapsed = useUiStore((state) => state.sidebarCollapsed);
   const toggleSidebar = useUiStore((state) => state.toggleSidebar);
   const mobileNavOpen = useUiStore((state) => state.mobileNavOpen);
@@ -108,9 +112,10 @@ export function AppShell(): React.JSX.Element {
 
       <ScratchpadPanel />
       <CommandPalette />
+      <AgentCompanion />
       {agentMounted ? (
         <React.Suspense fallback={null}>
-          <LazyAgentPanel />
+          <LazyAgentPanel key={`${actorId}:${projectId}`} />
         </React.Suspense>
       ) : null}
     </div>
