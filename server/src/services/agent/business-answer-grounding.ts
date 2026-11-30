@@ -4,18 +4,33 @@ import { businessAnswerBlocks, renderBusinessAnswer, type BusinessAnswerBlock } 
 export interface BusinessReadEvidence { sourceId: string; text: string }
 export interface BusinessAnswerIssue { id: string; status: string; reason: string }
 
+/** Fixed internal codes only. Never persist a provider exception, body, key,
+ * model explanation or source text as a diagnostic. */
+function checkerFailureCode(error: unknown): string {
+  const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
+  if (code === 'RATE_LIMITED') return 'BUSINESS_CHECK_QUOTA_EXHAUSTED';
+  if (code === 'OPENAI_TIMEOUT') return 'BUSINESS_CHECK_TIMEOUT';
+  if (code === 'OPENAI_INVALID_RESPONSE') return 'BUSINESS_CHECK_RESPONSE_INVALID';
+  if (['CONFLICT', 'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND'].includes(String(code))) return 'BUSINESS_CHECK_SOURCE_CHANGED';
+  if (error instanceof Error && ['UNKNOWN_BUSINESS_REFERENCE', 'DUPLICATE_BUSINESS_REFERENCE', 'DUPLICATE_BUSINESS_EVIDENCE'].includes(error.message)) return 'BUSINESS_CHECK_REFERENCE_INVALID';
+  return 'BUSINESS_CHECK_FAILED';
+}
+
 /** Keep internal CRM answers separate from customer-facing email fallback. */
 export async function verifyBusinessAnswer(body: string, evidence: BusinessReadEvidence[], verifier?: SemanticVerifier) {
   const unavailable = { text: '这次没有完成资料核对，暂不展示未核实的回答。请稍后重试或缩小查询范围。', complete: false, supported: 0,
-    issues: [] as BusinessAnswerIssue[], repairable: false };
-  if (!verifier || !evidence.length || !body.trim() || body.length > 20000
-      || JSON.stringify(evidence).length > 32000 || new Set(evidence.map(row => row.sourceId)).size !== evidence.length) return unavailable;
+    issues: [] as BusinessAnswerIssue[], repairable: false, failureCode: 'BUSINESS_ANSWER_UNVERIFIED' as string | undefined };
+  if (!verifier) return { ...unavailable, failureCode: 'BUSINESS_CHECKER_UNAVAILABLE' };
+  if (!evidence.length) return { ...unavailable, failureCode: 'BUSINESS_EVIDENCE_UNAVAILABLE' };
+  if (!body.trim() || body.length > 20000) return { ...unavailable, failureCode: 'BUSINESS_ANSWER_INVALID' };
+  if (JSON.stringify(evidence).length > 32000) return { ...unavailable, failureCode: 'BUSINESS_EVIDENCE_LIMIT' };
+  if (new Set(evidence.map(row => row.sourceId)).size !== evidence.length) return { ...unavailable, failureCode: 'BUSINESS_EVIDENCE_INVALID' };
   try {
     const blocks = businessAnswerBlocks(body);
-    if (!blocks.length || blocks.length > 64 || blocks.reduce((size, block) => size + block.text.length, 0) > 20000) return unavailable;
+    if (!blocks.length || blocks.length > 64 || blocks.reduce((size, block) => size + block.text.length, 0) > 20000) return { ...unavailable, failureCode: 'BUSINESS_BLOCK_LIMIT' };
     const checks = await verifier.check({ segments: blocks.map(({ id, text }) => ({ id, text })), evidence });
     const blockIds = new Set(blocks.map(block => block.id));
-    if (checks.some(check => !blockIds.has(check.id))) return unavailable;
+    if (checks.some(check => !blockIds.has(check.id))) return { ...unavailable, failureCode: 'BUSINESS_CHECK_RESPONSE_INVALID' };
     const sources = new Map(evidence.map(row => [row.sourceId, row.text]));
     const kept: BusinessAnswerBlock[] = [];
     const issues: BusinessAnswerIssue[] = [];
@@ -37,6 +52,6 @@ export async function verifyBusinessAnswer(body: string, evidence: BusinessReadE
     if (!supported) return { ...unavailable, issues, repairable: issues.length > 0 };
     const complete = kept.length === blocks.length;
     return { text: renderBusinessAnswer(kept) + (complete ? '\n\n【已核对 CRM 资料】' : '\n\n【部分内容未通过核对，已暂不展示】'), complete, supported,
-      issues, repairable: !complete && issues.length > 0 };
-  } catch { return unavailable; }
+      issues, repairable: !complete && issues.length > 0, failureCode: complete ? undefined : 'BUSINESS_ANSWER_PARTIAL' };
+  } catch (error) { return { ...unavailable, failureCode: checkerFailureCode(error) }; }
 }

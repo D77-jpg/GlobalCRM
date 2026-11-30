@@ -10,6 +10,7 @@ export interface AnswerRepairInput { previousPlan: string; renderedText?: string
 export async function checkedBusinessAnswer(input: {
   rawPlan: string; evidence: BusinessReadEvidence[]; queries: Query[]; customerId?: string; verifier?: SemanticVerifier;
   revalidate: () => Promise<void>; repair: (failure: AnswerRepairInput) => Promise<string>;
+  onChecked?: (result: Awaited<ReturnType<typeof verifyBusinessAnswer>>) => void;
 }): Promise<string> {
   let raw = input.rawPlan;
   let previousChecked: string | undefined;
@@ -31,6 +32,7 @@ export async function checkedBusinessAnswer(input: {
     if (rendered !== undefined) {
       const result = await verifyBusinessAnswer(rendered, input.evidence, input.verifier);
       await input.revalidate();
+      input.onChecked?.(result);
       previousChecked = result.text;
       if (result.complete || !result.repairable || attempt > 0) return result.text;
       issues = result.issues;

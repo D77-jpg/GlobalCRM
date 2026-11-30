@@ -29,6 +29,9 @@ export interface RegisteredAgentTool {
   name: string;
   description: string;
   riskLevel: 'read';
+  /** Bounded local reads safe to repeat for this same customer conversation.
+   * External research, search and attachment parsing are deliberately excluded. */
+  refreshContext?: 'customer';
   parameters: Record<string, unknown>;
   execute: (context: AgentToolContext, input: unknown) => Promise<unknown>;
 }
@@ -63,7 +66,7 @@ async function getMailThread(actor: AuthUser, input: unknown) {
 
 const tools: RegisteredAgentTool[] = [
   {
-    name: 'get_buyer_preferences', description: 'Read this customer’s currently approved internal preferences. Preferences are context for sales review, never prices or supplier promises.', riskLevel: 'read',
+    name: 'get_buyer_preferences', description: 'Read this customer’s currently approved internal preferences. Preferences are context for sales review, never prices or supplier promises.', riskLevel: 'read', refreshContext: 'customer',
     parameters: { type: 'object', properties: { customerId: { type: 'string' } }, required: ['customerId'], additionalProperties: false },
     execute: async ({ actor }, input) => {
       const { customerId } = z.object({ customerId: objectId }).strict().parse(input);
@@ -79,6 +82,7 @@ const tools: RegisteredAgentTool[] = [
     execute: ({actor}, input) => searchAgentCustomers(input, actor) },
   {
     name: 'get_current_customer',
+    refreshContext: 'customer',
     description: 'Read the current CRM customer profile. Never modifies customer data.',
     riskLevel: 'read',
     parameters: { type: 'object', properties: { customerId: { type: 'string', description: 'CRM customer ObjectId' } }, required: ['customerId'], additionalProperties: false },
@@ -89,6 +93,7 @@ const tools: RegisteredAgentTool[] = [
   },
   {
     name: 'get_customer_timeline',
+    refreshContext: 'customer',
     description: 'Read a customer activity timeline, including mail, follow-ups and quotations.',
     riskLevel: 'read',
     parameters: { type: 'object', properties: { customerId: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, required: ['customerId', 'limit'], additionalProperties: false },
@@ -107,6 +112,7 @@ const tools: RegisteredAgentTool[] = [
   },
   {
     name: 'get_customer_followups',
+    refreshContext: 'customer',
     description: 'Read follow-up records for an authorized customer.',
     riskLevel: 'read',
     parameters: { type: 'object', properties: { customerId: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, required: ['customerId', 'limit'], additionalProperties: false },
@@ -118,6 +124,7 @@ const tools: RegisteredAgentTool[] = [
   },
   {
     name: 'get_customer_quotations',
+    refreshContext: 'customer',
     description: 'Read quotation records for an authorized customer.',
     riskLevel: 'read',
     parameters: { type: 'object', properties: { customerId: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 100 } }, required: ['customerId', 'limit'], additionalProperties: false },
@@ -144,6 +151,10 @@ export function listAgentTools(): RegisteredAgentTool[] {
 
 export function agentToolSchemas(): AgentToolSchema[] {
   return tools.map(({ name, description, parameters }) => ({ type: 'function', name, description, parameters, strict: true }));
+}
+
+export function canRefreshAgentCustomerRead(name: string, input: Record<string, unknown>, customerId: string): boolean {
+  return tools.some(tool => tool.name === name && tool.refreshContext === 'customer') && input.customerId === customerId;
 }
 
 export async function executeAgentToolWithEvidence(name: string, context: AgentToolContext, input: unknown): Promise<{data: unknown; knowledge?: KnowledgeBundle}> {

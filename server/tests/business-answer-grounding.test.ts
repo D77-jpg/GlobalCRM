@@ -6,6 +6,20 @@ import { businessAnswerChecks, businessQueryEvidence } from '../src/services/age
 
 const source = { sourceId: 'crm-record:1', text: '{"company":"Fictional Orchard","quantity":null}' };
 function verifier(checks: Awaited<ReturnType<SemanticVerifier['check']>>): SemanticVerifier { return { model: 'isolated-test', check: async () => checks }; }
+
+test('verification failures expose only fixed diagnostic codes, never provider exception contents', async () => {
+  for (const [code, expected] of [['RATE_LIMITED', 'BUSINESS_CHECK_QUOTA_EXHAUSTED'], ['OPENAI_TIMEOUT', 'BUSINESS_CHECK_TIMEOUT'], ['CONFLICT', 'BUSINESS_CHECK_SOURCE_CHANGED'], ['UNKNOWN_PRIVATE_PROVIDER_CODE', 'BUSINESS_CHECK_FAILED']]) {
+    const result = await verifyBusinessAnswer('公司为Fictional Orchard。', [source], { model: 'isolated-test', check: async () => { throw Object.assign(Error('SYNTHETIC_PRIVATE_EXCEPTION_BODY'), { code }); } });
+    assert.equal(result.complete, false); assert.equal(result.repairable, false); assert.equal(result.failureCode, expected);
+    assert.doesNotMatch(JSON.stringify(result), /SYNTHETIC_PRIVATE_EXCEPTION_BODY|UNKNOWN_PRIVATE_PROVIDER_CODE/);
+  }
+});
+
+test('size, missing checker and invalid source failures remain distinguishable without echoing input', async () => {
+  assert.equal((await verifyBusinessAnswer('资料', [source])).failureCode, 'BUSINESS_CHECKER_UNAVAILABLE');
+  assert.equal((await verifyBusinessAnswer('资料', [{ sourceId: source.sourceId, text: 'x'.repeat(33000) }], verifier([]))).failureCode, 'BUSINESS_EVIDENCE_LIMIT');
+  assert.equal((await verifyBusinessAnswer('资料', [source, source], verifier([]))).failureCode, 'BUSINESS_EVIDENCE_INVALID');
+});
 const quote = { sourceId: source.sourceId, quote: 'Fictional Orchard', start: 12, end: 29 };
 
 test('authorized CRM records support internal answers without published product knowledge or email fallback', async () => {
