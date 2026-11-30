@@ -27,7 +27,11 @@ import {
 import { BODY_AUDIT_FAILURE_CODES } from './knowledge-send-gate';
 import { buildOfferAuthorizationPromptRules, splitLongParagraphsText } from './outreach-quality';
 import type {ProjectApprovedProofBlock} from '../../models/Project';
-export interface CustomerCheckContext {id:string;profile:CustomerFactProfile;websites?:import('./knowledge-types').CustomerWebsiteSnapshot[]}
+export interface CustomerCheckContext {
+ id:string;profile:CustomerFactProfile;websites?:import('./knowledge-types').CustomerWebsiteSnapshot[];
+ /** Current authorized buyer messages; never supplier capability or commercial authorization. */
+ inbound?:{sourceId:string;text:string}[];
+}
 export interface EvidenceQuote {sourceId:string;quote:string;start:number;end:number}
 export interface SemanticCheck {id:string;status:'supported'|'unsupported'|'contradicted'|'unverifiable'|'non_claim';quotes:EvidenceQuote[];reason:string}
 export interface SemanticVerifier {
@@ -284,6 +288,7 @@ export function checkSemanticResults(body:string,bundle:KnowledgeBundle,result:S
  for(const fact of facts){const source=bundle.sources.find(s=>s.sourceId===fact.sourceId)!;evidence.set(fact.id,conditionalSentence(fact.term,source));}
  if(customer)evidence.set('profile:'+customer.id,JSON.stringify(customer.profile));
  for(const site of customer?.websites??[])if(site.sourceId.startsWith('website:'))evidence.set(site.sourceId,site.text);
+ for(const mail of customer?.inbound??[])if(mail.sourceId.startsWith('crm-record:inbound:'))evidence.set(mail.sourceId,mail.text);
  const count=new Map<string,number>();for(const check of result)count.set(check.id,(count.get(check.id)??0)+1);
  return parts.map(part=>{
   const check=result.find(x=>x.id===part.id);const fail=(reason:string,status:ClaimCheck['status']='unsupported'):ClaimCheck=>({...part,status,sourceIds:[],reason});
@@ -302,7 +307,12 @@ export function checkSemanticResults(body:string,bundle:KnowledgeBundle,result:S
   if(quotes.length!==check.quotes.length)return fail('引用片段未能全部精确匹配本次授权证据');
   if(customer&&quotes.some(q=>q.sourceId==='profile:'+customer.id)&&(/\b(?:we|our|us)\b|我们|我方/i.test(part.text)||!(/\b(?:you|your)\b|贵司|贵公司|您/i.test(part.text))))return fail('客户档案只支持客户事实，不能成为我方能力或政策');
   if(quotes.some(q=>q.sourceId.startsWith('website:'))&&(!customerSiteAttribution(part.text,quotes)||supplierVoice(part.text)||policyCritical(part.text)))return fail('官网仅支持明确归属客户的陈述，不能支持我方能力、政策或混合承诺');
-  if(critical(part.text)&&!customerDescription(part.text,quotes,customer)){
+  const buyerAttributed=quotes.some(q=>q.sourceId.startsWith('crm-record:inbound:'))&&
+   /\b(?:you|your)\b|贵司|贵公司|您|买方/i.test(part.text)&&!supplierVoice(part.text)&&
+   /\b(?:request(?:ed)?|asked|specified|mentioned|wrote|require|need|budget|target)\b|要求|提到|预算|目标/i.test(part.text);
+  if(quotes.some(q=>q.sourceId.startsWith('crm-record:inbound:'))&&!buyerAttributed)return fail('来信只支持明确归属买方的诉求，不能成为供应商能力或承诺');
+  if(buyerAttributed&&!transformNumbersMatch(part.text,quotes.filter(q=>q.sourceId.startsWith('crm-record:inbound:')).map(q=>q.quote).join('\n')))return fail('买方诉求的数值、单位或币种与所引原文不一致');
+  if(critical(part.text)&&!buyerAttributed&&!customerDescription(part.text,quotes,customer)){
    // Semantic judgements cannot bypass numeric/unit/scope checks. Retain complete approved cards verbatim.
    const fact=facts.find(f=>normalizeFact(conditionalSentence(f.term,bundle.sources.find(s=>s.sourceId===f.sourceId)!))===normalizeFact(part.text));
    if(!fact||!quotes.some(q=>q.sourceId===fact.id))return fail('关键承诺的数值、单位或完整条件不能被语义相似替代');
@@ -315,6 +325,7 @@ export function evidenceForCheck(bundle:KnowledgeBundle,customer?:CustomerCheckC
  for(const fact of collectConditionalEvidence(bundle).filter(f=>f.status==='applicable'))evidence.push({sourceId:fact.id,text:conditionalSentence(fact.term,bundle.sources.find(s=>s.sourceId===fact.sourceId)!)});
  if(customer)evidence.push({sourceId:'profile:'+customer.id,text:JSON.stringify(customer.profile)});
  for(const site of customer?.websites??[])if(site.sourceId.startsWith('website:'))evidence.push({sourceId:site.sourceId,text:site.text});
+ for(const mail of customer?.inbound??[])if(mail.sourceId.startsWith('crm-record:inbound:'))evidence.push({sourceId:mail.sourceId,text:mail.text});
  return evidence;
 }
 function factRewritePrompt(profile?: ProjectPromptContext, step = 1, previous?: { step: number; subject: string; bodyText: string }[]): string {

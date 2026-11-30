@@ -7,6 +7,10 @@ import { sendSuccess } from '../utils/pagination';
 import { draftInquiryReply, listGlobalSiteInquiries, listInquiryReplyQuotations } from '../services/integration-inquiry.service';
 import { adoptInboundSpecification, getInboundSpecification } from '../services/inbox-specification-job.service';
 import { findInboundSimilarDeals } from '../services/inbound-similar-deals.service';
+import { rateLimit } from 'express-rate-limit';
+import { ApiError } from '../utils/ApiError';
+import { generateInboundReplyStrategies, getInboundReplyStrategies, selectInboundReplyStrategy } from '../services/inbound-reply-strategies.service';
+import { replyStrategyRequest, replyStrategySelection } from '../services/agent/reply-strategy-types';
 
 const query = z.object({
   filter: z.enum(INBOX_FILTERS).default('all'), search: z.string().trim().min(1).max(160).optional(),
@@ -27,6 +31,23 @@ router.get('/', validate({ query }), asyncHandler(async (req, res) => {
   sendSuccess(res, await listInbox(req.user!, query.parse(req.query)));
 }));
 const specificationParams = z.object({ kind: z.enum(['mail', 'channel']), id: inquiryId });
+const replyStrategyLimiter = rateLimit({ windowMs: 60_000, max: 10, standardHeaders: true, legacyHeaders: false,
+  handler: (_req, _res, next) => next(ApiError.tooManyRequests('回复方案请求过于频繁，请稍后再试')) });
+router.post('/reply-strategies/:kind/:id', replyStrategyLimiter, validate({ params: specificationParams, body: replyStrategyRequest }),
+  asyncHandler(async (req, res) => {
+    const { kind, id } = specificationParams.parse(req.params);
+    sendSuccess(res, await generateInboundReplyStrategies(kind, id, req.body, req.user!));
+  }));
+router.get('/reply-strategies/:kind/:id', validate({ params: specificationParams,
+  query: z.object({ requestKey: z.string().trim().min(8).max(128) }).strict() }), asyncHandler(async (req, res) => {
+    const { kind, id } = specificationParams.parse(req.params);
+    sendSuccess(res, await getInboundReplyStrategies(kind, id, String(req.query.requestKey), req.user!));
+  }));
+router.post('/reply-strategies/:kind/:id/:setId/select', replyStrategyLimiter,
+  validate({ params: specificationParams.extend({ setId: inquiryId }), body: replyStrategySelection }), asyncHandler(async (req, res) => {
+    const { kind, id } = specificationParams.parse({ kind: req.params.kind, id: req.params.id });
+    sendSuccess(res, await selectInboundReplyStrategy(kind, id, req.params.setId, req.body, req.user!));
+  }));
 router.post('/specifications/:kind/:id/similar-deals', validate({ params: specificationParams,
   body: z.object({ fingerprint: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
 }), asyncHandler(async (req, res) => {

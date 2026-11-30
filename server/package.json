@@ -37,6 +37,7 @@
     "test:ai-events": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/ai-events.test.ts",
     "test:inbound-specifications": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/inbound-specifications.test.ts",
     "test:similar-deals": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/inbound-similar-deals.test.ts",
+    "test:reply-strategies": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/reply-strategies.test.ts",
     "test:comparison-attachments": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/inbound-comparison-attachments.test.ts",
     "test:controlled-sales": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/controlled-sales-actions.test.ts",
     "test:controlled-chat": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/controlled-chat.test.ts",

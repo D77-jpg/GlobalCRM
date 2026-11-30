@@ -40,7 +40,7 @@ export interface IAgentRun {
   provider: AgentProviderName;
   model: string;
   status: 'running' | 'completed' | 'failed';
-  kind: 'chat' | 'scratchpad' | 'customer_analysis' | 'mail_analysis' | 'evaluation' | 'memory_extraction';
+  kind: 'chat' | 'scratchpad' | 'customer_analysis' | 'mail_analysis' | 'evaluation' | 'memory_extraction' | 'reply_strategies';
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
@@ -146,7 +146,7 @@ const agentRunSchema = new Schema<IAgentRun>(
     provider: { type: String, enum: ['mock', 'openai'], required: true },
     model: { type: String, required: true, maxlength: 100 },
     status: { type: String, enum: ['running', 'completed', 'failed'], required: true },
-    kind: { type: String, enum: ['chat', 'scratchpad', 'customer_analysis', 'mail_analysis', 'evaluation', 'memory_extraction'], required: true, default: 'chat' },
+    kind: { type: String, enum: ['chat', 'scratchpad', 'customer_analysis', 'mail_analysis', 'evaluation', 'memory_extraction', 'reply_strategies'], required: true, default: 'chat' },
     inputTokens: { type: Number, default: 0, min: 0 },
     outputTokens: { type: Number, default: 0, min: 0 },
     totalTokens: { type: Number, default: 0, min: 0 },
