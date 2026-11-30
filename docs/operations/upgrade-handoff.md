@@ -6,7 +6,9 @@
 
 整合入口http://quote.localhost:18108/，rfq-guard1、globalcrm-rfqguard-browser，定位`tmp/upgrade-rehearsal/rfq-concurrency-preview-latest.json`。CUA tab9保留新报价，tab10纯测试输入还原后关闭。18106及其他候选不变；原布局不变，无迁移。旧客户端无条件兼容，旧API回退须暂停编辑/转换并协调全员刷新。
 
-AI提交d84491d私有bundle已恢复核验，回执`code-backups/d84491dd7852-pAeAnx/receipt.json`。本批下一步本地提交、冻结和bundle恢复核验，完成后继续原AI响应、相似成交、三策略、偏好、早会和全局指令；新AI界面先出图。原71分、真实渠道/人工、R8完整长稳及生产暂缓不变，不因长稳尚未满24小时停研发。
+AI提交d84491d私有bundle已恢复核验，回执`code-backups/d84491dd7852-pAeAnx/receipt.json`。核价保护已提交551bfa1；运行镜像3个API文件及242个Web文件冻结回执为rfq-concurrency-frozen.json，私有bundle已恢复核验，回执`code-backups/551bfa135bc4-hHmVYe/receipt.json`。继续原AI响应、相似成交、三策略、偏好、早会和全局指令。原71分、真实渠道/人工、R8完整长稳及生产暂缓不变，不因长稳尚未满24小时停研发。
+
+全局AI两版新效果图已基于原界面给用户：A快捷浮层、B独立业务页签，异步选择待回复，仅此AI界面待确认，不重复询问已认可顶部业务页签。只读预览http://design.localhost:18112/option-a.html及option-b.html，JPG和渲染源码在本地忽略目录command-review-20261130，尚无应用实现；CUA tab11/12保留。Ego截图桌面捕获超时，按限制未循环重试，实际用CUA默认1280窗口修正底部按钮和品牌换行后留图，原应用未改。原R8在18:35为383探测、38/144批已对账，第39批已写，继续进行。
 
 ## 最新：材料范围及多语言件数独立验收
 
