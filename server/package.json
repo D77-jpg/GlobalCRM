@@ -29,6 +29,7 @@
     "test:knowledge": "node --require ./tests/os-user-info.cjs --import tsx --test tests/project-knowledge.test.ts",
     "test:prospecting": "node --require ./tests/os-user-info.cjs --import tsx --test tests/prospecting.test.ts tests/prospecting-profiles.test.ts",
     "test:outreach-automation": "node --require ./tests/os-user-info.cjs --import tsx --test tests/outreach-automation.test.ts",
+    "test:sales-work": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/sales-work.test.ts tests/outreach-daily-roster.test.ts",
     "test:outreach-quality": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/outreach-quality.test.ts",
     "test:outreach-complete": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/outreach-complete.test.ts",
     "test:customs": "node --require ./tests/os-user-info.cjs --import tsx --test tests/customs.test.ts",

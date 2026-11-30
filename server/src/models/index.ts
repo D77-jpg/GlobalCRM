@@ -228,6 +228,7 @@ export type {
 } from './CustomerWorkbenchItem';
 
 export { CustomerRfq } from './CustomerRfq';
+export { SalesWorkTask } from './SalesWorkTask';
 export type { ICustomerRfq, IRfqLine, RfqStatus, CustomerRfqDocument, CustomerRfqModel } from './CustomerRfq';
 
 export { ChannelConfig } from './ChannelConfig';

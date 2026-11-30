@@ -9,7 +9,8 @@
  *   结合当前真实业务数据的智能行动卡 + 待办计数速览 + 底部内联自然语言指令框。
  */
 import * as React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { DailyWorkPage } from './daily-work';
 import {
   Activity,
   ArrowRight,
@@ -461,6 +462,12 @@ function EmbeddedAiDock({
 }
 
 export function DashboardPage(): React.JSX.Element {
+  const [params] = useSearchParams();
+  const role = useAuthStore(state => state.user?.role);
+  return role === 'user' && params.get('view') !== 'overview' ? <DailyWorkPage/> : <OverviewDashboard/>;
+}
+
+function OverviewDashboard(): React.JSX.Element {
   const { t, language } = useI18n();
   usePageTitle(t('dashboard.title'));
   const [range, setRange] = React.useState<'today' | '7d' | '30d' | 'month' | 'all'>('30d');

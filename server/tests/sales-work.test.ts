@@ -1,0 +1,138 @@
+import assert from 'node:assert/strict';
+import { after, before, mock, test } from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { inquiryFixture } from './fixtures/integration-inquiry';
+let f:Awaited<ReturnType<typeof inquiryFixture>>;
+let alice:any,bob:any,config:any,customers:any[];
+let Work:typeof import('../src/models/SalesWorkTask')['SalesWorkTask'];
+let day:string;
+const tomorrow=()=>new Date(Date.parse(day)+86400000).toISOString().slice(0,10);
+async function request(method:string,path:string,body?:unknown,user=alice,pid?:string) {
+  const response=await fetch(f.base+'/api/sales-work'+path,{method,headers:f.headers(f.tokenFor(user),pid??f.project.id),body:body===undefined?undefined:JSON.stringify(body)});
+  return {status:response.status,...await response.json()};
+}
+async function ok(method:string,path:string,body?:unknown,user=alice) {const r=await request(method,path,body,user);assert.equal(r.status,200);return r.data;}
+const list=()=>ok('GET','?view=today');
+before(async()=>{
+  f=await inquiryFixture();
+  Work=(await import('../src/models/SalesWorkTask')).SalesWorkTask;
+  await Work.init();
+  [alice,bob]=await f.asA(()=>f.m.User.create(['alice','bob'].map(name=>({organizationId:f.org._id,username:'fictional-daily-'+name,displayName:name,role:'user',passwordHash:'Fictional only',projectIds:[f.project._id,f.another._id]}))));
+  const {OutreachAutomationConfig:Config,OutreachAutomationEnrollment:Enrollment}=await import('../src/models/OutreachAutomation');
+  const {AgentTask}=await import('../src/models/AgentTask');
+  await Promise.all([Config.init(),Enrollment.init(),AgentTask.init()]);
+  config=await f.asA(()=>Config.create({projectId:f.project._id,userId:alice._id,actorRole:'user',enabled:false,dailyLimit:15,timezone:'Asia/Shanghai'}));
+  day=(await import('../src/services/outreach-timezone')).dayIn(config.timezone);
+  customers=await f.asA(()=>f.m.Customer.create(Array.from({length:16},(_,i)=>({projectId:f.project._id,ownerId:alice._id,name:'Fictional daily customer '+i,company:'Fictional company '+i,source:'manual',status:'pending'}))));
+  await f.asA(async()=>{
+    for(const customer of customers.slice(0,15)) {
+      const task=await AgentTask.create({projectId:f.project._id,userId:alice._id,sessionId:new f.db.Types.ObjectId(),actorRole:'user',requestKey:randomUUID(),goal:'Fictional automatic research',customerId:customer._id,status:'queued'});
+      await Enrollment.create({projectId:f.project._id,campaignId:config._id,userId:alice._id,customerId:customer._id,status:'active',nextRunAt:new Date(),taskIds:[task._id]});
+    }
+  });
+});
+after(async()=>{await f?.cleanup();});
+
+test('same fifteen automatic customers, additive frozen HTTP shape, no extra selections or campaign changes',async()=>{
+  const outcomes=await Promise.all(Array.from({length:4},()=>ok('POST','/prepare',{})));
+  assert.equal(outcomes.reduce((n,r)=>n+r.prepared,0),15);
+  const data=await list();assert.equal(data.total,15);assert.equal(data.target,15);
+  assert.deepEqual(new Set(data.items.map((r:any)=>r.customerId)),new Set(customers.slice(0,15).map(c=>c.id)));
+  const snapshot=JSON.parse(readFileSync(new URL('./snapshots/sales-work-v1.json',import.meta.url),'utf8'));
+  assert.deepEqual(Object.keys(data).sort(),snapshot.list);assert.deepEqual(Object.keys(data.stats).sort(),snapshot.stats);
+  const detail=await ok('GET','/'+data.items[0].id);assert.deepEqual(Object.keys(detail).sort(),snapshot.detail);
+  const oldUpdated=detail.task.updatedAt;
+  assert.equal((await ok('POST','/prepare',{})).prepared,0);
+  assert.equal((await ok('GET','/'+detail.task.id)).task.updatedAt,oldUpdated);
+  const actual=await f.asA(()=>(f.m as any).OutreachAutomationConfig.findById(config._id).lean());
+  assert.equal(actual.enabled,false);assert.equal(actual.dailyLimit,15);assert.equal(actual.version,0);
+  assert.equal(await f.asA(()=>f.m.DevelopmentLetter.countDocuments({projectId:f.project._id})),0);
+});
+
+test('failed automatic customer stays in both lists; manual research remains available and no replacement is added',async()=>{
+  const {OutreachAutomationEnrollment:Enrollment,OutreachAutomationDay:Day}=await import('../src/models/OutreachAutomation');
+  const target=(await list()).items[14];
+  await f.asA(()=>Enrollment.updateOne({campaignId:config._id,customerId:target.customerId},{$set:{status:'failed',lastError:'Fictional terminal draft failure'}}));
+  assert.equal((await ok('POST','/prepare',{})).prepared,0);
+  const items=(await list()).items;assert.equal(items.length,15);assert.equal(items.find((i:any)=>i.id===target.id).reviewRequired,true);
+  assert.equal((await ok('GET','/'+target.id)).task.reviewRequired,true);
+  assert.equal((await ok('PATCH','/'+target.id,{expectedVersion:0,requestKey:randomUUID(),action:'save',note:'Fictional manual research continues despite the automatic failure.'})).task.status,'in_progress');
+  const bucket=await f.asA(()=>Day.findOne({campaignId:config._id}).lean());assert.equal(bucket!.enrollmentIds.length,15);assert.equal(bucket!.reviewEnrollmentIds.length,1);
+});
+
+test('save real research without simulating a contact; concurrent edits and repeat keys are protected',async()=>{
+  const task=(await list()).items[0];
+  const attempts=await Promise.all([request('PATCH','/'+task.id,{expectedVersion:0,requestKey:randomUUID(),action:'save',note:'Fictional research: checked the public product range.',checks:['profile']}),
+    request('PATCH','/'+task.id,{expectedVersion:0,requestKey:randomUUID(),action:'save',note:'A competing edit.',checks:['fit']})]);
+  assert.deepEqual(attempts.map(r=>r.status).sort(),[200,409]);
+  const detail=await ok('GET','/'+task.id);assert.equal(detail.task.version,1);assert.equal(detail.task.status,'in_progress');
+  const c=await f.asA(()=>f.m.Customer.findById(task.customerId));assert.equal(c!.status,'pending');assert.equal(c!.lastContactAt,undefined);
+  assert.equal(await f.asA(()=>f.m.FollowUp.countDocuments({customerId:task.customerId})),0);
+  const invalid=await request('PATCH','/'+task.id,{expectedVersion:1,requestKey:randomUUID(),action:'complete',note:'  '});assert.equal(invalid.status,400);
+  const payload={expectedVersion:1,requestKey:randomUUID(),action:'complete',note:'Fictional actual research outcome with a documented next step.',nextAction:'Verify the public buyer contact',nextDay:tomorrow(),checks:['profile','fit']};
+  const completed=await ok('PATCH','/'+task.id,payload);assert.equal(completed.task.status,'completed');
+  assert.deepEqual(Object.keys(completed).sort(),['idempotent','task']);
+  const repeat=await ok('PATCH','/'+task.id,payload);assert.equal(repeat.idempotent,true);
+  assert.equal((await request('PATCH','/'+task.id,{...payload,note:'Different content under the old key'})).status,409);
+  assert.equal(await f.asA(()=>Work.countDocuments({sourceTaskId:task.id})),1);
+  assert.equal((await list()).stats.total,15);
+});
+
+test('next-step creation failure rolls back task completion and preserves all notes',async()=>{
+  const task=(await list()).items[1];
+  const original=await ok('GET','/'+task.id);
+  const stub=mock.method(Work,'create',async()=>{throw Error('Fictional forced next-step failure');});
+  try {assert.equal((await request('PATCH','/'+task.id,{expectedVersion:0,requestKey:randomUUID(),action:'complete',note:'Fictional checked outcome',nextAction:'Continue research',nextDay:tomorrow()})).status,500);}
+  finally{stub.mock.restore();}
+  const actual=await ok('GET','/'+task.id);
+  assert.equal(actual.task.version,original.task.version);assert.equal(actual.task.status,original.task.status);assert.equal(actual.task.history.length,original.task.history.length);
+  assert.equal(await f.asA(()=>Work.countDocuments({sourceTaskId:task.id})),0);
+});
+
+test('deferral retains history and repeated synchronization cannot recreate today’s task',async()=>{
+  const task=(await list()).items[2];
+  assert.equal((await request('PATCH','/'+task.id,{expectedVersion:0,requestKey:randomUUID(),action:'defer',note:'',nextDay:tomorrow()})).status,400);
+  await ok('PATCH','/'+task.id,{expectedVersion:0,requestKey:randomUUID(),action:'defer',note:'Fictional: product information needs checking first.',nextDay:tomorrow()});
+  await ok('POST','/prepare',{});
+  const actual=await ok('GET','/'+task.id);assert.equal(actual.task.plannedDay,tomorrow());assert.equal(actual.task.history.at(-1).action,'defer');
+  assert.equal(actual.task.originDay,day);
+  assert.equal((await list()).total,15,'deferring does not remove a customer from the original fifteen');
+  assert((await ok('GET','?day='+tomorrow())).items.some((r:any)=>r.id===task.id));
+  assert.equal(await f.asA(()=>Work.countDocuments({customerId:task.customerId,sourceKind:'automation'})),1);
+  const stats=(await list()).stats;assert.equal(stats.total,stats.pending+stats.inProgress+stats.completed);
+});
+
+test('user/project/tenant/service/read-only boundaries and owner handoff are enforced on every read/write',async()=>{
+  const task=(await list()).items[3];
+  assert.equal((await request('GET','/'+task.id,undefined,bob)).status,404);
+  assert.equal((await request('GET','/'+task.id,undefined,alice,f.another.id)).status,404);
+  assert.equal((await request('GET','/'+task.id,undefined,f.outsider,f.other.id)).status,404);
+  assert.equal((await request('POST','/prepare',{},f.viewer)).status,403);
+  const credential=await fetch(f.base+'/api/sales-work',{headers:f.headers()});assert.equal(credential.status,401);
+  assert.equal((await ok('GET','?view=today',undefined,bob)).total,0);
+  await f.asA(()=>f.m.Customer.updateOne({_id:task.customerId},{$set:{ownerId:bob._id}}));
+  assert.equal((await request('GET','/'+task.id)).status,404);
+  assert.equal((await request('PATCH','/'+task.id,{expectedVersion:0,requestKey:randomUUID(),action:'save',note:'Stale owner attempt'})).status,404);
+  assert(!(await list()).items.some((r:any)=>r.id===task.id));
+  assert.equal(await f.asA(()=>Work.countDocuments({_id:task.id})),1);
+});
+
+test('strict dates, result bounds and source identifiers cannot be bypassed',async()=>{
+  const task=(await list()).items.find((t:any)=>t.status==='pending');
+  assert.equal((await request('GET','?day=2026-02-30')).status,422);
+  assert.equal((await request('POST','/prepare',{day:tomorrow()})).status,400);
+  assert.equal((await request('POST','/prepare',{dailyLimit:99})).status,422);
+  assert.equal((await request('PATCH','/'+task.id,{expectedVersion:0,requestKey:randomUUID(),action:'save',note:'x'.repeat(5001)})).status,422);
+  assert.equal((await request('PATCH','/'+task.id,{expectedVersion:0,requestKey:randomUUID(),action:'save',checks:['fit','fit']})).status,422);
+  assert.equal((await request('PATCH','/'+task.id,{expectedVersion:0,requestKey:randomUUID(),action:'complete',note:'Fictional outcome',nextAction:'Future check',nextDay:day})).status,400);
+});
+
+test('simultaneous retries of one completion create exactly one next task and report the replay accurately',async()=>{
+  const task=(await list()).items.find((t:any)=>t.status==='pending'&&t.version===0);
+  const payload={expectedVersion:0,requestKey:randomUUID(),action:'complete',note:'Fictional verified research outcome.',nextAction:'Verify product fit',nextDay:tomorrow()};
+  const rows=await Promise.all(Array.from({length:3},()=>ok('PATCH','/'+task.id,payload)));
+  assert.equal(rows.filter(r=>!r.idempotent).length,1);
+  assert.equal(await f.asA(()=>Work.countDocuments({sourceTaskId:task.id})),1);
+  assert.equal((await ok('GET','/'+task.id)).task.history.filter((h:any)=>h.action==='complete').length,1);
+});

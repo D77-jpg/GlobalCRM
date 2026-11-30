@@ -66,6 +66,7 @@ import platformRoutes from './platform.routes';
 import publicRoutes from './public.routes';
 import customsRoutes from './customs.routes';
 import workbenchRoutes from './workbench.routes';
+import salesWorkRoutes from './sales-work.routes';
 import { channelsRoutes, channelsWebhookRoutes } from './channels.routes';
 
 const router = Router();
@@ -151,6 +152,7 @@ router.use('/customs', requireAuth, requireProject, customsRoutes);
 router.use('/templates', requireAuth, requireProject, templateRoutes);
 router.use('/scratchpad', requireAuth, requireProject, scratchpadRoutes);
 router.use('/workbench', requireAuth, requireProject, workbenchRoutes);
+router.use('/sales-work', requireAuth, requireProject, salesWorkRoutes);
 router.use('/channels', requireAuth, requireProject, channelsRoutes);
 router.use('/agent', requireAuth, requireProject, agentRoutes);
 router.use('/knowledge-index', requireAuth, requireProject, knowledgeIndexRoutes);

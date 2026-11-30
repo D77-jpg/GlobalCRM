@@ -1,0 +1,63 @@
+openapi: 3.1.0
+info: {title: CRM personal daily sales work (internal user API), version: 1.0.0}
+servers: [{url: /api}]
+security: [{crmSession: []}]
+# Additive internal API. Existing user authentication, project and CSRF rules apply.
+# No integration credential access. GlobalSite integration v1 remains unchanged.
+paths:
+  /sales-work:
+    get:
+      summary: Current salesperson's manual work for the same daily automatic-outreach customers
+      description: Day and timezone follow the campaign. Automatic and manual outreach share one atomically frozen daily roster, up to the existing quota (pilot safety cap retained). Failures remain for review and never recruit a replacement that day; the next day reconsiders them subject to existing safety checks. reviewRequired is derived from the task's original roster. Stats are independent of search/pagination. Deferral preserves originDay and also appears on plannedDay. Total equals pending + inProgress + completed; overdue is separate.
+      parameters:
+        - {in: query, name: day, schema: {$ref: '#/components/schemas/Day'}}
+        - {in: query, name: view, schema: {enum: [today, overdue, completed, history]}}
+        - {in: query, name: search, schema: {type: string, maxLength: 120}}
+        - {in: query, name: page, schema: {type: integer, minimum: 1}}
+      responses:
+        '200': {description: Envelope data includes day, timezone, target, items, total, page, limit, stats}
+  /sales-work/prepare:
+    post:
+      summary: Freeze or reuse the automatic campaign's daily roster and synchronize manual work
+      description: The same daily roster is used by the automatic worker. Freeze existing enrollments once per campaign and business day; never select a second customer pool, replace failed entries, enable campaigns, create AI tasks or send mail. Preserve already-sent facts and reject ambiguous over-quota legacy work. No candidates means waiting, not fabricated customers. Deduplicate tasks by campaign, day and customer. Only the current business day may be prepared.
+      requestBody:
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false, properties: {day: {$ref: '#/components/schemas/Day'}}}
+      responses:
+        '200': {description: Prepared count, current campaign day and timezone}
+  /sales-work/{id}:
+    get:
+      summary: Task, current authorized customer details, safe automation metadata and task history
+      parameters: [{in: path, name: id, required: true, schema: {type: string}}]
+      responses:
+        '200': {description: Task detail; no private mail bodies, credentials or sensitive pricing}
+        '404': {description: Missing or outside current organization/project/customer scope}
+    patch:
+      summary: Start, save research, complete or defer with version and request-key protection
+      parameters: [{in: path, name: id, required: true, schema: {type: string}}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [expectedVersion, requestKey, action]
+              properties:
+                expectedVersion: {type: integer, minimum: 0}
+                requestKey: {type: string, format: uuid}
+                action: {enum: [start, save, complete, defer]}
+                note: {type: string, maxLength: 5000}
+                checks: {type: array, uniqueItems: true, maxItems: 4, items: {enum: [profile, signals, fit, approach]}}
+                nextAction: {type: string, maxLength: 1000}
+                nextDay: {oneOf: [{$ref: '#/components/schemas/Day'}, {type: 'null'}]}
+                analysisId: {type: string, pattern: '^[a-fA-F0-9]{24}$'}
+      responses:
+        '200': {description: Updated task. Complete requires a nonblank result. Defer requires a reason and a future day. Complete plus dated next step is one transaction; no communication timestamps/customer stages are changed.}
+        '409': {description: Stale version, changed owner, closed task or reused request key}
+components:
+  securitySchemes:
+    crmSession: {type: apiKey, in: cookie, name: cdlm_access}
+  schemas:
+    Day: {type: string, pattern: '^\d{4}-\d{2}-\d{2}$'}

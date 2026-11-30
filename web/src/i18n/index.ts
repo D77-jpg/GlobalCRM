@@ -11,6 +11,7 @@ import { tradeZh, tradeEn } from './trade';
 import { samplesZh, samplesEn } from './samples';
 import { fulfillmentZh, fulfillmentEn } from './fulfillment';
 import { shippingZh, shippingEn } from './shipping';
+import { salesWorkZh, salesWorkEn } from './sales-work';
 /**
  * Lightweight i18n for the CRM shell.
  *
@@ -67,6 +68,7 @@ const zh = {
   ...accountDealsZh,
   ...salesZh,
   ...inboxZh,
+  ...salesWorkZh,
   ...dealRadarZh,
   ...tradeZh,
   ...samplesZh,
@@ -441,6 +443,7 @@ const en: Record<TranslationKey, string> = {
   ...accountDealsEn,
   ...salesEn,
   ...inboxEn,
+  ...salesWorkEn,
   ...dealRadarEn,
   ...tradeEn,
   ...samplesEn,

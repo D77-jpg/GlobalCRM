@@ -161,6 +161,11 @@ const daySchema = new Schema(
     campaignId: { type: Schema.Types.ObjectId, ref: 'OutreachAutomationConfig', required: true, index: true },
     day: { type: String, required: true },
     sent: { type: Number, default: 0, min: 0 },
+    /** Shared daily cohort. Once locked, failures never recruit another customer that day. */
+    rosterLockedAt: Date,
+    rosterLimit: {type:Number,min:1,max:20},
+    enrollmentIds: [{type:Schema.Types.ObjectId,ref:'OutreachAutomationEnrollment'}],
+    reviewEnrollmentIds: [{type:Schema.Types.ObjectId,ref:'OutreachAutomationEnrollment'}],
   },
   { timestamps: true, versionKey: false },
 );

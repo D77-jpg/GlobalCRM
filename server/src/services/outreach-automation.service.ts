@@ -51,6 +51,9 @@ import {
 import { resolveProjectSalesProfile, type OutreachStep } from './project-profile';
 import { dayIn, formatLocalWindowLabel, isWithinSendWindow, nextSendWindow } from './outreach-timezone';
 import { campaignPacingReady, nextRandomizedPacingMs } from './outreach-cadence';
+import { allowedOutreachDayIds, lockOutreachDay, outreachDayLimit, refreshOutreachDayReview } from './outreach-daily-roster';
+import { CIRCUIT_REJECT_CODES, isCircuitRejectError } from './outreach-task-errors';
+export { CIRCUIT_REJECT_CODES, isCircuitRejectError } from './outreach-task-errors';
 import { ensureEnrollment } from './outreach-enrollment';
 import {
   buildDraftAuditDetail, classifySendGateDetail, inferDraftAuditFailure, inspectOutreachDraftAudit,
@@ -89,14 +92,6 @@ const TASK_STEP_LABELS: Record<string, string> = {
   verify_draft: '核对草稿归属',
   ...workflowLabels,
 };
-
-export const CIRCUIT_REJECT_CODES = new Set(['OPENAI_CIRCUIT_OPEN', 'OPENAI_CAPACITY']);
-
-export function isCircuitRejectError(error?: { code?: string; message?: string } | null): boolean {
-  if (!error) return false;
-  if (error.code && CIRCUIT_REJECT_CODES.has(String(error.code))) return true;
-  return /熔断|OPENAI_CIRCUIT_OPEN|OPENAI_CAPACITY|并发队列已满/i.test(String(error.message ?? ''));
-}
 
 export function isCircuitFailedEnrollmentReason(lastError?: string | null): boolean {
   if (!lastError) return false;
@@ -642,12 +637,14 @@ export async function reconcileOutreachEnrollmentsForCampaign(
     };
   }
 
+  const permittedToday = await allowedOutreachDayIds(config, now);
   const candidateRows = await OutreachAutomationEnrollment.find({
     projectId: config.projectId,
     userId: config.userId,
     campaignId: config._id,
     status: batch ? 'paused' : { $in: ['paused', 'failed', 'active'] },
     ...(batch?.enrollmentIds ? { _id: { $in: batch.enrollmentIds.map((id) => new Types.ObjectId(id)) } } : {}),
+    ...(permittedToday ? { $and: [{_id:{$in:permittedToday}}] } : {}),
     ...(batch?.continuationOnly ? { 'recoveryContinuation.configVersion': config.version }
       : !batch ? { 'recoveryContinuation.configVersion': { $ne: config.version } } : {}),
   }).sort(batch?.continuationOnly ? { 'recoveryContinuation.requestedAt': 1, _id: 1 } : { _id: 1 })
@@ -1064,9 +1061,11 @@ export async function checkAndResumeOutreach(
 /** Drain only rows that an explicit check deferred; do not adopt historical pauses. */
 export async function drainOutreachRecoveryContinuation(
   config: InstanceType<typeof OutreachAutomationConfig>, actor: AuthUser, now = new Date(),
+  allowedEnrollmentIds?:Types.ObjectId[],
 ) {
   if (!config.enabled) return;
-  const scope = { projectId: config.projectId, userId: config.userId, campaignId: config._id };
+  const scope = { projectId: config.projectId, userId: config.userId, campaignId: config._id,
+    ...(allowedEnrollmentIds?{_id:{$in:allowedEnrollmentIds}}:{}) };
   if (!await OutreachAutomationEnrollment.exists({ ...scope, recoveryContinuation: { $exists: true } })) return;
   const leaseToken = await acquireRecoveryBatchLease(config);
   if (!leaseToken) return;
@@ -1075,7 +1074,7 @@ export async function drainOutreachRecoveryContinuation(
       { 'recoveryContinuation.configVersion': { $ne: config.version } },
       { status: { $ne: 'paused' } }, { pauseOrigin: 'manual' },
     ] }, { $unset: { recoveryContinuation: 1 } }, { timestamps: false });
-    return await reconcileOutreachEnrollmentsForCampaign(config, actor, now, { continuationOnly: true, leaseToken });
+    return await reconcileOutreachEnrollmentsForCampaign(config, actor, now, { continuationOnly: true, leaseToken,enrollmentIds:allowedEnrollmentIds?.map(String) });
   } finally {
     await releaseRecoveryBatchLease(config, leaseToken);
   }
@@ -1126,6 +1125,10 @@ async function recoverConfirmedUndeliveredLetter(
     _id: letter.automationEnrollmentId, projectId: config.projectId, userId: config.userId, campaignId: config._id,
   });
   if (!enrollment) return { recovered: false, reason: '这封邮件不在自动开发队列中' };
+  const permittedToday = await allowedOutreachDayIds(config, now);
+  if (permittedToday && !permittedToday.some(id=>String(id)===String(enrollment._id))) {
+    return { recovered: false, reason: '此客户今天不在可自动处理的固定名单内，失败记录保留复核，次日重新检查' };
+  }
   const customer = await Customer.findOne({ _id: letter.customerId, projectId: config.projectId, ownerId: config.userId })
     .select('outreachStep letterCount status email outreachRepliedAt outreachAbandonedAt outreachLastAt createdAt').lean();
   if (!customer || !customer.email) return { recovered: false, reason: '客户已删除或缺少邮箱' };
@@ -1182,12 +1185,14 @@ async function recoverConfirmedUndeliveredLetter(
 export async function recoverConfirmedUndeliveredOutreach(
   config: InstanceType<typeof OutreachAutomationConfig>,
   now = new Date(),
+  allowedEnrollmentIds?:Types.ObjectId[],
 ): Promise<number> {
   if (!config.enabled) return 0;
   const letters = await DevelopmentLetter.find({
     projectId: config.projectId, automationCampaignId: config._id,
     status: 'failed', needsReview: false, error: CONFIRMED_UNDELIVERED_LETTER_ERROR,
     outreachStep: { $in: [1, 2, 3] },
+    ...(allowedEnrollmentIds?{automationEnrollmentId:{$in:allowedEnrollmentIds}}:{}),
   }).sort({ updatedAt: 1 }).limit(10);
   let recovered = 0;
   for (const letter of letters) {
@@ -3777,7 +3782,7 @@ async function hasActiveTask(
 }
 
 function effectiveDailyLimit(config: InstanceType<typeof OutreachAutomationConfig>): number {
-  return config.rolloutMode === 'pilot' ? Math.min(5, config.dailyLimit) : config.dailyLimit;
+  return outreachDayLimit(config);
 }
 
 async function processEnrollment(
@@ -3788,6 +3793,9 @@ async function processEnrollment(
   allowSend: boolean,
   pacingReady = true,
 ): Promise<{ sent: boolean; queued?: boolean }> {
+  // A model task can fail while another row is being processed. Recheck the durable hold before doing more work.
+  const permittedToday = await allowedOutreachDayIds(config, now);
+  if (permittedToday && !permittedToday.some(id=>String(id)===String(enrollment._id))) return { sent:false };
   const customer = await Customer.findOne({
     _id: enrollment.customerId,
     projectId: config.projectId,
@@ -3928,7 +3936,7 @@ async function processEnrollment(
       await markEnrollment(
         enrollment._id,
         {
-          status: attempts >= 3 ? 'failed' : 'active',
+          status: !isCircuitRejectError(error as {code?:string;message?:string}) || attempts >= 3 ? 'failed' : 'active',
           lastError: message,
           nextRunAt: new Date(now.getTime() + (attempts >= 3 ? DAY_MS : 5 * 60_000)),
         },
@@ -4198,10 +4206,14 @@ export async function tickOutreachAutomation(now = new Date()): Promise<void> {
         return;
       }
 
-      // Honor durable explicit selections before generating more ordinary drafts.
-      await drainOutreachRecoveryContinuation(config, actor, now).catch(() => undefined);
+      const roster = await lockOutreachDay(config, now);
+      if (!roster) return;
+      const held = new Set(roster.reviewEnrollmentIds.map(String));
+      const allowed = roster.enrollmentIds.filter(id=>!held.has(String(id)));
+      // Recovery and ordinary work use the same frozen cohort. Failed entries wait for the next day.
+      await drainOutreachRecoveryContinuation(config, actor, now, allowed).catch(() => undefined);
       // Admin-confirmed "未投递" letters re-enter the safe flow without another click.
-      await recoverConfirmedUndeliveredOutreach(config, now).catch(() => undefined);
+      await recoverConfirmedUndeliveredOutreach(config, now, allowed).catch(() => undefined);
       // Safe sweep for previously system-paused / transient-cancelled records so existing records recover cleanly
       await reconcileOutreachEnrollmentsForCampaign(config, actor, now).catch(() => undefined);
 
@@ -4221,6 +4233,7 @@ export async function tickOutreachAutomation(now = new Date()): Promise<void> {
       }
       const rows = await OutreachAutomationEnrollment.find({
         campaignId: config._id,
+        _id:{$in:allowed},
         status: 'active',
         nextRunAt: { $lte: now },
       }).sort({ nextRunAt: 1 }).limit(20);
@@ -4229,6 +4242,7 @@ export async function tickOutreachAutomation(now = new Date()): Promise<void> {
         const result = await processEnrollment(config, row, actor, now, allowSend, pacingReady);
         if (result.sent) break;
       }
+      await refreshOutreachDayReview(config, now);
       };
       if (actor.organizationId) await runWithTenant({ organizationId: actor.organizationId, source: 'outreach-worker' }, processCampaign);
       else await processCampaign();
