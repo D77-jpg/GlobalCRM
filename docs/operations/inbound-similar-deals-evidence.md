@@ -38,7 +38,7 @@
 
 ## 7. 代码及私有备份
 
-应用提交、运行镜像、文件摘要及私有bundle以实际冻结清单与交接为准；提交后通过既有rehearsal-code-backup脚本在本地独立裸仓恢复并fsck核对。未用文档提交冒充运行制品更新。
+应用提交9e3f8a4cd74b106510821e33a8ff7e0920096021，镜像ID sha256:1578f20ce91939c6ea237addd4da9603da86da28bceffd351955a3838d13596c。运行API构建目录886个文件、Web242个文件与构建快照逐一核对；本地similar-deals-frozen.json保留全部摘要，API树摘要68e4a070b5c7a3ef74fc326d5c367284f2a76d3f7be24422dce47efc9fc5087e。私有bundle已在独立裸仓恢复/fsck核对，回执code-backups/9e3f8a4cd74b-BsHp1n/receipt.json。后续文档提交不代表运行制品改变。
 
 ## 8. 仍未完成
 
