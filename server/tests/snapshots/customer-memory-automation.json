@@ -1,0 +1,4 @@
+{
+  "settingsKeys": ["available", "effectiveEnabled", "enabled", "lastErrorCode", "version"],
+  "jobKeys": ["attempts", "candidateCount", "candidates", "createdAt", "customerId", "errorCode", "id", "issues", "nextAttemptAt", "source", "status", "updatedAt", "version"]
+}

@@ -22,6 +22,7 @@ import { inboundSpecificationMigration } from './031-inbound-specification';
 import { controlledSalesActionsMigration } from './032-controlled-sales-actions';
 import { dealRadarMigration } from './033-deal-radar';
 import { salesWorkMigration } from './034-sales-work';
+import { customerMemoryAutomationMigration } from './035-customer-memory-automation';
 import {globalSiteWebhookMigration} from './010-globalsite-webhooks';
 import {globalSiteInquiryMigration} from './009-globalsite-inquiries';
 import { defaultOrganizationMigration } from './001-default-organization';
@@ -70,4 +71,5 @@ export const migrations: Migration[] = [
   controlledSalesActionsMigration,
   dealRadarMigration,
   salesWorkMigration,
+  customerMemoryAutomationMigration,
 ];

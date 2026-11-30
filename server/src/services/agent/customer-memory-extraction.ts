@@ -33,7 +33,7 @@ const instructions = [
   'Return an empty candidates array when no explicit preference is supported. Return only the specified JSON schema.',
 ].join('\n');
 
-async function currentActor(actor: AuthUser): Promise<AuthUser> {
+export async function currentMemoryActor(actor: AuthUser): Promise<AuthUser> {
   if (!actor.organizationId) throw ApiError.notFound();
   const projectId = requireProjectId(actor);
   const [user, project, organization] = await Promise.all([
@@ -50,11 +50,14 @@ async function currentActor(actor: AuthUser): Promise<AuthUser> {
 /** Analysis never approves or persists buyer preferences. The existing proposal
  * and approval services perform the write with the selected current source. */
 export async function extractCustomerMemory(customerId: string, input: z.infer<typeof extractCustomerMemoryInput>,
-  actor: AuthUser, injectedProvider?: AgentProvider) {
+  actor: AuthUser, injectedProvider?: AgentProvider,
+  control?: { workflowId: string; check: () => Promise<void>; onModelStart: (runId: string) => Promise<void>;
+    onModelSettled: () => Promise<void> }) {
   if (!env.AI_MEMORY_EXTRACTION_ENABLED) throw new ApiError(503, '客户偏好自动整理尚未启用', 'INTERNAL_ERROR', [{ field: 'agent', message: 'MEMORY_EXTRACTION_DISABLED' }]);
   input = extractCustomerMemoryInput.parse(input);
   if (new Set(input.sources.map(ref => `${ref.kind}:${ref.id.toLowerCase()}`)).size !== input.sources.length) throw ApiError.badRequest('来源不能重复');
-  let current = await currentActor(actor);
+  await control?.check();
+  let current = await currentMemoryActor(actor);
   const sources = await Promise.all(input.sources.map(ref => readCustomerMemorySource(customerId, ref.kind, ref.id, current)));
   const payload = sources.map((source, sourceIndex) => ({ source: sourceIndex, kind: source.kind, title: source.title, context: source.context,
     passages: [...sentenceSegmenter.segment(source.text)].map(({ segment }, passage) => ({ passage, text: segment })) }));
@@ -70,8 +73,11 @@ export async function extractCustomerMemory(customerId: string, input: z.infer<t
   try {
     reservation = await reserveAgentQuota(current, inputCharacters);
     run = await AgentRun.create({ projectId: requireProjectId(current), userId: current.id,
+      ...(control ? { workflowId: control.workflowId } : {}),
       provider: provider.name, model: provider.model, kind: 'memory_extraction', status: 'running', inputCharacters,
       inputTruncated: false, promptInjectionDetected: containsPromptInjection(serialized) });
+    await control?.check();
+    if (control) await control.onModelStart(run.id);
     const turn = await provider.createTurn({ instructions, input: [{ role: 'user', content: serialized }],
       context: { type: 'customer', resourceId: customerId }, tools: [], userPrompt: '提炼有原文依据的长期买家偏好，供人工审核',
       safetyIdentifier: agentSafetyIdentifier(current), reasoningEffort: 'low',
@@ -79,9 +85,11 @@ export async function extractCustomerMemory(customerId: string, input: z.infer<t
     usage = turn.usage;
     const charged = reservation; reservation = undefined;
     await settleAgentQuota(charged, usage);
+    await control?.onModelSettled();
     if (turn.toolCalls.length) throw new Error('Unexpected memory extraction tools');
     const parsed = outputSchema.parse(JSON.parse(turn.text.trim()));
-    current = await currentActor(actor);
+    await control?.check();
+    current = await currentMemoryActor(actor);
     for (const source of sources) {
       const fresh = await readCustomerMemorySource(customerId, source.kind, source.id, current);
       if (fresh.fingerprint !== source.fingerprint) throw ApiError.conflict('整理期间来源已变化，请重新核对');

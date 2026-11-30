@@ -13,6 +13,7 @@ import { semanticPool } from '../services/knowledge/embedding';
 import { startKnowledgeDocumentWorker, stopKnowledgeDocumentWorker } from '../services/knowledge/document.service';
 import { startKnowledgeIndexWorker, stopKnowledgeIndexWorker } from '../services/knowledge/index.service';
 import { startAgentTaskWorker, stopAgentTaskWorker } from '../services/agent/task.service';
+import { startCustomerMemoryAutomationWorker, stopCustomerMemoryAutomationWorker } from '../services/agent/customer-memory-automation-worker';
 import { startProspectingScheduler, stopProspectingScheduler } from '../services/prospecting/scheduler';
 import { startOutreachAutomationWorker, stopOutreachAutomationWorker } from '../services/outreach-automation.service';
 import { startOutreachFollowUpWorker, stopOutreachFollowUpWorker } from '../services/outreach-followup.service';
@@ -79,6 +80,7 @@ export function startBackgroundJobs(): void {
     startOutreachFollowUpWorker();
     startOutreachAutomationWorker();
     startAgentTaskWorker();
+    startCustomerMemoryAutomationWorker();
     startWebsiteResearchWorker();
     startInquiryAttachmentWorker();
     startWebhookWorker();
@@ -97,6 +99,7 @@ export function stopBackgroundJobs(): void {
   stopOutreachFollowUpWorker();
   stopOutreachAutomationWorker();
   stopAgentTaskWorker();
+  stopCustomerMemoryAutomationWorker();
   stopWebsiteResearchWorker();
   stopInquiryAttachmentWorker();
   stopWebhookWorker();

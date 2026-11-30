@@ -120,7 +120,9 @@ jobs:
       - name: Request correlation and log privacy regression
         run: npm run test:observability
       - name: Buyer preference source permissions, extraction and approval
-        run: node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/customer-memory-extraction.test.ts
+        run: |
+          npm run test:memory-automation
+          npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/customer-memory-automation.test.ts
       - name: TypeScript typecheck
         run: npm run typecheck
       - name: Production build（服务端）
