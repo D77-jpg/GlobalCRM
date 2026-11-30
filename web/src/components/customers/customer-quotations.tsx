@@ -37,6 +37,7 @@ export function CustomerQuotations({ customerId, onCustomerChanged }: CustomerQu
   const fetchQuotations = useQuotationStore((state) => state.fetchQuotations);
   const deleteQuotation = useQuotationStore((state) => state.deleteQuotation);
   const reset = useQuotationStore((state) => state.reset);
+  const fetchTimeline = useFollowUpStore(state => state.fetchTimeline);
 
   const [formOpen, setFormOpen] = React.useState(false);
   const [checkOpen, setCheckOpen] = React.useState(false);
@@ -56,8 +57,8 @@ export function CustomerQuotations({ customerId, onCustomerChanged }: CustomerQu
   // 报价事件会汇入客户动态时间线；写操作后刷新时间线（复用 followup.store，CustomerActivity 会响应式更新）
   const handleChanged = React.useCallback(() => {
     onCustomerChanged?.();
-    void useFollowUpStore.getState().fetchTimeline(customerId);
-  }, [onCustomerChanged, customerId]);
+    void fetchTimeline(customerId);
+  }, [onCustomerChanged, customerId, fetchTimeline]);
 
   const openCreate = React.useCallback(() => {
     setFormTarget(null);

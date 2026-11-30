@@ -8,6 +8,7 @@
  * - 报价编号留空则由后端按 QT-YYYYMMDD-NNN 生成；重复时后端返回 409，这里做字段级提示
  */
 import * as React from 'react';
+import { useWorkspaceDirty } from '@/components/workspace/workspace-context';
 import { useForm, useFieldArray, useWatch, type Control } from 'react-hook-form';
 import { formResolver } from '@/lib/form-resolver';
 import { toast } from 'sonner';
@@ -148,13 +149,14 @@ export function QuotationFormDialog({
     watch,
     setValue,
     setError,
-    formState: { errors },
+    formState: { errors, isDirty, isSubmitting },
   } = useForm<QuotationFormValues>({
     resolver: formResolver<QuotationFormValues>(quotationFormSchema),
     defaultValues: { ...defaultQuotationFormValues },
     mode: 'onBlur',
   });
 
+  useWorkspaceDirty(open && (isDirty || isSubmitting));
   const { fields, append, remove } = useFieldArray({ control, name: 'items' });
 
   // 每次打开时初始化：编辑模式预填，新增模式用默认值（含一行空白明细）

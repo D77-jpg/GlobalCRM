@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { useWorkspacePage } from '@/components/workspace/workspace-context';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
@@ -177,6 +178,7 @@ function DealQuotations({ root, dealId, readOnly }: { root: string; dealId: stri
 }
 
 export function AccountDeals({ accountId, dealId, editDeal }: { accountId: string; dealId?: string; editDeal?: boolean }) {
+  const workspace = useWorkspacePage();
   const { t } = useI18n();
   const [params, setParams] = useSearchParams();
   const readOnly = useAuthStore(state => state.user?.role === 'viewer');
@@ -196,8 +198,9 @@ export function AccountDeals({ accountId, dealId, editDeal }: { accountId: strin
     : apiGet<Paginated<Deal>>(root + '/deals', { params: { page, limit: 10 } }), [root, page, selectedId]);
   useEffect(() => {
     if (!selectedId || !deals.data?.items[0]) return;
-    document.getElementById('account-deals')?.scrollIntoView({ block: 'start' });
-  }, [selectedId, deals.data]);
+    const root = workspace?.layer?.parentElement ?? document;
+    root.querySelector('#account-deals')?.scrollIntoView({ block: 'start' });
+  }, [selectedId, deals.data, workspace?.layer]);
   useEffect(() => {
     if (!editDeal || readOnly || !selectedId) return;
     const match = deals.data?.items.find(row => row.id === selectedId);

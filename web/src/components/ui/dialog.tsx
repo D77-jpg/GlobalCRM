@@ -5,10 +5,18 @@ import * as React from 'react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { cn } from '@/lib/utils';
+import { useWorkspacePage } from '@/components/workspace/workspace-context';
 
-const Dialog = DialogPrimitive.Root;
+function Dialog(props: React.ComponentProps<typeof DialogPrimitive.Root>): React.JSX.Element {
+  const scope = useWorkspacePage();
+  const [localOpen, setLocalOpen] = React.useState(props.defaultOpen ?? false);
+  return <DialogPrimitive.Root {...props} {...(scope ? { modal: false, open: scope.visible && (props.open ?? localOpen), onOpenChange: next => { setLocalOpen(next); props.onOpenChange?.(next); } } : {})} />;
+}
 const DialogTrigger = DialogPrimitive.Trigger;
-const DialogPortal = DialogPrimitive.Portal;
+function DialogPortal(props: React.ComponentProps<typeof DialogPrimitive.Portal>): React.JSX.Element {
+  const scope = useWorkspacePage();
+  return <DialogPrimitive.Portal {...props} container={scope?.layer ?? props.container} />;
+}
 const DialogClose = DialogPrimitive.Close;
 
 const DialogOverlay = React.forwardRef<
@@ -35,8 +43,11 @@ const DialogContent = React.forwardRef<
     /** 隐藏右上角关闭按钮（例如强制用户走完导入流程） */
     hideClose?: boolean;
   }
->(({ className, children, hideClose = false, ...props }, ref) => (
+>(({ className, children, hideClose = false, ...props }, ref) => {
+  const scope = useWorkspacePage();
+  return (
   <DialogPortal>
+    {scope && <div aria-hidden className="fixed inset-0 bg-slate-950/20" />}
     <DialogOverlay />
     <DialogPrimitive.Content
       ref={ref}
@@ -51,6 +62,10 @@ const DialogContent = React.forwardRef<
         className,
       )}
       {...props}
+      onInteractOutside={event => {
+        if (scope) event.preventDefault();
+        props.onInteractOutside?.(event);
+      }}
     >
       {children}
       {!hideClose && (
@@ -63,7 +78,7 @@ const DialogContent = React.forwardRef<
       )}
     </DialogPrimitive.Content>
   </DialogPortal>
-));
+); });
 DialogContent.displayName = 'DialogContent';
 
 /** 头部：标题 + 描述，右侧留出关闭按钮的位置 */

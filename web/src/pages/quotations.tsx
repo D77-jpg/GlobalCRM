@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useWorkspaceDirty, useWorkspacePage } from '@/components/workspace/workspace-context';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -115,12 +116,12 @@ const EMPTY_RFQ_LINE = (): RfqLineDto => ({
 });
 
 export function QuotationsPage(): React.JSX.Element {
-  usePageTitle('报价与 RFQ 工作台');
   const { t } = useI18n();
   const canConfigure = useAuthStore(selectCanManageProjects);
   const readOnly = useAuthStore(state => state.user?.role === 'viewer');
   const canApprove = useSalesAccess();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const workspace = useWorkspacePage();
   const preselectedCustomerId = params.get('customerId') || '';
 
   const [tab, setTab] = React.useState<'builder' | 'rfq' | 'list'>(() => params.get('view') === 'rfq' ? 'rfq' : 'builder');
@@ -161,6 +162,7 @@ export function QuotationsPage(): React.JSX.Element {
 
   // Builder state
   const [editingId, setEditingId] = React.useState<string | null>(null);
+  usePageTitle(editingId ? quotations.find(item => item.id === editingId)?.quotationNo || '报价与 RFQ 工作台' : '报价与 RFQ 工作台');
   const [customerId, setCustomerId] = React.useState(preselectedCustomerId);
   const [productSearch, setProductSearch] = React.useState('');
   const productQuery = useDebouncedValue(productSearch.trim(), 250);
@@ -190,6 +192,16 @@ export function QuotationsPage(): React.JSX.Element {
   const [rfqIncoterm, setRfqIncoterm] = React.useState('FOB Xiamen');
   const [rfqNotes, setRfqNotes] = React.useState('');
   const [rfqLines, setRfqLines] = React.useState<RfqLineDto[]>([EMPTY_RFQ_LINE()]);
+  const builderSignature = JSON.stringify([title||rows.some(row=>row.productName)?customerId:'',title,currency,incoterm,shippingMethod,destinationPort,estimatedFreight,leadTime,paymentTerms,moq,notes,status,rows.map(({exchangeRateVersion: _version,...row})=>row)]);
+  const rfqSignature = JSON.stringify([rfqTitle||rfqLines.some(row=>row.product)?rfqCustomerId:'',rfqTitle,rfqDestination,rfqIncoterm,rfqNotes,rfqLines]);
+  const [builderSaved, setBuilderSaved] = React.useState(builderSignature);
+  const [rfqSaved, setRfqSaved] = React.useState(rfqSignature);
+  const cleanBuilder = React.useRef(false), cleanRfq = React.useRef(false);
+  React.useLayoutEffect(() => {
+    if (cleanBuilder.current) { cleanBuilder.current=false; setBuilderSaved(builderSignature); }
+    if (cleanRfq.current) { cleanRfq.current=false; setRfqSaved(rfqSignature); }
+  }, [builderSignature, rfqSignature]);
+  useWorkspaceDirty(builderSignature !== builderSaved || rfqSignature !== rfqSaved || saving);
 
   const loadAll = React.useCallback(async () => {
     setLoading(true);
@@ -404,6 +416,8 @@ export function QuotationsPage(): React.JSX.Element {
       }
       setLockedRate(saved.exchangeRate);
       setRows(previous => previous.map(row => ({ ...row, exchangeRateVersion: undefined })));
+      setBuilderSaved(builderSignature);
+      if (workspace) setParams({ quotationId: saved.id }, { replace: true });
       await loadAll();
     } catch (e) {
       toast.error(toErrorMessage(e, '保存报价单失败'));
@@ -412,7 +426,9 @@ export function QuotationsPage(): React.JSX.Element {
     }
   };
 
-  const loadQuotationToEditor = (q: Quotation) => {
+  const loadQuotationToEditor = (q: Quotation, restoring = false) => {
+    if (workspace && !restoring && editingId !== q.id) { workspace.open('/quotations?quotationId=' + q.id); return; }
+    cleanBuilder.current = true;
     setEditingId(q.id);
     setCustomerId(q.customerId);
     setTitle(q.title);
@@ -442,6 +458,25 @@ export function QuotationsPage(): React.JSX.Element {
     setTab('builder');
     if (q.items[0]) void fetchHistoryForProduct(q.items[0].sku || q.items[0].productName);
   };
+  const requestedQuotation = params.get('quotationId');
+  const restoreQuotation = React.useRef(loadQuotationToEditor); restoreQuotation.current = loadQuotationToEditor;
+  React.useEffect(() => {
+    if (!requestedQuotation || !/^[a-f\d]{24}$/i.test(requestedQuotation)) return;
+    let active = true;
+    void apiGet<Quotation>('/quotations/' + requestedQuotation).then(quotation => {
+      if (active) restoreQuotation.current(quotation, true);
+    }).catch(error => { if (active) toast.error(toErrorMessage(error)); });
+    return () => { active = false; };
+  }, [requestedQuotation]);
+  const requestedRfq = params.get('rfqId');
+  React.useEffect(() => {
+    if (!requestedRfq || loading || rfqEditingId === requestedRfq) return;
+    const rfq = rfqs.find(item => item.id === requestedRfq);
+    if (!rfq) return;
+    cleanRfq.current = true;
+    setTab('rfq');setRfqEditingId(rfq.id);setRfqCustomerId(rfq.customerId);setRfqTitle(rfq.title);
+    setRfqDestination(rfq.destination);setRfqIncoterm(rfq.incoterm);setRfqNotes(rfq.notes);setRfqLines(rfq.lines);
+  }, [requestedRfq, loading, rfqs, rfqEditingId]);
 
   const submitApproval = async (id: string) => {
     try {
@@ -498,6 +533,7 @@ export function QuotationsPage(): React.JSX.Element {
       setRfqEditingId(null);
       setRfqTitle('');
       setRfqLines([EMPTY_RFQ_LINE()]);
+      cleanRfq.current = true;
       await loadAll();
     } catch (e) {
       toast.error(toErrorMessage(e, 'RFQ 保存失败'));
@@ -1085,6 +1121,8 @@ export function QuotationsPage(): React.JSX.Element {
                   ) : null}
                   <div className="flex flex-wrap items-center gap-1.5 pt-1">
                     <Button size="sm" variant="outline" className="h-7 text-[11px]" onClick={() => {
+                      if (workspace && rfqEditingId !== r.id) { workspace.open('/quotations?view=rfq&rfqId=' + r.id); return; }
+                      cleanRfq.current = true;
                       setRfqEditingId(r.id);
                       setRfqCustomerId(r.customerId);
                       setRfqTitle(r.title);

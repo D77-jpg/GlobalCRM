@@ -10,7 +10,7 @@
  * 写失败时原样抛出 ApiClientError（而非包一层 Error），
  * 以便弹窗读取字段级 details（如「报价单编号已存在」409）做逐项提示。
  */
-import { create } from 'zustand';
+import { createPageStore as create } from '@/lib/page-store';
 import { apiDelete, apiGet, apiPost, apiPut, toErrorMessage } from '@/lib/api';
 import type {
   DeleteQuotationResult,

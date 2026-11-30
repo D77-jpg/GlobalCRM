@@ -3,6 +3,7 @@
  */
 import { useEffect, useState } from 'react';
 import { PRODUCT_DISPLAY_NAME } from '@/constants/brand';
+import { useWorkspacePage } from '@/components/workspace/workspace-context';
 
 /** 订阅 CSS 媒体查询，返回是否匹配（响应式布局切换用） */
 export function useMediaQuery(query: string): boolean {
@@ -28,16 +29,23 @@ export function useIsMobile(): boolean {
 
 /** 设置浏览器标签页标题 */
 export function usePageTitle(title: string): void {
+  const scope = useWorkspacePage();
+  const report = scope?.title;
+  const focused = scope ? scope.focused && scope.visible : true;
+  useEffect(() => { report?.(title); }, [title, report]);
   useEffect(() => {
+    if (!focused) return;
     const suffix = PRODUCT_DISPLAY_NAME;
     document.title = title ? `${title} · ${suffix}` : suffix;
-  }, [title]);
+  }, [title, focused]);
 }
 
 /**
  * 按 Escape 关闭浮层（Dialog 已由 Radix 处理，这里用于自定义浮层与全局退出编辑态）。
  */
 export function useEscapeKey(handler: () => void, active = true): void {
+  const scope = useWorkspacePage();
+  active = active && (!scope || scope.focused && scope.visible);
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -56,6 +64,8 @@ export function useEscapeKey(handler: () => void, active = true): void {
  * 表单弹窗里用它提升录入效率，同时阻止浏览器默认的「保存网页」。
  */
 export function useSaveShortcut(handler: () => void, active = true): void {
+  const scope = useWorkspacePage();
+  active = active && (!scope || scope.focused && scope.visible);
   useEffect(() => {
     if (!active) return;
     const onKeyDown = (event: KeyboardEvent) => {

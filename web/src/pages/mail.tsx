@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useWorkspacePage } from '@/components/workspace/workspace-context';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowDownLeft,
@@ -151,13 +152,13 @@ function StatusChip({ status, needsReview }: { status?: LetterStatus; needsRevie
 }
 
 export function MailPage(): React.JSX.Element {
-  usePageTitle('邮件中心');
   const admin = useAuthStore(selectIsAdmin);
   const readOnly = useAuthStore(selectIsReadOnly);
   const { t } = useI18n();
   const currentUserId = useAuthStore((state) => state.user?.id);
   const setAgentOpen = useUiStore((state) => state.setAgentOpen);
   const [params, setParams] = useSearchParams();
+  const workspace = useWorkspacePage();
   const requestedFolder = params.get('folder');
   const folder: Folder = requestedFolder === 'inbox' || requestedFolder === 'sent' || requestedFolder === 'tasks' || requestedFolder === 'followup' || (admin && requestedFolder === 'unknown')
     ? requestedFolder
@@ -166,6 +167,7 @@ export function MailPage(): React.JSX.Element {
   const [items, setItems] = React.useState<MailItem[]>([]);
   const [total, setTotal] = React.useState(0);
   const [detail, setDetail] = React.useState<Detail | null>(null);
+  usePageTitle(detail?.mail.subject || '邮件中心');
   const [detailError, setDetailError] = React.useState('');
   const [detailLoading, setDetailLoading] = React.useState(false);
   const [status, setStatus] = React.useState<SyncStatus | null>(null);
@@ -223,7 +225,8 @@ export function MailPage(): React.JSX.Element {
     } catch (e) { if (!silent) setError(toErrorMessage(e)); }
     finally { if (!silent) setLoading(false); }
   }, [folder, page]);
-  React.useEffect(() => { void refresh(); const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(true); }, 15000); return () => clearInterval(timer); }, [refresh]);
+  const pageVisible = !workspace || workspace.visible;
+  React.useEffect(() => { if(!pageVisible)return;void refresh(); const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(true); }, 15000); return () => clearInterval(timer); }, [refresh,pageVisible]);
 
   const loadDetail = React.useCallback(async () => {
     const version = ++detailRequest.current;
@@ -257,7 +260,9 @@ export function MailPage(): React.JSX.Element {
     finally { setBusy(false); }
   }
   function open(item: MailItem) {
-    setParams({ folder, id: item.id, direction: item.direction });
+    if (workspace && selectedId !== item.id) {
+      workspace.open('/mail?' + new URLSearchParams({ folder, id: item.id, direction: item.direction }));
+    } else setParams({ folder, id: item.id, direction: item.direction });
     if (item.direction === 'inbound' && !item.read) void apiPost(`/mail/${item.id}/read`, { read: true }).then(() => {
       setDetail(current => current?.mail.id === item.id ? { ...current, mail: { ...current.mail, read: true } } : current);
       void refresh();
@@ -397,7 +402,7 @@ export function MailPage(): React.JSX.Element {
     {error && <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</p>}
     {compose && !selectedCustomer && customerPicker}
 
-    <div className={cn(
+    <div data-mail-selected={Boolean(selectedId)} className={cn(
       'mail-workspace panel grid min-h-[560px] overflow-hidden lg:h-[calc(100dvh-15.25rem)]',
       focusMode
         ? (copilotOpen ? 'xl:grid-cols-[minmax(0,1fr)_22.5rem] 2xl:grid-cols-[minmax(0,1fr)_25rem]' : 'lg:grid-cols-1')

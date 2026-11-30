@@ -6,6 +6,7 @@
  * - 邮箱为空时给出提示：没有邮箱就无法发送开发信
  */
 import * as React from 'react';
+import { useWorkspaceDirty } from '@/components/workspace/workspace-context';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
@@ -156,13 +157,14 @@ export function CustomerFormDialog({
     watch,
     setValue,
     setError,
-    formState: { errors },
+    formState: { errors, isDirty, isSubmitting },
   } = useForm<CustomerFormValues>({
     resolver: zodResolver(customerFormSchema),
     defaultValues: toFormValues(customer),
     mode: 'onBlur',
   });
 
+  useWorkspaceDirty(open && (isDirty || isSubmitting));
   // 每次打开时按当前客户重置表单（新建 → 空表单）
   React.useEffect(() => {
     if (open) {

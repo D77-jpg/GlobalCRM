@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { Link, useBeforeUnload, useBlocker } from 'react-router-dom';
+import { useWorkspaceDirty, useWorkspacePage } from '@/components/workspace/workspace-context';
 import { CalendarDays, Check, CheckCircle2, Clock3, ClipboardList, History, Loader2, Mail, PlayCircle, RefreshCw, Search, Sparkles, Users } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -33,6 +34,7 @@ function WorkStatus({status}:{status:SalesWorkStatus}) {
 export function DailyWorkPage():React.JSX.Element {
   const {t}=useI18n();
   usePageTitle(t('daily.title'));
+  const workspace = useWorkspacePage();
   const projectId=useProjectStore(s=>s.activeProject?.id);
   const openAnalysis=useUiStore(s=>s.openAgentCustomerAnalysis);
   const [view,setView]=React.useState<'today'|'overdue'|'completed'|'history'>('today');
@@ -67,9 +69,9 @@ export function DailyWorkPage():React.JSX.Element {
   const data=list.data?.projectId===projectId?list.data:null;
   const reloadList=list.run;
   React.useEffect(()=>{
-    const timer=setInterval(()=>{if(projectId&&!day&&!document.hidden&&!busy){preparations.current.delete(projectId);void reloadList();}},45000);
+    const timer=setInterval(()=>{if(projectId&&!day&&!document.hidden&&!busy&&(!workspace||workspace.visible)){preparations.current.delete(projectId);void reloadList();}},45000);
     return()=>clearInterval(timer);
-  },[projectId,day,busy,reloadList]);
+  },[projectId,day,busy,reloadList,workspace]);
   React.useEffect(()=>{
     if(data&&!data.items.some(row=>row.id===selected)){
       const next=data.items[0]?.id??'';
@@ -90,6 +92,7 @@ export function DailyWorkPage():React.JSX.Element {
   const key=projectId+':'+selected;
   const draft=info?(drafts[key]??draftOf(info.task)):null;
   const dirty=Object.keys(drafts).length>0;
+  useWorkspaceDirty(dirty||busy);
   const blocker=useBlocker(({currentLocation,nextLocation})=>dirty&&(currentLocation.pathname!==nextLocation.pathname||currentLocation.search!==nextLocation.search));
   React.useEffect(()=>{if(blocker.state==='blocked'){if(window.confirm(t('daily.leave')))blocker.proceed();else blocker.reset();}},[blocker,t]);
   useBeforeUnload(React.useCallback(event=>{if(dirty){event.preventDefault();event.returnValue='';}},[dirty]));
@@ -135,14 +138,15 @@ export function DailyWorkPage():React.JSX.Element {
     {key:'daily.inProgress',value:data?.stats.inProgress,Icon:PlayCircle},{key:'daily.pending',value:data?.stats.pending,Icon:Clock3}] as const;
   const currentAi=ai[key];
   return <div className="workspace-page min-w-0 space-y-5" data-testid="daily-work">
-    <nav className="flex min-h-11 gap-5 border-b border-border text-sm" aria-label={t('daily.title')}>
+    {!workspace && <nav className="flex min-h-11 gap-5 border-b border-border text-sm" aria-label={t('daily.title')}>
       <span className="border-b-2 border-foreground px-1 py-3 font-semibold" aria-current="page">{t('daily.title')}</span>
       <Link className="px-1 py-3 text-muted-foreground hover:text-foreground focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" to="/?view=overview">{t('daily.overview')}</Link>
-    </nav>
+    </nav>}
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div><h1 className="text-2xl font-semibold tracking-tight">{t('daily.title')}</h1>
         <p className="mt-1 text-sm text-muted-foreground">{today} · {t('daily.subtitle')}</p></div>
       <div className="flex items-center gap-2">
+        {workspace && <Button asChild variant="ghost" className="min-h-11"><Link to="/?view=overview">{t('daily.overview')}</Link></Button>}
         <label className="sr-only" htmlFor="work-day">{t('daily.nextDay')}</label>
         <Input id="work-day" type="date" className="h-11 w-40" value={day||today} onChange={event=>{setDay(event.target.value);setPage(1);}}/>
         {day?<Button variant="outline" className="min-h-11" onClick={()=>setDay('')}>{t('daily.resetDate')}</Button>:null}

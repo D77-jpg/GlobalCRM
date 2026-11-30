@@ -4,7 +4,7 @@
  */
 import * as React from 'react';
 import { ArrowLeft } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { useWorkspaceNavigate as useNavigate } from '@/hooks/use-workspace-navigate';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 

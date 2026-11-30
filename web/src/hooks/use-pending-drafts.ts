@@ -3,12 +3,14 @@ import {apiGet,toErrorMessage} from '@/lib/api';
 import {useProjectStore} from '@/store/project.store';
 import {useAuthStore} from '@/store/auth.store';
 import type {DevelopmentLetter,Paginated} from '@/types';
+import {useWorkspacePage} from '@/components/workspace/workspace-context';
 
 /** 草稿列表的两种视图：待处理（含审核通过待发）/ 已标记不通过 */
 export type DraftFeedView='todo'|'rejected';
 
 // Saved letters are the source of truth: old/manual drafts need no Agent task.
 export function usePendingDrafts(customerId?:string,enabled=true){
+ const workspace=useWorkspacePage();enabled=enabled&&(!workspace||workspace.visible);
  const projectId=useProjectStore(s=>s.activeProject?.id);
  const userId=useAuthStore(s=>s.user?.id);
  const scopeKey=[projectId,userId,customerId??'all'].join(':');

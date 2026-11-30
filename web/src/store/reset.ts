@@ -8,19 +8,21 @@ import { useQuotationStore } from './quotation.store';
 import { useTemplateStore } from './template.store';
 import { useUiStore } from './ui.store';
 import { useUserStore } from './user.store';
+import { clearWorkspaceSessions } from '@/lib/workspace-model';
 
 /**
  * Reset every business Zustand store when logging out or when a session expires,
  * preventing cross-account / cross-organization data leakage in SPA memory.
  */
 export function resetAllBusinessStores(): void {
+  clearWorkspaceSessions();
   useProjectStore.getState().reset();
   useCustomerStore.setState(useCustomerStore.getInitialState(), true);
   useLetterStore.setState(useLetterStore.getInitialState(), true);
   useTemplateStore.setState(useTemplateStore.getInitialState(), true);
-  useFollowUpStore.setState(useFollowUpStore.getInitialState(), true);
-  useQuotationStore.setState(useQuotationStore.getInitialState(), true);
-  useAttachmentStore.setState(useAttachmentStore.getInitialState(), true);
+  useFollowUpStore.resetScopes();
+  useQuotationStore.resetScopes();
+  useAttachmentStore.resetScopes();
   useUserStore.setState(useUserStore.getInitialState(), true);
   useMetaStore.setState(useMetaStore.getInitialState(), true);
   useUiStore.setState(useUiStore.getInitialState(), true);

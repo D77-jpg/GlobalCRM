@@ -19,6 +19,7 @@ import { downloadFile } from '@/lib/download';
  *    不通过只记录结论并把草稿移出待处理清单，可一键撤销或改为通过
  */
 import * as React from 'react';
+import { useWorkspaceDirty, useWorkspacePage } from '@/components/workspace/workspace-context';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
@@ -299,6 +300,8 @@ export function SendLetterDialog({
   const sendLetter = useLetterStore((state) => state.sendLetter);
   const resendLetter = useLetterStore((state) => state.resendLetter);
   const sending = useLetterStore((state) => state.sending);
+  const workspace = useWorkspacePage();
+  const shortcutActive = !workspace || workspace.focused && workspace.visible;
 
   const placeholderDefs = useMetaStore(selectPlaceholderDefs);
   const company = useMetaStore(selectCompany);
@@ -355,7 +358,7 @@ export function SendLetterDialog({
     reset,
     watch,
     setValue,
-    formState: { errors },
+    formState: { errors, isDirty, isSubmitting },
   } = useForm<SendLetterFormValues>({
     resolver: zodResolver(sendLetterSchema),
     defaultValues: {
@@ -368,6 +371,7 @@ export function SendLetterDialog({
     mode: 'onBlur',
   });
 
+  useWorkspaceDirty(open && (isDirty || isSubmitting));
   /* ---------------------------- 打开时初始化 ---------------------------- */
 
   // 只依赖 id：避免列表刷新导致 customer 对象引用变化时把用户正在写的内容重置掉
@@ -844,7 +848,7 @@ export function SendLetterDialog({
   }, open && !sending);
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !shortcutActive) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
         event.preventDefault();
@@ -859,7 +863,7 @@ export function SendLetterDialog({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onNavigateQueue, primaryAction, queueProgress?.hasNext, queueProgress?.hasPrev]);
+  }, [open, shortcutActive, onNavigateQueue, primaryAction, queueProgress?.hasNext, queueProgress?.hasPrev]);
 
   const handleOpenChange = React.useCallback(
     (next: boolean) => {

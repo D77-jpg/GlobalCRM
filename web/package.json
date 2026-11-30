@@ -12,6 +12,7 @@
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "test:braces": "node --test tests/guarded-braces.test.cjs",
+    "test:workspace": "node --test tests/workspace.test.cjs",
     "test:agent-content": "node --test tests/agent-message-content.test.cjs",
     "test:agent-workflow": "node --test tests/agent-workflow.test.cjs",
     "test:customer-fields": "node --test tests/customer-payload.test.cjs tests/outreach-composer.test.cjs"

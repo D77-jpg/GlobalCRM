@@ -7,7 +7,7 @@
  * 下载是无状态的浏览器行为，由组件直接调用 lib/download 完成，不进 store。
  * 权限：后端已按客户归属校验（业务员只能操作自己客户的附件），前端只做展示与错误提示。
  */
-import { create } from 'zustand';
+import { createPageStore as create } from '@/lib/page-store';
 import { apiDelete, apiGet, apiPost, toErrorMessage } from '@/lib/api';
 import type { CustomerAttachment, DeleteAttachmentResult, UploadAttachmentInput } from '@/types';
 

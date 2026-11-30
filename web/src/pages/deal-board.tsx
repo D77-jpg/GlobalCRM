@@ -1,5 +1,6 @@
 import { useRef, useState, type KeyboardEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { useWorkspaceNavigate as useNavigate } from '@/hooks/use-workspace-navigate';
 import { toast } from 'sonner';
 import { PageHeader } from '@/components/common/page-header';
 import { FollowUpDialog } from '@/components/customers/follow-up-dialog';

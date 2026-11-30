@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useWorkspacePage } from '@/components/workspace/workspace-context';
 import {
   AlertTriangle,
   BookOpen,
@@ -74,6 +75,8 @@ function CopilotEditor({
   onApplyReply,
 }: MailCopilotPaneProps): React.JSX.Element {
   const { t } = useI18n();
+  const workspace = useWorkspacePage();
+  const focused = !workspace || workspace.focused && workspace.visible;
   const reviewRevision = React.useRef(0);
   const [channel, setChannel] = React.useState<'email' | 'whatsapp' | 'alibaba' | 'trademanager' | 'instagram'>('email');
   const activeChannel = fixedChannel ?? (mode === 'mail' ? 'email' : channel);
@@ -128,7 +131,7 @@ function CopilotEditor({
 
   // Alt+1 / Alt+2 / Alt+3 quick switch between B / A / K
   React.useEffect(() => {
-    if (!result) return;
+    if (!result || !focused) return;
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey) return;
       if (e.key === '1') { e.preventDefault(); switchVersion('B', result); }
@@ -137,7 +140,7 @@ function CopilotEditor({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [result, switchVersion]);
+  }, [result, switchVersion, focused]);
 
   const generateDrafts = async () => {
     if (activeStream.current) return;

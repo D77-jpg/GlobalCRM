@@ -8,7 +8,8 @@
  * - 表头支持排序（姓名 / 状态 / 开发信数 / 下次跟进 / 最近联系 / 更新时间）
  */
 import * as React from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { useWorkspaceNavigate as useNavigate } from '@/hooks/use-workspace-navigate';
 import { CalendarClock, Mail, MailOpen, MoreHorizontal, Pencil, Phone, Send, Trash2, TriangleAlert, Users } from 'lucide-react';
 import {
   Table,

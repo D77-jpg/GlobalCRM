@@ -1,6 +1,6 @@
 import {KnowledgeReviewPanel} from './knowledge-review';
 import * as React from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useWorkspaceNavigate as useNavigate } from '@/hooks/use-workspace-navigate';
 import {
   AlertTriangle, CalendarClock, CheckCircle2, FileText, Lightbulb, Loader2, Mail, Save, ShieldCheck,
 } from 'lucide-react';

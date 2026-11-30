@@ -16,7 +16,7 @@
  * 首屏只需要登录页 + 仪表盘，其余按需加载。
  */
 import * as React from 'react';
-import { createBrowserRouter, Navigate } from 'react-router-dom';
+import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-dom';
 import { GuestRoute, ProtectedRoute, AdminRoute, PlatformRoute, ScrollToTop } from './guards';
 import { PageLoader } from '@/components/common/page-loader';
 import { ROUTES } from '@/constants';
@@ -115,7 +115,13 @@ export const router = createBrowserRouter([
         <ProtectedRoute />
       </>
     ),
-    children: [
+    children: workspaceRoutes(),
+  },
+]);
+
+/** Public route objects reused by each independent work-page router. */
+export function workspaceRoutes(): RouteObject[] {
+  return [
       { index: true, element: withSuspense(<DashboardPage />) },
       { path: 'customers', element: withSuspense(<CustomersPage />) },
       { path: 'customers/deals', element: withSuspense(<DealBoardPage />) },
@@ -174,6 +180,5 @@ export const router = createBrowserRouter([
       { path: 'security/applications', element: withSuspense(<OAuthApplicationsPage />) },
       { path: 'platform/oauth-clients', element: <PlatformRoute>{withSuspense(<OAuthClientsPage />)}</PlatformRoute> },
       { path: '*', element: withSuspense(<NotFoundPage />) },
-    ],
-  },
-]);
+    ];
+}

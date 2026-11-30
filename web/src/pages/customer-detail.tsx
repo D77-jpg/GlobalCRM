@@ -13,7 +13,9 @@ import { customerTextPatch } from '@/lib/customer-payload';
  * URL 带 #letters 时自动滚动到历史区（从列表页「开发信数」徽章点进来）。
  */
 import * as React from 'react';
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useWorkspaceDirty } from '@/components/workspace/workspace-context';
+import { useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { useWorkspaceNavigate as useNavigate } from '@/hooks/use-workspace-navigate';
 import { useI18n } from '@/i18n';
 import { toast } from 'sonner';
 import { apiGet, apiPost, toErrorMessage } from '@/lib/api';
@@ -190,6 +192,7 @@ function EditableCustomerName({
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(name);
   const [saving, setSaving] = React.useState(false);
+  useWorkspaceDirty(saving || editing && draft !== name);
 
   // 外部刷新（保存成功 / 重拉档案）后同步回展示值
   React.useEffect(() => {
@@ -265,6 +268,8 @@ export function CustomerDetailPage(): React.JSX.Element {
   const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const fetchFollowUps = useFollowUpStore(state => state.fetchFollowUps);
+  const fetchTimeline = useFollowUpStore(state => state.fetchTimeline);
   const location = useLocation();
   const lettersAnchor = React.useRef<HTMLDivElement | null>(null);
 
@@ -453,9 +458,9 @@ export function CustomerDetailPage(): React.JSX.Element {
     (result: { customer: Customer }) => {
       if (id && result.customer) patchLocal(id, result.customer);
       void Promise.all([refreshAll(),
-        ...(id ? [useFollowUpStore.getState().fetchFollowUps(id), useFollowUpStore.getState().fetchTimeline(id)] : [])]);
+        ...(id ? [fetchFollowUps(id), fetchTimeline(id)] : [])]);
     },
-    [id, patchLocal, refreshAll],
+    [id, patchLocal, refreshAll, fetchFollowUps, fetchTimeline],
   );
 
   /* ---------------------------- 行内编辑保存 ---------------------------- */
@@ -1820,7 +1825,7 @@ export function CustomerDetailPage(): React.JSX.Element {
         onOpenChange={setHandoffOpen}
         onCompleted={() => {
           void reloadCustomer();
-          void useFollowUpStore.getState().fetchTimeline(customer.id);
+          void fetchTimeline(customer.id);
         }}
       />
 

@@ -599,3 +599,31 @@
 .knowledge-sales-library .border-primary {
   border-left-color: hsl(var(--foreground));
 }
+/* Kept work pages use their own scroll and popup layers, without changing the
+   existing application theme or allowing framed pages. */
+.work-page-mount > div { height: 100%; }
+.work-page-layer { transform: translateZ(0); }
+.work-page-layer > * { pointer-events: auto; }
+.work-page-layer [data-ui="dialog"] { max-width: calc(100% - 2rem); width: calc(100% - 2rem); max-height: calc(100% - 2rem); }
+.work-pane { container-type: inline-size; }
+@container (max-width: 760px) {
+  .work-page-scroll { padding: 1rem; }
+  .work-page-scroll .workspace-page-header > div { flex-direction: column; align-items: stretch; }
+  .work-page-scroll .workspace-page-actions { justify-content: flex-start; max-width: 100%; }
+  .work-page-scroll .lg\:flex-row { flex-direction: column; align-items: stretch; }
+  .work-page-scroll dl.lg\:border-l { border-left: 0; padding-left: 0; padding-top: .75rem; }
+  .work-page-scroll .lg\:grid-cols-2,
+  .work-page-scroll .lg\:grid-cols-3,
+  .work-page-scroll .xl\:grid-cols-2,
+  .work-page-scroll .xl\:grid-cols-3 { grid-template-columns: minmax(0, 1fr); }
+  .work-page-scroll .grid[class*="xl:grid-cols-"],
+  .work-page-scroll .grid[class*="lg:grid-cols-"] { grid-template-columns: minmax(0, 1fr); }
+  .work-page-scroll .mail-workspace { height: auto; min-height: 0; grid-template-columns: minmax(0, 1fr); }
+  .work-page-scroll .mail-workspace[data-mail-selected="true"] > section:first-child { display: none; }
+  .work-page-scroll .mail-workspace > section { min-height: 12rem; max-height: none; border-right: 0; }
+  .work-page-scroll .sm\:grid-cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1023.98px) {
+  .work-pages > .work-pane:not([data-focused="true"]) { display: none; }
+  .work-pages > .work-pane[data-focused="true"] { border-left: 0; }
+}

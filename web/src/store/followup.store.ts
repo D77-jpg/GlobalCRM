@@ -8,7 +8,7 @@
  * 因此 createFollowUp 成功后会同时刷新跟进列表与时间线；
  * 客户档案本身的刷新由详情页负责（调用 useCustomer 的 run）。
  */
-import { create } from 'zustand';
+import { createPageStore as create } from '@/lib/page-store';
 import { apiDelete, apiGet, apiPost, apiPut, toErrorMessage } from '@/lib/api';
 import type { CustomerTimeline, DeleteFollowUpResult, FollowUp, FollowUpInput } from '@/types';
 
