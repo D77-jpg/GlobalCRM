@@ -10,6 +10,8 @@ import { getCustomerByIdOrThrow } from '../customer.service';
 import { convertRfqToQuotation } from '../workbench-rfq.service';
 import { createCustomerWorkbenchItem } from '../workbench-copilot.service';
 import { createFollowUp } from '../followup.service';
+import { readCustomerMemorySource } from './customer-memory-source';
+import { MEMORY_SOURCE_KINDS } from './customer-memory-types';
 
 const objectId = z.string().regex(/^[a-f\d]{24}$/i);
 const requestKeySchema = z.string().min(16).max(128).regex(/^[a-zA-Z0-9_.:-]+$/);
@@ -23,7 +25,9 @@ export const controlledSalesActionInput = z.discriminatedUnion('kind', [
     when: z.enum(['always', 'no_reply']),
   }).strict()).min(2).max(6).refine(steps => steps.every((step, index) => index === 0 || step.day > steps[index - 1].day), '步骤日期须按顺序递增') }).strict(),
   z.object({ ...selector, kind: z.literal('memory'), field: z.enum(SALES_MEMORY_FIELDS),
-    value: z.string().trim().min(1).max(300), expectedVersion: z.number().int().min(0) }).strict(),
+    value: z.string().trim().min(1).max(300), expectedVersion: z.number().int().min(0),
+    sourceKind: z.enum(MEMORY_SOURCE_KINDS).optional(),
+    expectedSourceFingerprint: z.string().regex(/^[a-f0-9]{64}$/).optional() }).strict(),
   z.object({ ...selector, kind: z.literal('memory_revoke'), field: z.enum(SALES_MEMORY_FIELDS),
     expectedVersion: z.number().int().positive() }).strict(),
 ]);
@@ -55,14 +59,17 @@ async function sourceFor(input: ProposalInput, actor: AuthUser, session?: Client
     if (memory.version !== input.expectedVersion) throw ApiError.conflict('客户记忆版本已变化');
     return { title: '撤回买家偏好', fingerprint: hash([memory.version, memory.actionId]), updatedAt: new Date(0) };
   }
+  if (input.kind === 'memory') {
+    const source = await readCustomerMemorySource(input.customerId, input.sourceKind ?? 'workbench', input.sourceId, actor, session);
+    if (!source.text.includes(input.value)) throw ApiError.conflict('买家偏好必须引用来源的准确文字');
+    if (input.expectedSourceFingerprint && source.fingerprint !== input.expectedSourceFingerprint) throw ApiError.conflict('来源已更新，请重新提炼偏好');
+    return { title: source.title, fingerprint: source.fingerprint, updatedAt: source.updatedAt };
+  }
   const item = await CustomerWorkbenchItem.findOne(scope).session(session ?? null).lean();
   if (!item) throw ApiError.notFound('跟进依据不存在或无权访问');
   if (input.kind === 'followup' && new Date(input.dueAt).getTime() <= Date.now()) throw ApiError.conflict('跟进时间已过，请重新安排');
   if (input.kind === 'visit' && (item.status !== 'resolved' || !item.resultNote || Date.parse(input.visitedAt) > Date.now())) {
     throw ApiError.conflict('请核实拜访时间和已完成的拜访纪要');
-  }
-  if (input.kind === 'memory' && (item.status !== 'resolved' || !item.resultNote?.includes(input.value))) {
-    throw ApiError.conflict('买家偏好必须引用已核对条目的准确文字');
   }
   return { title: item.title, fingerprint: hash([item.updatedAt, item.status, item.resultNote, item.title]), updatedAt: item.updatedAt,
     summary: input.kind === 'visit' ? item.resultNote : undefined };
@@ -85,6 +92,7 @@ export async function proposeControlledSalesAction(input: ProposalInput, actor: 
   const previous = await AgentAction.findOne(scope);
   if (previous) {
     await getCustomerByIdOrThrow(input.customerId, actor);
+    if (input.kind === 'memory' && input.sourceKind && input.sourceKind !== 'workbench') await sourceFor(input, actor);
     if (hash(previous.arguments.input) !== hash(input)) throw ApiError.conflict('提交标识已用于其他建议');
     return dto(previous);
   }
@@ -118,7 +126,12 @@ export async function listControlledSalesActions(actor: AuthUser) {
   const visible = new Set((await Customer.distinct('_id', { ...customerScope(actor), ...scope,
     _id: { $in: proposals.map(row => row.input.customerId) }, archivedAt: null,
   })).map(String));
-  return proposals.filter(row => visible.has(row.input.customerId));
+  const permitted = await Promise.all(proposals.filter(row => visible.has(row.input.customerId)).map(async row => {
+    if (row.input.kind !== 'memory' || !row.input.sourceKind || row.input.sourceKind === 'workbench') return row;
+    try { await sourceFor(row.input, actor); return row; }
+    catch (error) { if (error instanceof ApiError && [403, 404, 409].includes(error.statusCode)) return null; throw error; }
+  }));
+  return permitted.filter((row): row is NonNullable<typeof row> => row !== null);
 }
 
 async function executeApproved(input: ProposalInput, source: Awaited<ReturnType<typeof sourceFor>>, action: AgentActionDocument,
@@ -154,7 +167,7 @@ async function executeApproved(input: ProposalInput, source: Awaited<ReturnType<
   const memory = current ?? new CustomerSalesMemory({ ...scope, version: 0 });
   memory.version++;
   memory.value = input.value;
-  memory.sourceKind = 'workbench';
+  memory.sourceKind = input.sourceKind ?? 'workbench';
   memory.sourceId = new Types.ObjectId(input.sourceId);
   memory.sourceFingerprint = source.fingerprint;
   memory.actionId = action._id;
@@ -214,12 +227,17 @@ export async function listCustomerSalesMemory(customerId: string, actor: AuthUse
   await getCustomerByIdOrThrow(customerId, actor);
   const scope = { ...projectScope(actor), customerId: new Types.ObjectId(customerId) };
   const rows = await CustomerSalesMemory.find(scope).sort({ field: 1 }).lean();
-  const items = await CustomerWorkbenchItem.find({ ...scope, _id: { $in: rows.map(row => row.sourceId) } }).lean();
-  return rows.flatMap(row => {
-    const item = items.find(item => item._id.equals(row.sourceId));
-    const current = item?.status === 'resolved' && hash([item.updatedAt, item.status, item.resultNote, item.title]) === row.sourceFingerprint;
-    const canReadValue = (current && !row.revokedAt) || isProjectManager(actor);
-    return [{ id: String(row._id), field: row.field, value: canReadValue ? row.value : '', version: row.version, sourceId: String(row.sourceId),
-      actionId: String(row.actionId), active: Boolean(current && !row.revokedAt), revoked: Boolean(row.revokedAt) }];
-  });
+  return Promise.all(rows.map(async row => {
+    let current = false;
+    try {
+      const source = await readCustomerMemorySource(customerId, row.sourceKind, String(row.sourceId), actor);
+      current = source.fingerprint === row.sourceFingerprint && source.text.includes(row.value);
+    } catch (error) { if (!(error instanceof ApiError) || ![403, 404, 409].includes(error.statusCode)) throw error; }
+    // Legacy workbench records keep the manager's audit view. Private source
+    // excerpts are never exposed by being copied into a memory or proposal.
+    const canReadValue = (current && !row.revokedAt) || row.sourceKind === 'workbench' && isProjectManager(actor);
+    return { id: String(row._id), field: row.field, value: canReadValue ? row.value : '', version: row.version, sourceId: String(row.sourceId),
+      ...(row.sourceKind !== 'workbench' ? { sourceKind: row.sourceKind } : {}),
+      actionId: String(row.actionId), active: Boolean(current && !row.revokedAt), revoked: Boolean(row.revokedAt) };
+  }));
 }

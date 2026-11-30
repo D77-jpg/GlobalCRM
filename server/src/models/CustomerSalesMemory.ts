@@ -1,7 +1,7 @@
 import './tenant-setup';
 import { Schema, model, type Types } from 'mongoose';
 
-export const SALES_MEMORY_FIELDS = ['material', 'packaging', 'communication', 'payment_preference'] as const;
+export const SALES_MEMORY_FIELDS = ['material', 'packaging', 'communication', 'payment_preference', 'target_price_band'] as const;
 
 interface ICustomerSalesMemory {
   organizationId: Types.ObjectId;
@@ -10,7 +10,7 @@ interface ICustomerSalesMemory {
   field: typeof SALES_MEMORY_FIELDS[number];
   value: string;
   version: number;
-  sourceKind: 'workbench';
+  sourceKind: 'workbench' | 'mail' | 'channel' | 'followup';
   sourceId: Types.ObjectId;
   sourceFingerprint: string;
   actionId: Types.ObjectId;
@@ -25,7 +25,7 @@ const schema = new Schema<ICustomerSalesMemory>({
   field: { type: String, enum: SALES_MEMORY_FIELDS, required: true },
   value: { type: String, trim: true, maxlength: 300, required: true },
   version: { type: Number, min: 1, required: true },
-  sourceKind: { type: String, enum: ['workbench'], required: true },
+  sourceKind: { type: String, enum: ['workbench', 'mail', 'channel', 'followup'], required: true },
   sourceId: { type: Schema.Types.ObjectId, required: true },
   sourceFingerprint: { type: String, maxlength: 64, required: true },
   actionId: { type: Schema.Types.ObjectId, required: true },

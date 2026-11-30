@@ -1,4 +1,5 @@
 import { getWritingReleaseStatus, updateWritingRelease } from '../services/agent/writing-release.service';
+import { extractCustomerMemory, extractCustomerMemoryInput } from '../services/agent/customer-memory-extraction';
 import { acceptsAiEvents, sendAiEvents } from '../utils/ai-event-stream';
 import { controlledSalesActionInput, decideControlledSalesAction, listControlledSalesActions, listCustomerSalesMemory, proposeControlledSalesAction } from '../services/agent/controlled-sales-actions';
 import {governanceOverview,versionDiff,previewDisable,commitDisable,bulkInput,draftEvidence} from '../services/agent/knowledge-governance';
@@ -169,6 +170,9 @@ router.post('/controlled-actions/:id/decision', requireRole('admin', 'project_ad
 }));
 router.get('/customer-memory/:id', validate({ params: agentSessionParamsSchema }), asyncHandler(async (req, res) => {
   sendSuccess(res, await listCustomerSalesMemory(req.params.id, req.user!));
+}));
+router.post('/customer-memory/:id/extract', messageLimiter, validate({ params: agentSessionParamsSchema, body: extractCustomerMemoryInput }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await extractCustomerMemory(req.params.id, req.body, req.user!));
 }));
 
 router.get('/admin/diagnostics', requireRole('admin'), validate({ query: agentDiagnosticsQuerySchema }), asyncHandler(async (req, res) => {
