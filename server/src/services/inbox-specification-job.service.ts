@@ -6,11 +6,12 @@ import { runWithTenant } from '../models/tenant-context';
 import type { AuthUser } from '../types/express';
 import { requireProjectId } from '../utils/access';
 import { ApiError } from '../utils/ApiError';
-import { canonicalSpecificationSource, inboundSpecificationIdentity, previewInboundSpecifications, type InboundSpecificationKind } from './inbox-specification-preview.service';
+import { canonicalSpecificationSource, inboundSpecificationIdentity, previewInboundSpecifications, type InboundComparisonEvidence, type InboundSpecificationKind } from './inbox-specification-preview.service';
 import { createRfq } from './workbench-rfq.service';
 import { enqueueInboundSpecification } from './inbox-specification-queue';
 import { getCustomerByIdOrThrow } from './customer.service';
 import { revalidateInboundHistory } from './inbox-history.service';
+import { sealInboundComparison } from './inbound-comparison-context.service';
 
 function sourceScope(actor: AuthUser, sourceKind: InboundSpecificationKind, sourceId: string) {
   if (!actor.organizationId || !Types.ObjectId.isValid(actor.organizationId)) throw ApiError.notFound('无权读取来信');
@@ -35,7 +36,7 @@ export async function getInboundSpecification(kind: InboundSpecificationKind, id
       (retryFingerprint || job.preview?.sourceFingerprint !== identity.fingerprint)))) {
     const updated = await InboundSpecification.findOneAndUpdate({ ...scope, _id: job._id, status: job.status, adoptedRfqId: null,
       ...(job.preview ? { 'preview.fingerprint': job.preview.fingerprint } : {}) }, {
-      $set: { status: 'pending', requestedBy: actor.id, attempts: 0, nextAttemptAt: new Date() }, $unset: { preview: 1 },
+      $set: { status: 'pending', requestedBy: actor.id, attempts: 0, nextAttemptAt: new Date() }, $unset: { preview: 1, comparisonContext: 1 },
     }, { new: true });
     job = updated ?? await InboundSpecification.findOne(scope);
   }
@@ -73,8 +74,11 @@ export async function runInboundSpecificationJob(now = new Date()) {
         await InboundSpecification.updateOne(fence, { $set: { status: 'pending', nextAttemptAt: new Date(now.getTime() + 15_000) }, $unset: { lease: 1, leaseUntil: 1 } });
         return;
       }
-      const preview = await previewInboundSpecifications(job.sourceKind, String(job.sourceId), actor);
-      await InboundSpecification.updateOne(fence, { $set: { status: 'ready', preview }, $unset: { lease: 1, leaseUntil: 1, nextAttemptAt: 1 } });
+      let comparison: InboundComparisonEvidence | undefined;
+      const preview = await previewInboundSpecifications(job.sourceKind, String(job.sourceId), actor, evidence => { comparison = evidence; });
+      await InboundSpecification.updateOne(fence, { $set: { status: 'ready', preview,
+        ...(comparison ? { comparisonContext: sealInboundComparison(String(job.organizationId), String(job.projectId), job.sourceKind,
+          String(job.sourceId), preview.fingerprint, job.id, comparison) } : {}) }, $unset: { lease: 1, leaseUntil: 1, nextAttemptAt: 1 } });
     } catch (error) {
       const retry = job.attempts < 3 && (!(error instanceof ApiError) || error.statusCode === 409);
       await InboundSpecification.updateOne(fence, {

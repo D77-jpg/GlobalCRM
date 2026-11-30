@@ -58,7 +58,7 @@ beforeEach(async () => {
 });
 after(async () => { app?.closeAllConnections(); if (app) await new Promise<void>(resolve => app.close(() => resolve())); await mongoose.disconnect(); await memory?.stop(); });
 
-async function fixture() {
+async function fixture(extraText = '') {
   const { MailMessage } = await import('../src/models/MailMessage');
   const { InboundSpecification } = await import('../src/models/InboundSpecification');
   const { previewInboundSpecifications } = await import('../src/services/inbox-specification-preview.service');
@@ -68,7 +68,7 @@ async function fixture() {
     const historical = await models.Customer.create({ organizationId: orgId, projectId, ownerId: actor.id, name: 'Fictional history buyer', email: `historical-${unique}@example.test` });
     const mail = await MailMessage.create({ projectId, customerId: buyer._id, mailboxUserId: actor.id, visibility: 'private', dedupKey: 'request-' + buyer.id,
       threadId: 'request-' + buyer.id, subject: 'Fictional product inquiry', from: 'buyer@example.test', to: ['sales@example.test'], sentAt: new Date(),
-      text: 'Product: Canvas carryall\nMaterial: Cotton\nQuantity: 700 pcs\nSize: 30 x 40 cm' });
+      text: 'Product: Canvas carryall\nMaterial: Cotton\nQuantity: 700 pcs\nSize: 30 x 40 cm' + extraText });
     const quote = await models.Quotation.create({ projectId, customerId: historical._id, quotationNo: 'SIMILAR-' + unique.toUpperCase(), title: 'Fictional accepted quote', status: 'accepted', currency: 'USD',
       notes: 'PRIVATE-NOTES-CANARY', paymentTerms: 'PRIVATE-TERMS-CANARY', items: [{ productName: 'Cotton shopping tote', model: '30 x 40 cm', quantity: 600, unitPrice: 2.71 }], totalAmount: 1626 });
     const preview = await previewInboundSpecifications('mail', mail.id, actor);
@@ -92,7 +92,7 @@ async function scripted(afterPlan?: (input: any) => Promise<void> | void, select
       for (const candidate of input.candidates) assert.deepEqual(Object.keys(candidate).sort(), ['candidate', 'colorSpec', 'model', 'product']);
       await afterPlan?.(input);
     }
-    const result = query ? { plans: [{ requestLine: 0, phrases }] }
+    const result = query ? { plans: [{ requestLine: 0, phrases, disposition: 'confirmed', exclusion: null }] }
       : selection?.(input) ?? { matches: input.candidates.map((candidate: any) => ({ requestLine: 0, candidate: candidate.candidate, relation: 'same_product' })).slice(0, 20) };
     return { text: JSON.stringify(result), output: [], toolCalls: [], usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } };
   };
@@ -243,4 +243,136 @@ test('matching does not write business records or change the legacy specificatio
   await find(f, await scripted());
   const after = await run({ organizationId: orgId }, () => InboundSpecification.findOne({ sourceId: f.mail._id }).lean());
   assert.deepEqual(after, before); assert.equal(await models.CustomerRfq.countDocuments({}), count); assert.equal(await models.Quotation.countDocuments({}), quotations);
+});
+
+test('both model turns receive complete current body including late exclusions, not just extracted fields', async () => {
+  const tail = 'Explicit constraint: no recycled fibres and no alternative product shape.';
+  const f = await fixture('\n' + 'Fictional introduction about store operations. '.repeat(390) + '\n' + tail);
+  const provider = await scripted(); let calls = 0; const create = provider.createTurn.bind(provider);
+  provider.createTurn = async input => {
+    const data = JSON.parse(String(input.input[0].content));
+    assert(data.sourceContext.some((source: any) => source.passages.map((part: any) => part.text).join('').includes(tail)));
+    assert(data.sourceContext.flatMap((source: any) => source.passages.map((part: any) => part.text)).join('').length > 16000);
+    calls++; return create(input);
+  };
+  await find(f, provider); assert.equal(calls, 2);
+});
+
+test('explicit cancellation has exact evidence and produces no candidate search or business action', async () => {
+  const exclusion = 'Cancel this request; we no longer need this product.';
+  const f = await fixture('\n' + exclusion), provider = await scripted(); let calls = 0;
+  provider.createTurn = async request => {
+    calls++;
+    assert.equal(request.outputFormat?.type === 'json_schema' && request.outputFormat.name, 'similar_deal_queries');
+    const source = JSON.parse(String(request.input[0].content)).sourceContext[0];
+    assert.equal(source.passages.map((part: any) => part.text).join(''), f.mail.text, 'numbered evidence must preserve every source character');
+    const passage = source.passages.findIndex((part: any) => part.text.includes('Cancel this request'));
+    assert(passage >= 0);
+    return { text: JSON.stringify({ plans: [{ requestLine: 0, phrases: [], disposition: 'excluded', exclusion: { sourceIndex: 0, passage } }] }),
+      output: [], toolCalls: [], usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } };
+  };
+  const result = await find(f, provider); assert.equal(calls, 1); assert.equal(result.status, 'ready'); assert.deepEqual(result.matches, []);
+  const originalTurn = provider.createTurn;
+  provider.createTurn = async request => { const result = await originalTurn(request), parsed = JSON.parse(result.text); parsed.plans[0].exclusion.passage = 999; result.text = JSON.stringify(parsed); return result; };
+  const invented = await find(f, provider); assert.equal(invented.status, 'partial'); assert(invented.issues.includes('invalid_exclusion_evidence'));
+});
+
+test('email subject participates in the same grounded comparison context', async () => {
+  const f = await fixture(), provider = await scripted();
+  const create = provider.createTurn.bind(provider); let observedSubject = false;
+  provider.createTurn = async request => {
+    const context = JSON.parse(String(request.input[0].content)).sourceContext;
+    observedSubject = context.some((source: any) => source.title === '来信主题' && source.passages.map((part: any) => part.text).join('') === 'Fictional product inquiry');
+    assert(observedSubject); return create(request);
+  };
+  await find(f, provider); assert(observedSubject);
+});
+
+test('oversized or unreadable source context refuses matching instead of silently discarding constraints', async () => {
+  const f = await fixture('\n' + 'Long fictional source. '.repeat(1300) + 'No substitutes.');
+  const provider = await scripted(); provider.createTurn = async () => { throw Error('No model call should occur'); };
+  const result = await find(f, provider);
+  assert.equal(result.status, 'unavailable'); assert(result.issues.includes('request_context_limit'));
+  const next = await fixture();
+  const { MailMessage } = await import('../src/models/MailMessage');
+  await MailMessage.updateOne({ _id: next.mail._id }, { $push: { attachments: { name: 'Explicit limits.pdf', filename: 'limits.pdf', size: 100, blocked: true } } });
+  const { previewInboundSpecifications } = await import('../src/services/inbox-specification-preview.service');
+  const { InboundSpecification } = await import('../src/models/InboundSpecification');
+  next.preview = await run({ organizationId: orgId }, () => previewInboundSpecifications('mail', next.mail.id, actor));
+  await run({ organizationId: orgId }, () => InboundSpecification.updateOne({ sourceId: next.mail._id }, { $set: { preview: next.preview } }));
+  const unreadable = await find(next, provider);
+  assert.equal(unreadable.status, 'unavailable'); assert(unreadable.issues.includes('attachment_unreadable')); assert.deepEqual(unreadable.matches, []);
+});
+
+test('full source cache is encrypted, hidden by default and absent from every existing public preview DTO', async () => {
+  const canary = 'PRIVATE-CONTEXT-CANARY-ONLY-HERE';
+  const f = await fixture('\nDo not use substitutes. ' + canary);
+  await find(f, await scripted());
+  const { InboundSpecification } = await import('../src/models/InboundSpecification');
+  const [publicJob, privateJob] = await run({ organizationId: orgId }, () => Promise.all([
+    InboundSpecification.findOne({ sourceId: f.mail._id }).lean(), InboundSpecification.findOne({ sourceId: f.mail._id }).select('+comparisonContext').lean(),
+  ]));
+  assert(!('comparisonContext' in publicJob!)); assert(privateJob?.comparisonContext);
+  assert(!JSON.stringify(privateJob).includes(canary), 'context plaintext must not be stored in the task');
+  assert.deepEqual(Object.keys(privateJob.comparisonContext).sort(), ['ciphertext', 'iv', 'tag']);
+  const response = await fetch(origin + `/inbox/specifications/mail/${f.mail.id}`, { headers });
+  const dto = await response.text(); assert.equal(response.status, 200);
+  assert(!dto.includes(canary)); assert(!dto.includes('comparisonContext')); assert(!dto.includes('ciphertext'));
+  const { decryptInboundContext, decryptCredential } = await import('../src/services/credential-crypto');
+  assert(decryptInboundContext(privateJob.comparisonContext).includes(canary));
+  assert.throws(() => decryptCredential(privateJob.comparisonContext), 'the same key must not decrypt it under the mail-credential purpose');
+});
+
+test('ciphertext copied from another source is never used as current evidence', async () => {
+  const f = await fixture('\nFIRST-SOURCE-CANARY'), next = await fixture('\nSECOND-SOURCE-CANARY');
+  const { InboundSpecification } = await import('../src/models/InboundSpecification');
+  const { getInboundComparisonContext } = await import('../src/services/inbound-comparison-context.service');
+  await run({ organizationId: orgId }, async () => {
+    await getInboundComparisonContext('mail', f.mail.id, f.preview.fingerprint, actor);
+    const first = await InboundSpecification.findOne({ sourceId: f.mail._id }).select('+comparisonContext');
+    await InboundSpecification.updateOne({ sourceId: next.mail._id }, { $set: { comparisonContext: first!.comparisonContext } });
+    const second = await getInboundComparisonContext('mail', next.mail.id, next.preview.fingerprint, actor);
+    const text = second.sources.map(source => source.text).join('\n');
+    assert(text.includes('SECOND-SOURCE-CANARY')); assert(!text.includes('FIRST-SOURCE-CANARY'));
+  });
+});
+
+test('attachment manifest change during model matching rejects the old context even if extracted fields are unchanged', async () => {
+  const f = await fixture();
+  const { MailMessage } = await import('../src/models/MailMessage');
+  await assert.rejects(find(f, await scripted(async () => {
+    await MailMessage.updateOne({ _id: f.mail._id }, { $push: { attachments: { name: 'new-limits.exe', size: 900, blocked: true } } });
+  })), (error: any) => error.statusCode === 409);
+});
+
+test('specification worker captures encrypted full evidence while keeping the preview contract unchanged', async () => {
+  const f = await fixture('\nWORKER-PRIVATE-CONTEXT-CANARY');
+  const { InboundSpecification } = await import('../src/models/InboundSpecification');
+  const { getInboundSpecification, runInboundSpecificationJob } = await import('../src/services/inbox-specification-job.service');
+  await run({ organizationId: orgId }, () => InboundSpecification.deleteOne({ sourceId: f.mail._id }));
+  await run({ organizationId: orgId }, () => getInboundSpecification('mail', f.mail.id, actor, true));
+  await runInboundSpecificationJob();
+  const job = await run({ organizationId: orgId }, () => InboundSpecification.findOne({ sourceId: f.mail._id }).select('+comparisonContext'));
+  assert.equal(job?.status, 'ready'); assert(job.comparisonContext);
+  const { decryptInboundContext } = await import('../src/services/credential-crypto');
+  assert(decryptInboundContext(job.comparisonContext).includes('WORKER-PRIVATE-CONTEXT-CANARY'));
+  assert(!JSON.stringify(job.preview).includes('WORKER-PRIVATE-CONTEXT-CANARY'));
+});
+
+test('adopting an RFQ preserves the hidden ciphertext and never copies complete private context into the RFQ', async () => {
+  const canary = 'PRIVATE-NON-SPEC-CONTEXT-CANARY';
+  const f = await fixture('\n' + canary);
+  await find(f, await scripted());
+  const { InboundSpecification } = await import('../src/models/InboundSpecification');
+  const { adoptInboundSpecification } = await import('../src/services/inbox-specification-job.service');
+  await run({ organizationId: orgId }, async () => {
+    const before = await InboundSpecification.findOne({ sourceId: f.mail._id }).select('+comparisonContext').lean();
+    const adopted = await adoptInboundSpecification('mail', f.mail.id, f.preview.fingerprint, actor);
+    assert(adopted?.id);
+    const after = await InboundSpecification.findOne({ sourceId: f.mail._id }).select('+comparisonContext').lean();
+    assert.deepEqual(after?.comparisonContext, before?.comparisonContext);
+    const rfq = await models.CustomerRfq.findById(adopted.id).lean();
+    assert(rfq); assert(!JSON.stringify(rfq).includes(canary));
+    assert.equal(rfq.lines[0].product, 'Canvas carryall'); assert.equal(rfq.lines[0].qty, '700');
+  });
 });

@@ -1,6 +1,7 @@
 import './tenant-setup';
 import { Schema, model, type Types } from 'mongoose';
 import type { previewInboundSpecifications } from '../services/inbox-specification-preview.service';
+import type { EncryptedSecret } from '../services/credential-crypto';
 
 type SpecificationPreview = Awaited<ReturnType<typeof previewInboundSpecifications>>;
 
@@ -16,6 +17,7 @@ interface IInboundSpecification {
   lease?: string;
   leaseUntil?: Date;
   preview?: SpecificationPreview;
+  comparisonContext?: EncryptedSecret;
   adoptedRfqId?: Types.ObjectId;
   adoptedBy?: Types.ObjectId;
   adoptedAt?: Date;
@@ -33,6 +35,7 @@ const schema = new Schema<IInboundSpecification>({
   lease: String,
   leaseUntil: Date,
   preview: Schema.Types.Mixed,
+  comparisonContext: { type: Schema.Types.Mixed, select: false },
   adoptedRfqId: Schema.Types.ObjectId,
   adoptedBy: Schema.Types.ObjectId,
   adoptedAt: Date,

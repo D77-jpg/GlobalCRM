@@ -12,7 +12,7 @@ import { resolveAgentProvider } from './agent/ai-settings.service';
 import type { AgentProvider } from './agent/provider';
 import { translateLetter } from './agent/translation.service';
 import { getConversationOrThrow, loadWhatsAppAttachment } from './channels.service';
-import { parserConfig, runParser } from './knowledge/parser-process';
+import { configHash, PARSER_VERSION, parserConfig, runParser } from './knowledge/parser-process';
 import { getObject } from './storage.service';
 import { attachExactSpecEvidence, extractInboundSpecs, inboundSpecFields, inboundSpecsToRfq, mergeInboundSpecs, type InboundSpecText } from './inbox-specifications';
 import { getCustomerByIdOrThrow } from './customer.service';
@@ -59,7 +59,9 @@ async function material(kind: InboundSpecificationKind, id: string, actor: AuthU
         read: () => getObject(`mail/${String(message.projectId)}/${filename}`, parserConfig.maxBytes) }];
     });
     return { title: message.subject || '来信规格', customerId: String(message.customerId ?? ''),
-      text: stripQuotedReplyHistory(freshReplyText(message.text, message.html)), files, waitingForAttachment: false };
+      text: stripQuotedReplyHistory(freshReplyText(message.text, message.html)), files, waitingForAttachment: false,
+      unreadableAttachments: message.attachments.length - files.length,
+      attachmentManifest: message.attachments.map(file => [String(file._id), file.name, file.filename, file.size, file.blocked]) };
   }
   const { message, conversation } = await scopedChannelMessage(id, actor);
   const media = message.media;
@@ -69,7 +71,9 @@ async function material(kind: InboundSpecificationKind, id: string, actor: AuthU
     read: async () => (await loadWhatsAppAttachment(message.id, actor)).bytes,
   }] : [];
   return { title: '渠道来信规格', customerId: String(conversation.customerId ?? ''), text: message.text,
-    files, waitingForAttachment: media?.status === 'pending' || media?.status === 'running' };
+    files, waitingForAttachment: media?.status === 'pending' || media?.status === 'running',
+    unreadableAttachments: Math.max(message.attachments.length, media ? 1 : 0) - files.length,
+    attachmentManifest: [message.attachments, media] };
 }
 
 function materialFingerprint(source: Awaited<ReturnType<typeof material>>) {
@@ -80,6 +84,73 @@ function materialFingerprint(source: Awaited<ReturnType<typeof material>>) {
 export async function inboundSpecificationIdentity(kind: InboundSpecificationKind, id: string, actor: AuthUser) {
   const source = await material(kind, id, actor);
   return { fingerprint: materialFingerprint(source), customerId: source.customerId, waitingForAttachment: source.waitingForAttachment };
+}
+
+export interface InboundComparisonEvidence {
+  fingerprint: string;
+  sources: InboundSpecText[];
+  complete: boolean;
+  retryable: boolean;
+  issues: string[];
+}
+
+function comparisonFingerprint(source: Awaited<ReturnType<typeof material>>) {
+  return createHash('sha256').update(JSON.stringify(['inbound-comparison-v1', materialFingerprint(source),
+    source.attachmentManifest, PARSER_VERSION, configHash])).digest('hex');
+}
+
+export async function inboundComparisonIdentity(kind: InboundSpecificationKind, id: string, actor: AuthUser) {
+  const source = await material(kind, id, actor);
+  return { fingerprint: comparisonFingerprint(source), specificationSourceFingerprint: materialFingerprint(source) };
+}
+
+/** Read the same safely scoped attachments once, sharing parsing with extraction.
+ * Comparison preserves all parsed paragraphs; old extraction's page bound stays intact. */
+async function readEvidence(kind: InboundSpecificationKind, id: string, source: Awaited<ReturnType<typeof material>>) {
+  const warnings: string[] = [];
+  const evidence: InboundSpecText[] = [{ id: `${kind}:${id}`, title: kind === 'mail' ? '邮件正文' : '渠道正文', text: source.text }];
+  const comparison: InboundComparisonEvidence = { fingerprint: comparisonFingerprint(source), sources: [], complete: true, retryable: false, issues: [] };
+  let length = 0;
+  const append = (item: InboundSpecText) => {
+    if (length + item.text.length > 512_000 || comparison.sources.length >= 256) {
+      comparison.complete = false; comparison.issues.push('comparison_storage_limit'); return;
+    }
+    length += item.text.length; comparison.sources.push(item);
+    if (item.reviewRequired) comparison.issues.push('source_review_required');
+  };
+  append(evidence[0]);
+  if (source.waitingForAttachment) { warnings.push('附件正在归档，请稍后重新提取'); comparison.complete = false; comparison.retryable = true; comparison.issues.push('attachment_pending'); }
+  if (source.unreadableAttachments) { comparison.complete = false; comparison.issues.push('attachment_unreadable'); }
+  const timeout = AbortSignal.timeout(55_000);
+  for (const file of source.files.slice(0, 3)) {
+    try {
+      timeout.throwIfAborted();
+      const data = await file.read(); timeout.throwIfAborted();
+      const hash = createHash('sha256').update(data).digest('hex');
+      const parsed = await runParser(data, file.extension, hash, timeout, async () => undefined);
+      for (const [index, chunk] of parsed.chunks.entries()) {
+        const item = { id: `${kind}:${id}:${file.id}:${chunk.ordinal}`, title: file.name,
+          text: chunk.content, page: typeof chunk.location.page === 'number' ? chunk.location.page : undefined,
+          reviewRequired: chunk.reviewRequired };
+        append(item); if (index < 15) evidence.push(item);
+      }
+      if (parsed.state !== 'succeeded') { comparison.complete = false; comparison.issues.push('attachment_partial'); }
+      if (parsed.chunks.length > 15) warnings.push('附件页数较多，请查看原件核对剩余规格');
+    } catch {
+      warnings.push('部分附件解析失败，请查看原件补录'); comparison.complete = false; comparison.retryable = true; comparison.issues.push('attachment_parse_failed');
+    }
+  }
+  if (source.files.length > 3) { warnings.push('本次仅解析前三个附件，请查看其余原件'); comparison.complete = false; comparison.issues.push('attachment_limit'); }
+  comparison.issues = [...new Set(comparison.issues)];
+  return { evidence, warnings, comparison };
+}
+
+export async function loadInboundComparisonEvidence(kind: InboundSpecificationKind, id: string, actor: AuthUser) {
+  const source = await material(kind, id, actor);
+  const result = await readEvidence(kind, id, source);
+  const current = await material(kind, id, actor);
+  if (comparisonFingerprint(source) !== comparisonFingerprint(current)) throw ApiError.conflict('来信或附件已变化，请重新核对');
+  return result.comparison;
 }
 
 const modelRows = z.object({ rows: z.array(z.object({ sourceId: z.string().max(180), fields: z.array(z.object({
@@ -147,32 +218,10 @@ export async function modelSpecificationSuggestions(evidence: InboundSpecText[],
   return { lines: attachExactSpecEvidence(evidence, inWindow), truncated };
 }
 
-export async function previewInboundSpecifications(kind: InboundSpecificationKind, id: string, actor: AuthUser) {
+export async function previewInboundSpecifications(kind: InboundSpecificationKind, id: string, actor: AuthUser,
+  captureComparison?: (evidence: InboundComparisonEvidence) => void) {
   const source = await material(kind, id, actor);
-  const warnings: string[] = [];
-  if (source.waitingForAttachment) warnings.push('附件正在归档，请稍后重新提取');
-  const evidence: InboundSpecText[] = [{ id: `${kind}:${id}`, title: kind === 'mail' ? '邮件正文' : '渠道正文', text: source.text }];
-
-  // OCR is bounded independently of the existing attachment download contract.
-  const timeout = AbortSignal.timeout(55_000);
-  for (const file of source.files.slice(0, 3)) {
-    try {
-      timeout.throwIfAborted();
-      const data = await file.read();
-      timeout.throwIfAborted();
-      const hash = createHash('sha256').update(data).digest('hex');
-      const parsed = await runParser(data, file.extension, hash, timeout, async () => undefined);
-      for (const chunk of parsed.chunks.slice(0, 15)) {
-        evidence.push({ id: `${kind}:${id}:${file.id}:${chunk.ordinal}`, title: file.name,
-          text: chunk.content, page: typeof chunk.location.page === 'number' ? chunk.location.page : undefined,
-          reviewRequired: chunk.reviewRequired });
-      }
-      if (parsed.chunks.length > 15) warnings.push('附件页数较多，请查看原件核对剩余规格');
-    } catch {
-      warnings.push('部分附件解析失败，请查看原件补录');
-    }
-  }
-  if (source.files.length > 3) warnings.push('本次仅解析前三个附件，请查看其余原件');
+  const { warnings, evidence, comparison } = await readEvidence(kind, id, source);
 
   const ruleEvidence = evidence.map((item, i) => ({ ...item, text: item.text.slice(0, i ? 12000 : 16000) }));
   let lines = extractInboundSpecs(ruleEvidence);
@@ -212,10 +261,11 @@ export async function previewInboundSpecifications(kind: InboundSpecificationKin
     if (customer.archivedAt) throw ApiError.conflict('请先恢复已归档客户');
   }
   const sourceFingerprint = materialFingerprint(source);
-  if (sourceFingerprint !== materialFingerprint(current)) {
+  if (sourceFingerprint !== materialFingerprint(current) || comparisonFingerprint(source) !== comparisonFingerprint(current)) {
     throw ApiError.conflict('来信或附件已变化，请重新提取规格');
   }
   const fingerprint = createHash('sha256').update(JSON.stringify([sourceFingerprint, lines, rfqLines])).digest('hex');
+  captureComparison?.(comparison);
   return { source: { kind, id, title: source.title, customerId: source.customerId || null }, sourceFingerprint, fingerprint, lines, rfqLines, history, translation,
     warnings: [...new Set(warnings)] };
 }
