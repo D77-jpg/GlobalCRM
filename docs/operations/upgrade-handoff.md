@@ -2,7 +2,7 @@
 
 ## 最新接续：完整来信/附件语境与段落引用已验
 
-当前feat/globalsite-similar-deals、接续bd01ae9，本批应用提交及冻结备份待本次提交后回填。新增私有inbound-comparison-context服务，Worker共用附件解析并加密完整来源缓存；默认字段隐藏、绑定组织/项目/来源/预览/任务，不改旧DTO。相似模型带主题、正文、附件全文，缺失/超长拒绝静默截断；模型送前后复查权限及候选。取消请求区分confirmed/excluded/unclear，出处改为原文段落编号，未增加语种或样本特例。[本批八项验收](inbound-comparison-context-evidence.md)。
+当前feat/globalsite-similar-deals、接续bd01ae9，本批应用提交1ea52c138cfc1a60555c726ffb639c93ed97b55d。新增私有inbound-comparison-context服务，Worker共用附件解析并加密完整来源缓存；默认字段隐藏、绑定组织/项目/来源/预览/任务，不改旧DTO。相似模型带主题、正文、附件全文，缺失/超长拒绝静默截断；模型送前后复查权限及候选。取消请求区分confirmed/excluded/unclear，出处改为原文段落编号，未增加语种或样本特例。[本批八项验收](inbound-comparison-context-evidence.md)。
 
 根typecheck/build通过，161项检查已通过（相关21、真实附件解析4、集成83、安全22、健康5、规格10、工作台16），lint保持11既有警告0错误。本机解析venv原Python基础路径失效，标准升级到同版本已安装3.12.14，固定依赖/OCR/tokenizer核验没改；真实解析4/4，失败日志保留。未读写server/.env/server/uploads。
 
@@ -10,7 +10,7 @@
 
 独立18122最终测试容器globalcrm-context-browser、库cdlm_context_preview_1796041169277、镜像globalcrm-rehearsal-server:full-context3，ID sha256:e71462450cd27ae9f1e707f1c8559794f87a7a7d06745b32672a5b83f16fe8f0。实际新→旧similar-deals2→新、八集合零差异及私有密文保留已验证，独立恢复114集合/10292文档/716索引零差异，以similar-context-switches.jsonl、compatibility/restore最终回执为准；不能混成生产语料或正式拓扑验收。18122尚无Linux解析器：正文正式模型HTTP通过（候选上限partial），真实附件+正式模型联合在一次性本机HTTP/内存库和锁定Windows解析器验证，不能称18122附件运行环境齐备。原18120/其他体验入口及R8不改。
 
-应用冻结脚本similar-context-freeze.cjs使用本批实际应用commit作为参数；本地提交、私有bundle恢复/fsck回执提交后回填。所有脚本/模型输出/截图和凭据仅本地忽略目录，禁止推送公开仓库。桌宠18118仍只预览，报价列表50条问题需先出效果图认可。下一步先完善预发解析环境、大库覆盖及三种有依据回复的后台，继续偏好/早会/全局AI和全部旧问题；界面待确认不暂停后台。原71分、生产暂缓及人工/渠道/业务独立复标门槛保留。原R8运行号ee393ff5-0a9d-4288-b7e9-4a6732d1a9e9在20:32为500探测、50/144对账，采样240064和观察280380本机核实存活；最早12/1 12:13:28满24小时，不覆盖新代码。
+最终运行888个API构建文件及242个Web文件与当前构建和应用提交逐一核对，回执similar-context-frozen.json；私有bundle已恢复/fsck核对，定位similar-context-code-backup.json所指回执。所有脚本/模型输出/截图和凭据仅本地忽略目录，禁止推送公开仓库。桌宠18118仍只预览，报价列表50条问题需先出效果图认可。下一步先完善预发解析环境、大库覆盖及三种有依据回复的后台，继续偏好/早会/全局AI和全部旧问题；界面待确认不暂停后台。原71分、生产暂缓及人工/渠道/业务独立复标门槛保留。原R8运行号ee393ff5-0a9d-4288-b7e9-4a6732d1a9e9在20:32为500探测、50/144对账，采样240064和观察280380本机核实存活；最早12/1 12:13:28满24小时，不覆盖新代码。
 
 ## 最新接续：相似成交后台R2完成本批技术验证
 
