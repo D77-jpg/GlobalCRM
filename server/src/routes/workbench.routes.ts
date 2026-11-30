@@ -4,6 +4,7 @@ import { requireAuth, requireRole } from '../middleware/auth.middleware';
 import { validate } from '../middleware/validate.middleware';
 import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess } from '../utils/pagination';
+import { parseRfqMatch, rfqEtag } from '../utils/rfq-precondition';
 import {
   confirmProjectPolicy,
   createProjectPolicy,
@@ -419,11 +420,13 @@ router.put('/rfqs/:id', validate({
     notes: z.string().trim().max(2000).optional(),
   }),
 }), asyncHandler(async (req, res) => {
-  sendSuccess(res, await updateRfq(req.params.id, req.body, req.user!));
+  const result = await updateRfq(req.params.id, req.body, req.user!, parseRfqMatch(req.get('If-Match')));
+  res.setHeader('ETag', rfqEtag(result.id, result.updatedAt));
+  sendSuccess(res, result);
 }));
 
 router.delete('/rfqs/:id', validate({ params: idParams }), asyncHandler(async (req, res) => {
-  await deleteRfq(req.params.id, req.user!);
+  await deleteRfq(req.params.id, req.user!, parseRfqMatch(req.get('If-Match')));
   sendSuccess(res, { deleted: true });
 }));
 
@@ -435,7 +438,7 @@ router.get('/rfqs/:id/costing-xlsx', validate({ params: idParams }), asyncHandle
 }));
 
 router.post('/rfqs/:id/convert-quotation', validate({ params: idParams }), asyncHandler(async (req, res) => {
-  sendSuccess(res, await convertRfqToQuotation(req.params.id, req.user!), 201);
+  sendSuccess(res, await convertRfqToQuotation(req.params.id, req.user!, undefined, parseRfqMatch(req.get('If-Match'))), 201);
 }));
 
 export default router;

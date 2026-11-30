@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { quotationWriteHeaders, quotationWriteMessage } from '@/lib/quotation-version';
+import { rfqWriteHeaders, rfqWriteMessage } from '@/lib/rfq-version';
 import { useWorkspaceDirty, useWorkspacePage } from '@/components/workspace/workspace-context';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
@@ -188,6 +189,7 @@ export function QuotationsPage(): React.JSX.Element {
 
   // RFQ state
   const [rfqEditingId, setRfqEditingId] = React.useState<string | null>(null);
+  const [rfqEditingUpdatedAt, setRfqEditingUpdatedAt] = React.useState<string>();
   const [rfqCustomerId, setRfqCustomerId] = React.useState(preselectedCustomerId);
   const [rfqTitle, setRfqTitle] = React.useState('');
   const [rfqDestination, setRfqDestination] = React.useState('');
@@ -479,7 +481,7 @@ export function QuotationsPage(): React.JSX.Element {
     const rfq = rfqs.find(item => item.id === requestedRfq);
     if (!rfq) return;
     cleanRfq.current = true;
-    setTab('rfq');setRfqEditingId(rfq.id);setRfqCustomerId(rfq.customerId);setRfqTitle(rfq.title);
+    setTab('rfq');setRfqEditingId(rfq.id);setRfqEditingUpdatedAt(rfq.updatedAt);setRfqCustomerId(rfq.customerId);setRfqTitle(rfq.title);
     setRfqDestination(rfq.destination);setRfqIncoterm(rfq.incoterm);setRfqNotes(rfq.notes);setRfqLines(rfq.lines);
   }, [requestedRfq, loading, rfqs, rfqEditingId]);
 
@@ -524,7 +526,7 @@ export function QuotationsPage(): React.JSX.Element {
           incoterm: rfqIncoterm,
           notes: rfqNotes,
           lines: validLines,
-        });
+        }, { headers: rfqWriteHeaders(rfqEditingId, rfqEditingUpdatedAt) });
         toast.success('RFQ 核价单已更新');
       } else {
         await apiPost('/workbench/rfqs', {
@@ -538,12 +540,13 @@ export function QuotationsPage(): React.JSX.Element {
         toast.success('RFQ 核价单已创建');
       }
       setRfqEditingId(null);
+      setRfqEditingUpdatedAt(undefined);
       setRfqTitle('');
       setRfqLines([EMPTY_RFQ_LINE()]);
       cleanRfq.current = true;
       await loadAll();
     } catch (e) {
-      toast.error(toErrorMessage(e, 'RFQ 保存失败'));
+      toast.error(rfqWriteMessage(e, 'RFQ 保存失败'));
     } finally {
       setSaving(false);
     }
@@ -555,12 +558,12 @@ export function QuotationsPage(): React.JSX.Element {
         loadQuotationToEditor(await apiGet<Quotation>(`/quotations/${rfq.quotationId}`));
         return;
       }
-      const res = await apiPost<{ rfq: RfqDto; quotation: Quotation }>(`/workbench/rfqs/${rfq.id}/convert-quotation`, {});
+      const res = await apiPost<{ rfq: RfqDto; quotation: Quotation }>(`/workbench/rfqs/${rfq.id}/convert-quotation`, {}, { headers: rfqWriteHeaders(rfq.id, rfq.id === rfqEditingId ? rfqEditingUpdatedAt : rfq.updatedAt) });
       toast.success(`已转为报价单 ${res.quotation.quotationNo}`);
       await loadAll();
       loadQuotationToEditor(res.quotation);
     } catch (e) {
-      toast.error(toErrorMessage(e, '转换失败'));
+      toast.error(rfqWriteMessage(e, '转换失败'));
     }
   };
 
@@ -1131,6 +1134,7 @@ export function QuotationsPage(): React.JSX.Element {
                       if (workspace && rfqEditingId !== r.id) { workspace.open('/quotations?view=rfq&rfqId=' + r.id); return; }
                       cleanRfq.current = true;
                       setRfqEditingId(r.id);
+                      setRfqEditingUpdatedAt(r.updatedAt);
                       setRfqCustomerId(r.customerId);
                       setRfqTitle(r.title);
                       setRfqDestination(r.destination);
@@ -1151,12 +1155,12 @@ export function QuotationsPage(): React.JSX.Element {
                       aria-label={`删除核价单 ${r.rfqNo}`}
                       onClick={() => {
                         if (!window.confirm(`确定删除 RFQ 核价单「${r.rfqNo} · ${r.title}」吗？删除后无法恢复。`)) return;
-                        void apiDelete(`/workbench/rfqs/${r.id}`)
+                        void Promise.resolve().then(() => apiDelete(`/workbench/rfqs/${r.id}`, { headers: rfqWriteHeaders(r.id, r.id === rfqEditingId ? rfqEditingUpdatedAt : r.updatedAt) }))
                           .then(() => {
                             toast.success(`已删除核价单 ${r.rfqNo}`);
                             return loadAll();
                           })
-                          .catch((e) => toast.error('删除核价单失败', { description: toErrorMessage(e) }));
+                          .catch((e) => toast.error('删除核价单失败', { description: rfqWriteMessage(e) }));
                       }}
                     >
                       <Trash2 className="h-3.5 w-3.5" />

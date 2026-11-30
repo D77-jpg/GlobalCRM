@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { after, before, test } from 'node:test';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { MongoMemoryReplSet } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
 
 process.env.NODE_ENV = 'test';
@@ -11,7 +11,7 @@ process.env.JWT_SECRET ||= ['wb', 'quote', 'fixture', 'jwt', 'secret', '0'.repea
 process.env.ADMIN_PASSWORD ||= 'wb-quote-fixture-admin-password';
 process.env.API_RATE_LIMIT_MAX = '100000';
 
-let memory: MongoMemoryServer;
+let memory: MongoMemoryReplSet;
 let server: Server;
 let base = '';
 let projectId = '';
@@ -51,7 +51,7 @@ async function reqAs(jarRef: 'admin' | 'sales', method: string, path: string, bo
 }
 
 before(async () => {
-  memory = await MongoMemoryServer.create();
+  memory = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
   await mongoose.connect(memory.getUri('wb_quotations_rfq_fixture'));
   const { createApp } = await import('../src/app');
   const models = await import('../src/models');

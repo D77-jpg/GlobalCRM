@@ -1,5 +1,13 @@
 # GlobalCRM 升级会话交接
 
+## 最新：核价单多人编辑与转换事务已完成
+
+当前feat/globalsite-rfq-concurrency，从d84491d接续。原updatedAt作打开时条件，保存/删除CAS且时间单调，转换先围栏、创建与关联共事务，复用原AI外部事务。147项、双网页冲突保留输入、680件唯一报价、114集合/143文档/716索引恢复与新旧读取通过。[细节及放行边界](rfq-write-preconditions.md)。
+
+整合入口http://quote.localhost:18108/，rfq-guard1、globalcrm-rfqguard-browser，定位`tmp/upgrade-rehearsal/rfq-concurrency-preview-latest.json`。CUA tab9保留新报价，tab10纯测试输入还原后关闭。18106及其他候选不变；原布局不变，无迁移。旧客户端无条件兼容，旧API回退须暂停编辑/转换并协调全员刷新。
+
+AI提交d84491d私有bundle已恢复核验，回执`code-backups/d84491dd7852-pAeAnx/receipt.json`。本批下一步本地提交、冻结和bundle恢复核验，完成后继续原AI响应、相似成交、三策略、偏好、早会和全局指令；新AI界面先出图。原71分、真实渠道/人工、R8完整长稳及生产暂缓不变，不因长稳尚未满24小时停研发。
+
 ## 最新：材料范围及多语言件数独立验收
 
 当前 `feat/globalsite-spec-grounding` 从 `ba1c376` 接续。证据与RFQ转换共用件数单位表，模型选完整原文成分/等级，算法修订使旧未采纳预览失效、已采纳RFQ不动。无界面布局、依赖或迁移。[140项检查、正式模型、网页与恢复回退](phase4-spec-grounding.md)。
