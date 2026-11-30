@@ -1,5 +1,15 @@
 # GlobalCRM 升级会话交接
 
+## 当前接续：桌宠本批技术验收完成，继续AI回答与原遗留
+
+应用9dfb48aec20a566582714e1d79aada36fc7f7351，分支feat/globalsite-ai-companion；[本批八项证据、失败和剩余](crm-ai-companion-evidence.md)。用户已批准18118柯基，真实隔离体验 http://work.localhost:18124/ ，CUA iab ID2/tab18留在Linden真实草稿对话，已markDeliverable并browser-complete。使用原GlobalCRM-Daily-Work-AI/deepseek-flash，不重配密钥；真实Northstar/Linden任务均awaiting_review，合计非草稿邮件0。原页面、导航、今日工作与页签不改，正式生产和其他候选不动。
+
+最终companion5镜像sha256:7c2087a4c43595057bf23d158fc146341bfb780b49a18ce0009a93f5d815c40c，库cdlm_companion_preview_1796044138938；890API/244Web/6解析文件与构建和提交逐一核对，29包锁通过。根三检及255个不同检查通过，11既有lint警告。已修本轮引入的轮询清空循环；实际准备任务前后任务GET24、草稿GET26、429为0，原600/分钟未改。新会话问题不消失、重开滚到底部、拖动/键盘/隐藏及390小屏实际通过；该账号仅Genesis，未声称三品牌浏览器验收。
+
+114集合/10412文档/716索引及6附件独立恢复零差异；实际新版→parser-runtime2→原固定新版，13个业务/Agent集合零差异。旧版有原AI缺陷，回退须暂停受影响AI；不要说功能等价。冻结/恢复/回退/请求计数回执均companion-*，应用私有bundle恢复/fsck通过，定位companion-code-backup.json。运行/检查session均结束，不再poll旧session。Ego空间5为代理创建的失败输入验证页，用户空间0和其他原页面不动。
+
+下一步先修实际内部问答partial及核对后表头消失的问题，不降低核对或改样本；再补报价上下文、真正三业务策略、长期偏好和定时早会、相似成交大库/尾延迟/界面及原全部遗留。报价列表50条问题先出图审批。三品牌独立人工复标、真实渠道及试点签认仍无资料，不阻塞技术整改。原71分/生产暂缓不变；R8的c4201f2独立长稳21:58为586探测、59/144已对账，最早12/1 12:13:28满24小时，不覆盖桌宠新代码。
+
 ## 最新接续：附件镜像已冻结，桌宠具体交互已批准
 
 当前feat/globalsite-parser-runtime、应用6cdf4846c72e6637cac05572b19a498068bf91e7。18122最终parser-runtime2、镜像sha256:b3dfb6a48932be3e01d9800a64e40e87234a7c383e05322b05ecf4d7507d9060，基础业务源码仍1ea52c1。完整29包requirements.lock、固定Python基础镜像和原OCR/分词器核验；`.cache`/`__pycache__`排除，普通核心镜像不变。[本批八项证据](parser-runtime-evidence.md)。
