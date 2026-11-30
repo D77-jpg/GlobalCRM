@@ -40,7 +40,7 @@ function projectScope(actor: AuthUser) {
   return { organizationId: new Types.ObjectId(actor.organizationId), projectId: requireProjectId(actor) };
 }
 
-async function sourceFor(input: ProposalInput, actor: AuthUser, session?: ClientSession) {
+export async function readControlledSalesSource(input: ProposalInput, actor: AuthUser, session?: ClientSession) {
   const scope = { ...projectScope(actor), customerId: new Types.ObjectId(input.customerId), _id: input.sourceId };
   const customer = await getCustomerByIdOrThrow(input.customerId, actor);
   if (customer.archivedAt) throw ApiError.conflict('请先恢复已归档客户');
@@ -84,7 +84,8 @@ function dto(action: AgentActionDocument) {
     resultId: action.resultId?.toString(), createdAt: action.createdAt };
 }
 
-export async function proposeControlledSalesAction(input: ProposalInput, actor: AuthUser) {
+export async function proposeControlledSalesAction(input: ProposalInput, actor: AuthUser,
+  provenance?: { expectedSourceFingerprint: string; sessionId: string; runId: string }) {
   input = { ...input, customerId: input.customerId.toLowerCase(), sourceId: input.sourceId.toLowerCase() };
   if (input.kind === 'followup') input = { ...input, dueAt: new Date(input.dueAt).toISOString() };
   if (input.kind === 'visit') input = { ...input, visitedAt: new Date(input.visitedAt).toISOString() };
@@ -92,16 +93,20 @@ export async function proposeControlledSalesAction(input: ProposalInput, actor: 
   const previous = await AgentAction.findOne(scope);
   if (previous) {
     await getCustomerByIdOrThrow(input.customerId, actor);
-    if (input.kind === 'memory' && input.sourceKind && input.sourceKind !== 'workbench') await sourceFor(input, actor);
+    if (provenance || input.kind === 'memory' && input.sourceKind && input.sourceKind !== 'workbench') {
+      const source = await readControlledSalesSource(input, actor);
+      if (provenance && (source.fingerprint !== provenance.expectedSourceFingerprint || previous.arguments.sourceFingerprint !== provenance.expectedSourceFingerprint)) throw ApiError.conflict('来源已变化，请重新核对建议');
+    }
     if (hash(previous.arguments.input) !== hash(input)) throw ApiError.conflict('提交标识已用于其他建议');
     return dto(previous);
   }
-  const source = await sourceFor(input, actor);
+  const source = await readControlledSalesSource(input, actor);
+  if (provenance && source.fingerprint !== provenance.expectedSourceFingerprint) throw ApiError.conflict('来源已变化，请重新核对建议');
   const { requestKey: _requestKey, ...businessInput } = input;
   const businessKey = hash([businessInput, source.fingerprint]);
   const proposalDigest = hash([input, source.fingerprint]);
   try {
-    return dto(await AgentAction.create({ ...scope, riskLevel: 'write', requiresApproval: true, approvalStatus: 'pending', executionStatus: 'pending',
+    return dto(await AgentAction.create({ ...scope, ...(provenance ? { sessionId: provenance.sessionId, runId: provenance.runId } : {}), riskLevel: 'write', requiresApproval: true, approvalStatus: 'pending', executionStatus: 'pending',
       arguments: { input, sourceFingerprint: source.fingerprint, sourceTitle: source.title, sourceSummary: source.summary, customerId: input.customerId }, proposalDigest, businessKey }));
   } catch (error) {
     if ((error as { code?: number }).code !== 11000) throw error;
@@ -128,13 +133,13 @@ export async function listControlledSalesActions(actor: AuthUser) {
   })).map(String));
   const permitted = await Promise.all(proposals.filter(row => visible.has(row.input.customerId)).map(async row => {
     if (row.input.kind !== 'memory' || !row.input.sourceKind || row.input.sourceKind === 'workbench') return row;
-    try { await sourceFor(row.input, actor); return row; }
+    try { await readControlledSalesSource(row.input, actor); return row; }
     catch (error) { if (error instanceof ApiError && [403, 404, 409].includes(error.statusCode)) return null; throw error; }
   }));
   return permitted.filter((row): row is NonNullable<typeof row> => row !== null);
 }
 
-async function executeApproved(input: ProposalInput, source: Awaited<ReturnType<typeof sourceFor>>, action: AgentActionDocument,
+async function executeApproved(input: ProposalInput, source: Awaited<ReturnType<typeof readControlledSalesSource>>, action: AgentActionDocument,
   actor: AuthUser, session: ClientSession) {
   if (input.kind === 'quotation') return (await convertRfqToQuotation(input.sourceId, actor, { session, updatedAt: source.updatedAt })).quotation.id;
   if (input.kind === 'followup') {
@@ -192,7 +197,7 @@ export async function decideControlledSalesAction(id: string, proposalDigest: st
       if (action.approvalStatus === status) return dto(action);
       if (action.approvalStatus !== 'pending') throw ApiError.conflict('建议已审核');
 
-      const source = decision === 'approve' ? await sourceFor(input, actor, session) : undefined;
+      const source = decision === 'approve' ? await readControlledSalesSource(input, actor, session) : undefined;
       if (source && source.fingerprint !== action.arguments.sourceFingerprint) throw ApiError.conflict('来源已更新，请重建建议');
       if (source) {
         const submitted = await User.findOne({ _id: action.userId, organizationId: scope.organizationId, status: { $ne: 'disabled' } }).session(session);

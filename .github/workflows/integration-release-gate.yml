@@ -123,6 +123,10 @@ jobs:
         run: |
           npm run test:memory-automation
           npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/customer-memory-automation.test.ts
+      - name: Natural-language previews, delegation and original approval boundary
+        run: |
+          npm run test:controlled-chat
+          npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/controlled-chat.test.ts
       - name: Bounded buyer preference mail scans at thirty thousand accounts
         run: |
           node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/customer-memory-capacity.test.ts

@@ -39,6 +39,7 @@
     "test:similar-deals": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/inbound-similar-deals.test.ts",
     "test:comparison-attachments": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/inbound-comparison-attachments.test.ts",
     "test:controlled-sales": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/controlled-sales-actions.test.ts",
+    "test:controlled-chat": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/controlled-chat.test.ts",
     "test:memory-automation": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/customer-memory-automation.test.ts tests/customer-memory-extraction.test.ts",
     "test:deal-radar": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/deal-radar.test.ts",
     "test:ai-settings": "node --require ./tests/os-user-info.cjs --import tsx --test tests/ai-settings.test.ts tests/ai-providers.test.ts",

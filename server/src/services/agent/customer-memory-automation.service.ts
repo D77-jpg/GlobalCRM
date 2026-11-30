@@ -72,10 +72,11 @@ export async function listCustomerMemoryJobs(actor: AuthUser, before?: string) {
   }
   return { items, nextCursor: rows.length > 30 ? rows[29].id : null };
 }
-export async function getCustomerMemoryJob(id: string, actor: AuthUser) {
+export async function getCustomerMemoryJob(id: string, actor: AuthUser, includeReviewPolicy = false) {
   const current = await currentMemoryActor(actor), job = await ownJob(id, current);
   const candidates: { field: typeof job.candidates[number]['field']; value: string; sourceKind: typeof job.sourceKind; sourceId: string;
-    expectedSourceFingerprint: string; expectedVersion: number; needsChoice: boolean }[] = [];
+    expectedSourceFingerprint: string; expectedVersion: number; needsChoice: boolean;
+    reviewAccess?: 'customer_scope' | 'private_source_owner' }[] = [];
   const metadata = jobMetadata(job);
   const primary = await readCustomerMemorySource(String(job.customerId), job.sourceKind, String(job.sourceId), current);
   if (primary.fingerprint !== job.sourceFingerprint) return { ...metadata, status: 'stale', candidates, issues: ['SOURCE_CHANGED'] };
@@ -95,7 +96,8 @@ export async function getCustomerMemoryJob(id: string, actor: AuthUser) {
     if (hash(value) !== ref.valueHash || source.fingerprint !== ref.fingerprint) throw ApiError.conflict('候选来源需要重新核对');
     const expectedVersion = memories.find(memory => memory.field === ref.field)?.version ?? 0;
     candidates.push({ field: ref.field, value, sourceKind: ref.sourceKind, sourceId: ref.sourceId,
-      expectedSourceFingerprint: ref.fingerprint, expectedVersion, needsChoice: ref.needsChoice || expectedVersion > 0 });
+      expectedSourceFingerprint: ref.fingerprint, expectedVersion, needsChoice: ref.needsChoice || expectedVersion > 0,
+      ...(includeReviewPolicy ? { reviewAccess: source.reviewAccess } : {}) });
   }
   return { ...metadata, candidates };
 }

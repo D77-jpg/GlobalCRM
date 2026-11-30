@@ -1,4 +1,7 @@
 import {customerResearchTool} from '../website/customer-research';
+import env from '../../config/env';
+import { CONTROLLED_CATALOG_TOOL, CONTROLLED_PREVIEW_TOOL, CONTROLLED_MAIL_TOOL } from './controlled-chat-types';
+import { controlledCatalogInput, controlledPreviewParameters, getControlledChatSources, previewControlledChatSelection } from './controlled-chat';
 import { readAgentQuotation } from './quotation-context';
 import {knowledgeForModel,type KnowledgeBundle} from './knowledge-types';
 import {inboundAgentScope} from './mail-access';
@@ -30,6 +33,7 @@ export interface RegisteredAgentTool {
   name: string;
   description: string;
   riskLevel: 'read';
+  controlledChatOnly?: boolean;
   /** Bounded local reads safe to repeat for this same customer conversation.
    * External research, search and attachment parsing are deliberately excluded. */
   refreshContext?: 'customer';
@@ -66,6 +70,24 @@ async function getMailThread(actor: AuthUser, input: unknown) {
 }
 
 const tools: RegisteredAgentTool[] = [
+  {
+    name: CONTROLLED_MAIL_TOOL, controlledChatOnly: true, riskLevel: 'read',
+    description: 'READ-ONLY routing preview when the current user explicitly asks for a business email draft, not creation of a CRM quotation or another internal action. Server uses the original user message, session and existing mail-task service; never sends mail or changes customer status.',
+    parameters: { type: 'object', properties: {}, required: [], additionalProperties: false },
+    execute: (_context, input) => { z.object({}).strict().parse(input); return Promise.resolve({ route: 'existing_mail_task', previewOnly: true, businessRecordsWritten: 0 }); },
+  },
+  {
+    name: CONTROLLED_CATALOG_TOOL, controlledChatOnly: true, riskLevel: 'read',
+    description: 'Read a bounded catalogue of current authorized RFQs, internal notes and buyer preference candidates for ONE customer. This does not create a proposal or change any business record. Missing/ambiguous sources require clarification.',
+    parameters: { type: 'object', properties: { customerId: { type: 'string' } }, required: ['customerId'], additionalProperties: false },
+    execute: ({ actor }, input) => { const { customerId } = controlledCatalogInput.parse(input); return getControlledChatSources(customerId, actor); },
+  },
+  {
+    name: CONTROLLED_PREVIEW_TOOL, controlledChatOnly: true, riskLevel: 'read',
+    description: 'READ-ONLY preview of exactly one existing supported internal action explicitly requested in the CURRENT user message. First read get_customer_operation_sources and select a returned source. Never approve, execute or send. Do not infer missing parameters or browser timezone. A server delegation check and original supervisor approval remain mandatory.',
+    get parameters() { return controlledPreviewParameters(); },
+    execute: ({ actor }, input) => previewControlledChatSelection(input, actor),
+  },
   {
     name: 'get_current_quotation', description: 'Read one exact saved quotation and its customer using current permissions. Items belong to this one quotation. Drafts and saved terms never authorize sending, editing or order confirmation.', riskLevel: 'read',
     parameters: { type: 'object', properties: { quotationId: { type: 'string' } }, required: ['quotationId'], additionalProperties: false },
@@ -152,11 +174,11 @@ const tools: RegisteredAgentTool[] = [
 const registry = new Map(tools.map((tool) => [tool.name, tool]));
 
 export function listAgentTools(): RegisteredAgentTool[] {
-  return [...tools];
+  return tools.filter(tool => !tool.controlledChatOnly || env.AI_CONTROLLED_CHAT_ENABLED);
 }
 
 export function agentToolSchemas(): AgentToolSchema[] {
-  return tools.map(({ name, description, parameters }) => ({ type: 'function', name, description, parameters, strict: true }));
+  return listAgentTools().map(({ name, description, parameters }) => ({ type: 'function', name, description, parameters, strict: true }));
 }
 
 export function canRefreshAgentCustomerRead(name: string, input: Record<string, unknown>, customerId: string): boolean {
@@ -165,7 +187,7 @@ export function canRefreshAgentCustomerRead(name: string, input: Record<string, 
 
 export async function executeAgentToolWithEvidence(name: string, context: AgentToolContext, input: unknown): Promise<{data: unknown; knowledge?: KnowledgeBundle}> {
   const tool = registry.get(name);
-  if (!tool || tool.riskLevel !== 'read') throw ApiError.badRequest('Agent 请求了未注册或非只读工具');
+  if (!tool || tool.riskLevel !== 'read' || tool.controlledChatOnly && !env.AI_CONTROLLED_CHAT_ENABLED) throw ApiError.badRequest('Agent 请求了未注册或非只读工具');
   if (name === 'search_product_knowledge') {
     const { query } = z.object({ query: z.string().max(500) }).strict().parse(input);
     const bundle = await retrieveKnowledge(context.actor, query);

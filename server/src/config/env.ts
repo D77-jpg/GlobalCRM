@@ -133,6 +133,7 @@ export const envSchema = z.object({
   /** Agent 默认使用 mock，显式切到 openai 后才会读取服务端密钥。 */
   AI_PROVIDER: z.enum(['mock', 'openai']).default('mock'),
   AI_MEMORY_EXTRACTION_ENABLED: booleanish.default(false),
+  AI_CONTROLLED_CHAT_ENABLED: booleanish.default(false),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().min(1).default('gpt-5.6-luna'),
   OPENAI_BASE_URL: z.string().url().default('https://api.openai.com/v1'),
