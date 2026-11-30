@@ -1,4 +1,5 @@
 import { trackBackgroundRun } from '../../background/in-flight';
+import { readAgentQuotation } from './quotation-context';
 import {ensureCustomerResearch,type CustomerResearchOptions} from '../website/customer-research';
 import {taskContextStamp} from './task-context';
 import {taskEvidenceWorkflow,workflowLabels,workflowHash} from './evidence-workflow';
@@ -159,6 +160,11 @@ export async function listAgentTasks(actor: AuthUser) {
 export async function createAgentTask(input: {sessionId: string; goal: string; requestKey: string; customerId?:string; parentBatchId?:string; knowledgeIds?:string[]; tokenBudget?:number; outreachStep?:1|2|3}, actor: AuthUser) {
  const session = await AgentSession.findOne({_id: validId(input.sessionId), ...scope(actor), status: 'active'});
  if (!session) throw ApiError.notFound('会话不存在或无权访问');
+ if (session.context.type === 'quotation') {
+  const quotation=await readAgentQuotation(session.context.resourceId!,actor);
+  if(!session.quotationCustomerId||quotation.customerId!==String(session.quotationCustomerId))throw ApiError.notFound('报价关联客户已变化，请重新打开报价并新建会话');
+  throw new ApiError(409,'当前报价会话仅供读取已保存记录','QUOTATION_CONTEXT_READ_ONLY');
+ }
  if (!input.outreachStep&&!isFirstOutreachCommand(input.goal)&&!isBusinessMailCommand(input.goal)) throw ApiError.badRequest('请明确委托准备邮件草稿');
  const inquiry=session.context.type==='mail'&&session.context.direction==='inbound';
  if(inquiry)await agentMailOrThrow(session.context.resourceId!,actor);

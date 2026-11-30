@@ -65,6 +65,7 @@ test('tool registry exposes read-only tools only', () => {
   assert.deepEqual(registered.map((tool) => tool.name).sort(), [
     'get_buyer_preferences',
     'get_current_customer',
+    'get_current_quotation',
     'get_customer_followups',
     'get_customer_quotations',
     'get_customer_timeline',
@@ -270,7 +271,7 @@ test('status is safe to expose and never contains the API key', async () => {
   assert.equal(status.readOnly, false);
   assert.equal(status.toolsReadOnly, true);
   assert.equal(status.automaticEmailSending, false);
-  assert.equal(status.toolCount, 12);
+  assert.equal(status.toolCount, 13);
   assert.equal('apiKey' in status, false);
   assert.equal(serialized.includes('OPENAI_API_KEY'), false);
   assert.equal(serialized.includes('Bearer '), false);

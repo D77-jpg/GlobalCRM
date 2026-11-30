@@ -120,3 +120,15 @@ test('a nested quotation timeline status uses the original quotation label, not 
   const body = renderBusinessAnswerPlan({ blocks: [facts([fact('状态', '/record/quotation/status', source.sourceId)])] }, [source]);
   assert.equal(body, '- 状态：草稿（draft）');
 });
+
+test('a bound saved quote scopes every block and foreign quote values visibly identify their actual origin', () => {
+  const current = { sourceId: 'crm-record:1', text: JSON.stringify({ record: { id: 'quote-a', quotationNo: 'QUOTE-A', sourceScope: { kind: 'saved_quotation' }, currency: 'USD', items: [{ quantity: 7, unitPrice: 4.61 }] } }) };
+  const other = { sourceId: 'crm-record:2', text: JSON.stringify({ record: { id: 'quote-b', quotationNo: 'QUOTE-B', currency: 'EUR', items: [{ quantity: 9, unitPrice: 7.83 }] } }) };
+  const query = { name: 'get_current_quotation', arguments: { quotationId: 'quote-a' }, sourceId: current.sourceId, snapshot: JSON.stringify(JSON.parse(current.text).record) };
+  const body = renderBusinessAnswerPlan({ blocks: [facts([fact('参考单价', '/record/items/0/unitPrice', other.sourceId)]), { kind: 'table', columns: [{ label: '币种', path: '/record/currency' }, { label: '单价', path: '/record/items/0/unitPrice' }], sourceIds: [current.sourceId, other.sourceId] }] }, [current, other], [query], undefined, 'quote-a');
+  assert.match(body, /### 当前报价：QUOTE-A（已保存记录）/);
+  assert.match(body, /报价 QUOTE-B · 参考单价：7\.83/);
+  assert.match(body, /\| 来源报价 \| 币种 \| 单价 \|/);
+  assert.match(body, /\| QUOTE-A \| USD \| 4\.61 \|/); assert.match(body, /\| QUOTE-B \| EUR \| 7\.83 \|/);
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [facts([fact('币种', '/record/currency', current.sourceId)])] }, [current], [], undefined, 'quote-a'), /MISSING_CURRENT_QUOTATION/);
+});

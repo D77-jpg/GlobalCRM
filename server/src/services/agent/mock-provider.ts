@@ -63,6 +63,7 @@ function lastToolOutput(input: AgentInputItem[]): { callId: string; output: stri
 function selectTool(request: AgentProviderRequest): { name: string; arguments: Record<string, unknown> } {
   const prompt = request.userPrompt.toLowerCase();
   const id = request.context.resourceId;
+  if (request.context.type === 'quotation' && id) return { name: 'get_current_quotation', arguments: { quotationId: id } };
   if (request.context.type === 'mail' && id) {
     return { name: 'get_mail_thread', arguments: { mailId: id, direction: request.context.direction ?? 'inbound' } };
   }

@@ -8,7 +8,7 @@ export interface AnswerRepairInput { previousPlan: string; renderedText?: string
 /** At most one complete re-composition. Never approve a failed clause,
  * accept guessed values, replay a write or loop until a test happens to pass. */
 export async function checkedBusinessAnswer(input: {
-  rawPlan: string; evidence: BusinessReadEvidence[]; queries: Query[]; customerId?: string; verifier?: SemanticVerifier;
+  rawPlan: string; evidence: BusinessReadEvidence[]; queries: Query[]; customerId?: string; quotationId?: string; verifier?: SemanticVerifier;
   revalidate: () => Promise<void>; repair: (failure: AnswerRepairInput) => Promise<string>;
   onChecked?: (result: Awaited<ReturnType<typeof verifyBusinessAnswer>>) => void;
 }): Promise<string> {
@@ -19,7 +19,7 @@ export async function checkedBusinessAnswer(input: {
     let rendered: string | undefined;
     let issues: BusinessAnswerIssue[];
     try {
-      rendered = renderBusinessAnswerPlan(parseVerifierJson(raw), input.evidence, input.queries, input.customerId);
+      rendered = renderBusinessAnswerPlan(parseVerifierJson(raw), input.evidence, input.queries, input.customerId, input.quotationId);
       issues = [];
     } catch (error) {
       const code = error instanceof Error && /^[A-Z_]{1,80}$/.test(error.message) ? error.message : 'INVALID_BUSINESS_PLAN';

@@ -1,4 +1,5 @@
 import {customerResearchTool} from '../website/customer-research';
+import { readAgentQuotation } from './quotation-context';
 import {knowledgeForModel,type KnowledgeBundle} from './knowledge-types';
 import {inboundAgentScope} from './mail-access';
 import {retrieveKnowledge} from './knowledge.service';
@@ -65,6 +66,11 @@ async function getMailThread(actor: AuthUser, input: unknown) {
 }
 
 const tools: RegisteredAgentTool[] = [
+  {
+    name: 'get_current_quotation', description: 'Read one exact saved quotation and its customer using current permissions. Items belong to this one quotation. Drafts and saved terms never authorize sending, editing or order confirmation.', riskLevel: 'read',
+    parameters: { type: 'object', properties: { quotationId: { type: 'string' } }, required: ['quotationId'], additionalProperties: false },
+    execute: ({ actor }, input) => { const { quotationId } = z.object({ quotationId: objectId }).strict().parse(input); return readAgentQuotation(quotationId, actor); },
+  },
   {
     name: 'get_buyer_preferences', description: 'Read this customer’s currently approved internal preferences. Preferences are context for sales review, never prices or supplier promises.', riskLevel: 'read', refreshContext: 'customer',
     parameters: { type: 'object', properties: { customerId: { type: 'string' } }, required: ['customerId'], additionalProperties: false },

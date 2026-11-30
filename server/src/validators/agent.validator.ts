@@ -8,6 +8,7 @@ const objectId = z.string().regex(/^[a-f\d]{24}$/i, '资源 ID 格式不正确')
 export const agentContextSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('global') }).strict(),
   z.object({ type: z.literal('customer'), resourceId: objectId }).strict(),
+  z.object({ type: z.literal('quotation'), resourceId: objectId }).strict(),
   z.object({ type: z.literal('mail'), resourceId: objectId, direction: z.enum(['inbound', 'outbound']) }).strict(),
 ]);
 

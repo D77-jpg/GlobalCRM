@@ -1,7 +1,7 @@
 import './tenant-setup';
 import { Schema, model, Types, type HydratedDocument } from 'mongoose';
 
-export type AgentContextType = 'global' | 'customer' | 'mail';
+export type AgentContextType = 'global' | 'customer' | 'mail' | 'quotation';
 export type AgentProviderName = 'mock' | 'openai';
 
 export interface IAgentSession {
@@ -9,6 +9,8 @@ export interface IAgentSession {
   userId: Types.ObjectId;
   title: string;
   context: { type: AgentContextType; resourceId?: string; direction?: 'inbound' | 'outbound' };
+  /** Server-owned anchor; never accepted from a client or included in old DTOs. */
+  quotationCustomerId?: Types.ObjectId;
   status: 'active' | 'archived';
   createdAt: Date;
   updatedAt: Date;
@@ -92,7 +94,7 @@ export interface IAgentAction {
 
 const contextSchema = new Schema(
   {
-    type: { type: String, enum: ['global', 'customer', 'mail'], required: true, default: 'global' },
+    type: { type: String, enum: ['global', 'customer', 'mail', 'quotation'], required: true, default: 'global' },
     resourceId: { type: String, maxlength: 128 },
     direction: { type: String, enum: ['inbound', 'outbound'] },
   },
@@ -105,6 +107,7 @@ const agentSessionSchema = new Schema<IAgentSession>(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     title: { type: String, required: true, trim: true, maxlength: 80 },
     context: { type: contextSchema, required: true, default: () => ({ type: 'global' }) },
+    quotationCustomerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     status: { type: String, enum: ['active', 'archived'], default: 'active', required: true },
   },
   { timestamps: true, versionKey: false },

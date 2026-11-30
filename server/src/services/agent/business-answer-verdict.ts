@@ -44,7 +44,8 @@ export function businessQueryEvidence(queries: { name: string; arguments: unknow
   const evidence: { sourceId: string; text: string }[] = [];
   for (const query of queries) {
     const data: unknown = JSON.parse(query.snapshot);
-    const records = data && typeof data === 'object' && 'items' in data && Array.isArray(data.items) ? data.items : undefined;
+    // One quotation's line items are not a collection of quotation records.
+    const records = query.name !== 'get_current_quotation' && data && typeof data === 'object' && 'items' in data && Array.isArray(data.items) ? data.items : undefined;
     const queryId = query.sourceId.replace('crm-record:', 'crm-query:');
     evidence.push({ sourceId: queryId, text: JSON.stringify({ tool: query.name, arguments: query.arguments,
       ...(records ? { returnedRecords: records.length } : {}) }) });
@@ -55,6 +56,16 @@ export function businessQueryEvidence(queries: { name: string; arguments: unknow
     }
     if (records) records.forEach((record, index) => evidence.push({ sourceId: `${query.sourceId}:${index + 1}`, text: JSON.stringify({ queryId, record }) }));
     else evidence.push({ sourceId: query.sourceId, text: JSON.stringify({ queryId, record: data }) });
+    if (query.name === 'get_current_quotation' && data && typeof data === 'object' && 'items' in data && Array.isArray(data.items)) {
+      const quotation = data as Record<string, unknown>;
+      data.items.forEach((item: unknown, index: number) => {
+        if (!item || typeof item !== 'object') return;
+        evidence.push({ sourceId: `${query.sourceId}:line:${index + 1}`, text: JSON.stringify({ queryId, record: {
+          ...item, recordKind: 'quotation_line', quotationId: quotation.id, quotationNo: quotation.quotationNo,
+          quotationVersion: quotation.version, customerId: quotation.customerId, currency: quotation.currency, lineNumber: index + 1,
+        } }) });
+      });
+    }
   }
   // This branch executes registered read tools only; this describes its own
   // business side effects, never another actor, historical event or future task.
