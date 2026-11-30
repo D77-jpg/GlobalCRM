@@ -2,7 +2,7 @@
 
 依据原蓝图第20页和发布计划第5页，在同一来信/渠道及附件的完整授权语境中，准备三种推进方向确实不同的回复。原K/B/A是知识、完整、简短三种写法，本批不冒充其已满足三种业务策略，也不替换它的原接口、评分或页面。
 
-后台单独提供POST /inbox/reply-strategies/:kind/:id，body为fingerprint及requestKey；GET同路径以requestKey读取；POST /inbox/reply-strategies/:kind/:id/:setId/select以key选择已生成方案。kind为mail/channel，fingerprint绑定当前规格预览。选中只返回待人工编辑的内容，不保存或发送业务邮件，不变更客户/商机/报价；最终页面接入仍先出图获批，后续走原草稿/审核/外发链。
+后台单独提供POST /inbox/reply-strategies/:kind/:id，body为fingerprint及requestKey；GET同路径以requestKey读取；POST /inbox/reply-strategies/:kind/:id/:setId/select以key和expectedVersion选择已生成方案。kind为mail/channel，fingerprint绑定当前规格预览。选中只返回待人工编辑的内容，不保存或发送业务邮件，不变更客户/商机/报价；最终页面接入仍先出图获批，后续走原草稿/审核/外发链。
 
 沿用已授权完整来信与附件缓存、当前项目知识/条件核验、模型配额、真实身份和来源版本重验。不把历史成交价当本次承诺，不假定客户接受替代品、不擅自降价/保证交期。一次生成共享上下文，再独立核对三方案的业务差异、买方问题和可执行下一步；只有换口吻/篇幅、忽略限制或捏造承诺均不通过。每份正文及主题仍逐段事实核查，价格/交期保留原已确认条件。来源不完整、无法形成三个可行方向、核查或模型不可用时如实返回未就绪，不凑三条相同模板。
 
