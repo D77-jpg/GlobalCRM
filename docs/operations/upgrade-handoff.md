@@ -1,5 +1,15 @@
 # GlobalCRM 升级会话交接
 
+## 最新：材料范围及多语言件数独立验收
+
+当前 `feat/globalsite-spec-grounding` 从 `ba1c376` 接续。证据与RFQ转换共用件数单位表，模型选完整原文成分/等级，算法修订使旧未采纳预览失效、已采纳RFQ不动。无界面布局、依赖或迁移。[140项检查、正式模型、网页与恢复回退](phase4-spec-grounding.md)。
+
+原固定15/15，新封存10封合成技术留出集32/32，错填/多填0，先存推理再揭gold。业务独立复标未做。新18106镜像spec-grounding1、容器globalcrm-specground-browser，定位 `tmp/upgrade-rehearsal/spec-grounding-preview-latest.json`。CUA tab8保留；网页680件、70%亚麻/30%棉→选商机→采纳RFQ→刷新一致，0外发。114集合/142文档/716索引恢复零差异，新旧读取预览ready/stale/ready，RFQ不变。
+
+下一步RFQ多人编辑：旧模型versionKey关闭、无内容version，updateRfq读后save、deleteRfq读后delete；不能把Quotation保护算到RFQ。继续AI响应、相似成交、三策略、偏好、早会、全局指令完整清单，新增界面先出图。原71分、真实渠道/人工与生产放行不变。
+
+原R8采样240064/观察280380核实存活，18:15为363探测、36/144批对账。最早12月1日12:13:28满24小时，仅覆盖原c4201f2。原18104/18100/18094及生产未动。模型配置仅取已授权隔离库GlobalCRM-Daily-Work-AI，不输出或推送密钥。
+
 ## 最新：补齐当前Web的报价跨会话版本保护
 
 从 `7c8a735` 继续，当前 `feat/globalsite-quotation-concurrency`。原来只有服务端CAS，乙的旧页面在甲保存后仍可覆盖；现用打开时version的If-Match，在原权限校验后检查并原子保存。编辑、状态、审批、删除、批量均接入，冲突412保留输入。新GET ETag、条件写入和正反HTTP用例已单独冻结；原GlobalSite契约不变，无迁移，无新界面布局。[本批协议、147项验证和真实双网页证据](quotation-write-preconditions.md)

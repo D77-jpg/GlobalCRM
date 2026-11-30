@@ -182,6 +182,25 @@ test('piece evidence excludes partial numbers, pack sizes and durations even wit
   }
 });
 
+test('explicit piece units normalize consistently across languages without converting packs or measures', async () => {
+  const { extractInboundSpecs, attachExactSpecEvidence, inboundSpecsToRfq, mergeInboundSpecs } = await import('../src/services/inbox-specifications');
+  for (const unit of ['units','unidad','unidades','unidade','pièces','pezzi','Stück','Stuecke','個','个']) {
+    const text=`Product: Synthetic component\nQuantity: 713 ${unit}`;
+    const source={id:'unit-fixture',title:'Synthetic buyer request',text};
+    const base=extractInboundSpecs([source]);
+    const model=attachExactSpecEvidence([source],[{sourceId:source.id,fields:[{field:'product',value:'Synthetic component',quote:'Product: Synthetic component'},
+      {field:'qty',value:`713 ${unit}`,quote:`Quantity: 713 ${unit}`}]}]);
+    assert.equal(inboundSpecsToRfq(mergeInboundSpecs(base,model))[0].qty,'713',unit);
+    const bare=attachExactSpecEvidence([source],[{sourceId:source.id,fields:[{field:'product',value:'Synthetic component',quote:'Product: Synthetic component'},
+      {field:'qty',value:'713',quote:`Quantity: 713 ${unit}`}]}]);
+    assert.equal(inboundSpecsToRfq(bare)[0].qty,'713',`bare exact number before ${unit}`);
+  }
+  for(const expression of ['713 cartons','713 sets','713 kg','713 weeks','7.13 unidades','713 unidades por caja','713 unités de poids']) {
+    const lines=extractInboundSpecs([{id:'negative',title:'Synthetic buyer request',text:`Product: Synthetic component\nQuantity: ${expression}`}]);
+    assert.equal(inboundSpecsToRfq(lines)[0].qty,'',expression);
+  }
+});
+
 test('quoted labels end at the product name while later model evidence stays linked to the right item', async () => {
   const { extractInboundSpecs, attachExactSpecEvidence, mergeInboundSpecs, inboundSpecsToRfq } = await import('../src/services/inbox-specifications');
   const text = '产品是「山。影」。想要72件。\n品名：白瓷碗。随后再谈报价。\n颜色：雾灰。需要寄样！';
@@ -343,4 +362,26 @@ test('HTML-only and multipart reply mail use the current visible body, with scop
       const stale=await request('GET',route,200);assert.equal(stale.status,'stale','HTML body changes must invalidate the saved preview');
     }
   }
+});
+
+test('a new extraction revision retires old previews while keeping adopted RFQ data intact', async () => {
+  const {createHash}=await import('node:crypto');
+  const {MailMessage}=await import('../src/models/MailMessage');
+  const {InboundSpecification}=await import('../src/models/InboundSpecification');
+  const {runWithTenant}=await import('../src/models/tenant-context');
+  const {runInboundSpecificationJob}=await import('../src/services/inbox-specification-job.service');
+  const text='Product: Synthetic revision case\nMaterial: linen\nQuantity: 713 unidades',title='Synthetic revision test';
+  const mail=await runWithTenant({organizationId},()=>MailMessage.create({projectId,customerId,mailboxUserId:ownerId,visibility:'private',dedupKey:'spec-revision-test',threadId:'spec-revision-test',from:'synthetic@example.test',to:['fixture@example.test'],subject:title,text,html:'',sentAt:new Date()}));
+  const route=`/inbox/specifications/mail/${mail.id}`;
+  await request('POST',route,202,{});await runInboundSpecificationJob();const ready=await request('GET',route,200);
+  const legacy=createHash('sha256').update(JSON.stringify([title,customerId,text,[],false])).digest('hex');
+  assert.notEqual(ready.preview.sourceFingerprint,legacy);assert.equal(ready.preview.rfqLines[0].qty,'713');
+  const retire=()=>runWithTenant({organizationId},()=>InboundSpecification.updateOne({projectId,sourceId:mail._id},{$set:{'preview.sourceFingerprint':legacy}}));
+  await retire();assert.equal((await request('GET',route,200)).status,'stale');
+  assert.equal((await request('POST',route,202,{})).status,'pending');await runInboundSpecificationJob();
+  const fresh=await request('GET',route,200);assert.equal(fresh.status,'ready');
+  const adopted=await request('POST',route+'/adopt',201,{fingerprint:fresh.preview.fingerprint,dealId});
+  const before=await models.CustomerRfq.findById(adopted.id).lean();assert(before);
+  await retire();const stale=await request('POST',route,202,{});assert.equal(stale.status,'stale');assert.equal(stale.rfqId,adopted.id);
+  assert.deepEqual(await models.CustomerRfq.findById(adopted.id).lean(),before);
 });

@@ -1,4 +1,5 @@
 import type { IRfqLine } from '../models/CustomerRfq';
+import { normalizePieceCount as pieceCount, startsWithPieceUnit, koreanCounterEnd } from '../utils/piece-count';
 
 const labels = {
   product: 'product(?: name)?|item|producto|产品(?:名称)?|品名',
@@ -55,15 +56,6 @@ const MAX_PRODUCTS = 30;
 
 const canonical = (value: string) => value.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
 const unspecified = /^(?:n\/?a|unknown|tbd|待确认|未知|未定)$/i;
-const pieceTier = /^(\d{1,9}|\d{1,3}(?:,\d{3}){1,2})\s*(?:pcs\.?|pieces?|piezas?|件|개)?$/i;
-// 개 counts items; compounds such as 개월 (months) or 개입 (pack size) do not.
-const koreanCounterEnd = /^(?:가|를|의|는|로|에)?(?=$|[^\p{L}\p{N}])/u;
-
-function pieceCount(value: string) {
-  const tiers = value.normalize('NFKC').split(/\s*(?:[/;、]|\bor\b|或)\s*/i);
-  const units = tiers.map(tier => pieceTier.exec(tier.trim())?.[1]?.replace(/,/g, ''));
-  return units.every(unit => unit && Number(unit) > 0) ? units.join('/') : '';
-}
 
 function sameValue(field: InboundSpecField, value: string) {
   return (field === 'qty' && pieceCount(value)) || canonical(value);
@@ -236,8 +228,7 @@ export function attachExactSpecEvidence(sources: InboundSpecText[], rows: {
         const unit = after.trimStart();
         if (value.endsWith('개') && !koreanCounterEnd.test(after)) continue;
         if (/\d$/.test(value) && /^[\p{L}]/u.test(unit) &&
-            !/^(?:pcs\b|pieces?\b|piezas?\b|件)/i.test(unit) &&
-            !(unit.startsWith('개') && koreanCounterEnd.test(unit.slice(1)))) continue;
+            !startsWithPieceUnit(unit)) continue;
       }
       const old = fields[field.field];
       if (old && sameValue(field.field, old.value) !== sameValue(field.field, value)) conflicts.add(field.field);
