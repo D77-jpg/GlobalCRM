@@ -88,6 +88,7 @@ test('new quotation tasks bind their server-owned quote and retain idempotency w
  await assert.rejects(()=>tasks.createAgentTask({...input,requestKey:'quote-mail-wrong',customerId:other.customer.id},actor));
  await assert.rejects(()=>tasks.createAgentTask({...input,requestKey:'quote-mail-sequence',outreachStep:1},actor));
  await assert.rejects(()=>tasks.createAgentTask({...input,requestKey:'quote-mail-first',goal:'请给这个客户写第一封开发信'},actor));
+ await assert.rejects(()=>tasks.createAgentTask({...input,requestKey:'quote-mail-sample',goal:'请给这个客户写样品回复邮件'},actor));
  const {AgentTask}=await import('../src/models/AgentTask');assert.equal(await AgentTask.countDocuments({sessionId:s.id}),1);
  assert.equal(await models.DevelopmentLetter.countDocuments({customerId:f.customer._id}),0);
 }));

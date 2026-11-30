@@ -168,7 +168,7 @@ export async function createAgentTask(input: {sessionId: string; goal: string; r
  const quotation=session.context.type==='quotation'?await readApprovedAgentQuotation(session.context.resourceId!,actor):undefined;
  if(quotation){
   if(!session.quotationCustomerId||quotation.quotation.customerId!==String(session.quotationCustomerId))throw ApiError.notFound('报价关联客户已变化，请重新打开报价并新建会话');
-  if(input.outreachStep||isFirstOutreachCommand(input.goal)||(input.customerId&&input.customerId!==quotation.quotation.customerId))throw ApiError.badRequest('当前报价只能为其所属客户准备报价说明邮件');
+  if(input.outreachStep||isFirstOutreachCommand(input.goal)||salesMailKind(input.goal)==='sample_reply'||(input.customerId&&input.customerId!==quotation.quotation.customerId))throw ApiError.badRequest('当前报价只能为其所属客户准备报价说明邮件；其他业务请从对应客户或来信发起');
  }
  if (!input.outreachStep&&!isFirstOutreachCommand(input.goal)&&!isBusinessMailCommand(input.goal)) throw ApiError.badRequest('请明确委托准备邮件草稿');
  const inquiry=session.context.type==='mail'&&session.context.direction==='inbound';
