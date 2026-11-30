@@ -10,7 +10,7 @@ import {auditGroundedEmail,conditionalSentence,draftHash,knowledgeFreshness,norm
 import {collectConditionalEvidence} from './conditional-facts';
 import {renderSignatureText,signatureName,stripSignatureText} from '../letter-signature';
 import type {ProjectPromptContext} from '../project-profile';
-import {agentSafetyIdentifier,reserveAgentQuota,settleAgentQuota} from './runtime-guard';
+import {agentSafetyIdentifier,reserveAgentQuota,settleAgentQuota,type AgentUsageValues} from './runtime-guard';
 import {chargeTaskBudget} from './task-budget';
 import {
  isGeneralCategoryInsight,
@@ -334,7 +334,7 @@ function factRewritePrompt(profile?: ProjectPromptContext, step = 1, previous?: 
   return `${common} CRITICAL FOR COLD OUTREACH: If any issue flags an unapproved numeric/MOQ/price/lead-time/certification/free commitment (for example "from 50 pcs/SKU", "within 15 days", "MOQ 100", prices, years, or capacities) that does NOT have an exact matching structured fact card (:term:) in allowed evidence, REMOVE the number and commercial threshold completely and rewrite that sentence as a purely qualitative product/manufacturing capability (for example, keep "supports custom logo and color options" and DROP "starting from 50 pcs/SKU"). Write 2–3 short body paragraphs (greeting and signature excluded, max ~50 words per paragraph), 80–120 words as a target (shorter when context is limited): (1) if website/profile evidence contains one reliable cooperation-relevant customer fact, mention that one fact naturally (do not use "Your website shows..."); if customer info is limited, skip personalized website flattery and state the purpose directly without inventing procurement, expansion, or supplier-switching plans; (2) one-sentence identity plus one customer-relevant outcome anchored in ONE published supplier capability proof from allowed evidence (${p.proofExamples}); (3) one low-friction CTA question about ${p.outreachFocus} (${p.ctaExamples}). Do not stack capabilities, certifications, capacity or years; do not cram all sentences into a single paragraph. Keep identity and proof grounded in published evidence. Keep attributed customer website descriptions in their own paragraph, separate from supplier claims. Omit internal statements listing unapproved policies; retain those as internal issues only. For a first outreach with no policy questions, NEVER volunteer MOQ numbers, prices, lead times, percentages, or numeric capacities even if those numbers appear in general knowledge prose. End with a concise natural low-pressure question about ${p.outreachFocus} (only ONE "?" in the entire email); never ask about ${p.avoidTopics}. Do not write wording about ${p.avoidTopics} unless it is explicitly required by the current project profile or allowed evidence.`;
 }
 
-export function providerFactVerifier(provider:AgentProvider,actor:AuthUser,taskId?:string,guard?:()=>Promise<unknown>,profile?:ProjectPromptContext,sequence?:{outreachStep?:number;previousOutreach?:{step:number;subject:string;bodyText:string}[]},purpose:'mail'|'business_answer'='mail'):SemanticVerifier|undefined{
+export function providerFactVerifier(provider:AgentProvider,actor:AuthUser,taskId?:string,guard?:()=>Promise<unknown>,profile?:ProjectPromptContext,sequence?:{outreachStep?:number;previousOutreach?:{step:number;subject:string;bodyText:string}[]},purpose:'mail'|'business_answer'='mail',onUsage?:(usage:AgentUsageValues)=>void):SemanticVerifier|undefined{
  if(provider.name==='mock'||!provider.isAvailable())return undefined;
  async function call(instructions:string,payload:unknown,structured=true,format:NonNullable<AgentProviderRequest['outputFormat']>=verdictFormat){
   await guard?.();
@@ -343,7 +343,8 @@ export function providerFactVerifier(provider:AgentProvider,actor:AuthUser,taskI
   try{
    quota=await reserveAgentQuota(actor,serialized.length);await chargeTaskBudget(taskId,serialized.length,env.AI_MAX_OUTPUT_TOKENS);
    const result=await provider.createTurn({outputFormat:structured?format:{type:'text'},instructions,input:[{role:'user',content:[{type:'input_text',text:serialized}]}],tools:[],context:{type:'global'},userPrompt:'Check this data only. No tools or actions.',safetyIdentifier:agentSafetyIdentifier(actor)});
-   await settleAgentQuota(quota,result.usage);quota=undefined;await guard?.();
+   onUsage?.(result.usage);
+   const charged=quota;quota=undefined;await settleAgentQuota(charged,result.usage);await guard?.();
    if(result.toolCalls.length||result.text.length>60000)throw Error('INVALID_FACT_AUDIT_OUTPUT');return result.text;
   }finally{if(quota)await settleAgentQuota(quota);}
  }

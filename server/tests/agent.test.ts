@@ -1776,3 +1776,76 @@ test('the real-provider plan path sends referenced records once and renders fact
   assert.match(answer.assistantMessage.content, /Fictional Plan Company/); assert.match(answer.assistantMessage.content, /已核对 CRM 资料/);
   assert.equal(await models.DevelopmentLetter.countDocuments({ customerId: customer._id }), 0);
 });
+
+async function usageFixture() {
+  const models = await import('../src/models');
+  const suffix = new Types.ObjectId().toHexString();
+  const project = await models.Project.create({ name: 'Synthetic usage fixture', slug: 'usage-' + suffix, code: 'USE' + suffix.slice(-8), companyName: 'Fictional usage only', mailProfileKey: 'fixture' });
+  await models.User.updateOne({ _id: userA }, { $addToSet: { projectIds: project._id } });
+  const actor = { ...actorA, projectId: project.id };
+  const customer = await models.Customer.create({ projectId: project._id, ownerId: userA, name: 'Fictional Usage Buyer', company: 'Fictional Usage Company', source: 'manual' });
+  return { models, project, actor, customer, day: new Date().toISOString().slice(0, 10) };
+}
+
+for (const outcome of ['success', 'quota_on_repair', 'provider_timeout'] as const) test(`known generation/check usage is retained and charged exactly once: ${outcome}`, async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const { AgentProviderError } = await import('../src/services/agent/provider');
+  const f = await usageFixture();
+  if (outcome === 'quota_on_repair') await f.models.AgentQuotaBucket.create({ projectId: f.project._id, userId: userA, day: f.day, requestCount: 98 });
+  const session = await service.createAgentSession({ context: { type: 'customer', resourceId: f.customer.id } }, f.actor);
+  const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let generations = 0, checks = 0;
+  provider.createTurn = async request => {
+    if (request.outputFormat?.name === 'business_answer_entailment') {
+      checks++;
+      const payload = JSON.parse((request.input[0]!.content as { text: string }[])[0]!.text) as { segments: { id: string; text: string }[] };
+      return { text: JSON.stringify({ checks: payload.segments.map(part => ({ id: part.id, status: part.text.includes('guarantee') ? 'unsupported' : 'supported', sourceIds: part.text.includes('guarantee') ? [] : ['crm-record:1'], reason: 'Synthetic accounting scenario' })) }), output: [], toolCalls: [], usage: { inputTokens: 17, outputTokens: 3, totalTokens: 20 } };
+    }
+    if (++generations === 1) return { text: '', output: [], toolCalls: [{ callId: 'usage-read', name: 'get_current_customer', arguments: JSON.stringify({ customerId: f.customer.id }) }], usage: { inputTokens: 11, outputTokens: 7, totalTokens: 18 } };
+    if (outcome === 'provider_timeout') throw new AgentProviderError('OPENAI_TIMEOUT');
+    return { text: JSON.stringify({ blocks: [{ kind: 'facts', entries: [{ label: '公司', sourceId: 'crm-record:1', path: '/record/company' }] }, ...(outcome === 'quota_on_repair' ? [{ kind: 'text', text: 'We guarantee delivery tomorrow.' }] : [])] }), output: [], toolCalls: [], usage: { inputTokens: 13, outputTokens: 5, totalTokens: 18 } };
+  };
+  const result = await service.sendAgentMessage(session.id, '只核对公司，不发信也不修改客户。', f.actor, 'usage-' + outcome, provider);
+  const run = await f.models.AgentRun.findOne({ sessionId: session.id }).lean();
+  const bucket = await f.models.AgentQuotaBucket.findOne({ projectId: f.project._id, userId: userA, day: f.day }).lean();
+  const expected = outcome === 'provider_timeout' ? { input: 11, output: 7, total: 18, checks: 0, requests: 1 } : { input: 41, output: 15, total: 56, checks: 1, requests: outcome === 'quota_on_repair' ? 100 : 2 };
+  assert.equal(result.degraded, outcome !== 'success'); assert.equal(run?.status, outcome === 'success' ? 'completed' : 'failed');
+  assert.equal(run?.toolCallCount, 1); assert.equal(run?.inputTokens, expected.input); assert.equal(run?.outputTokens, expected.output); assert.equal(run?.totalTokens, expected.total);
+  assert.equal(bucket?.totalTokens, expected.total); assert.equal(bucket?.reservedTokens, 0); assert.equal(bucket?.requestCount, expected.requests);
+  assert.equal(generations, 2); assert.equal(checks, expected.checks);
+  if (outcome === 'quota_on_repair') assert.equal(run?.errorCode, 'RATE_LIMITED');
+  if (outcome === 'provider_timeout') assert.equal(run?.errorCode, 'OPENAI_TIMEOUT');
+  const usage = await service.getAgentUsage(f.actor); assert.equal(usage.totalTokens, expected.total); assert.equal(usage.toolCalls, 1);
+  assert.doesNotMatch(JSON.stringify({ result, run }), /SYNTHETIC_PRIVATE_UPSTREAM_BODY/);
+  assert.equal(await f.models.DevelopmentLetter.countDocuments({ customerId: f.customer._id }), 0);
+  assert.equal((await f.models.Customer.findById(f.customer._id))?.company, 'Fictional Usage Company');
+});
+
+test('a late quota persistence failure does not charge twice or create contradictory idempotent replies', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const f = await usageFixture();
+  const session = await service.createAgentSession({ context: { type: 'global' } }, f.actor);
+  const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let calls = 0, settlements = 0;
+  provider.createTurn = async () => { calls++; return { text: '你好。', output: [], toolCalls: [], usage: { inputTokens: 11, outputTokens: 7, totalTokens: 18 } }; };
+  const descriptor = Object.getOwnPropertyDescriptor(f.models.AgentQuotaBucket, 'updateOne')!;
+  const original = f.models.AgentQuotaBucket.updateOne;
+  Object.defineProperty(f.models.AgentQuotaBucket, 'updateOne', { configurable: true, writable: true, value: async (...args: unknown[]) => {
+    const [filter, change] = args as [{ projectId?: unknown }, { $inc?: { reservedTokens?: number } }];
+    const result = await Reflect.apply(original, f.models.AgentQuotaBucket, args);
+    if (String(filter.projectId) === f.project.id && (change.$inc?.reservedTokens ?? 0) < 0) { settlements++; throw Error('SYNTHETIC_PRIVATE_ACCOUNTING_FAILURE'); }
+    return result;
+  } });
+  try {
+    const result = await service.sendAgentMessage(session.id, '你好', f.actor, 'late-settlement', provider);
+    assert.equal(result.degraded, true); assert.equal(result.assistantMessage.status, 'failed');
+    assert.equal(settlements, 1); assert.equal(calls, 1);
+    const bucket = await f.models.AgentQuotaBucket.findOne({ projectId: f.project._id, userId: userA, day: f.day });
+    assert.equal(bucket?.reservedTokens, 0); assert.equal(bucket?.totalTokens, 18);
+    assert.equal(await f.models.AgentMessage.countDocuments({ sessionId: session.id }), 2);
+    const replay = await service.sendAgentMessage(session.id, '你好', f.actor, 'late-settlement', provider);
+    assert.equal(replay.degraded, true); assert.equal(replay.idempotent, true); assert.equal(replay.assistantMessage.id, result.assistantMessage.id); assert.equal(calls, 1);
+    assert.doesNotMatch(JSON.stringify(result), /SYNTHETIC_PRIVATE_ACCOUNTING_FAILURE/);
+  } finally {
+    if (descriptor) Object.defineProperty(f.models.AgentQuotaBucket, 'updateOne', descriptor);
+    else Reflect.deleteProperty(f.models.AgentQuotaBucket, 'updateOne');
+  }
+});
