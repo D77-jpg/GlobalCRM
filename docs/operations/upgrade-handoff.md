@@ -1,5 +1,31 @@
 # GlobalCRM 升级会话交接
 
+## 当前接续 · R11已提交，内部问答整体仍未通过
+
+分支 `feat/globalsite-ai-answer`，应用 `c93fc87c0ea268cd229ade5b9874b564a2e61fdd`。原71分、生产No-Go、总目标active。用户已认可柯基接入；只修后台，不重复问同一UI，18124、R8和生产不动。[本批八项证据及失败](business-answer-evidence.md)。
+
+体验 `http://ai-check.localhost:18126/`，容器 `globalcrm-answer-browser`，合成库 `cdlm_answer_preview_1796052781184`。镜像 `globalcrm-rehearsal-server:business-answer11`，ID `sha256:9eab607f249bdd3219d9e7c324fc4d70f1b32dcb99cae13ed52966084968fe0e`。900API/244Web/6解析文件、29包Python及新增Linux JS依赖/锁文件已对照当前构建和应用固定，回执 `business-answer-frozen.json`；固定的是可追溯整改版，不是完工或发布。
+
+根三检及281个不同检查通过（184相关/安全/健康+83集成+14模型协议/流式/配置，23计划测试已含184）。DeepSeek两组封存字段断言各6/6，但人工读答仍有重复、none/manual和结论超范围，模型核查放行不代表验收。R10原4/6失败、R11两组6/6及原始计划/核查已固定本机 `business-answer-{live,fresh}-r{10,11}-result.json`，不得改预期/reseal或借最好一次称全部通过。
+
+R11真实网页首轮最近两份报价表通过、收起重开保留、390px DOM无溢出；真实追问一次“没有完成资料核对”，未通过。`business-answer-r11-browser.json`及`business-answer-r11-browser-failure.jpg`保留失败；`business-answer-r11-browser.jpg`是同一对话向上滚动后的首轮表格。手机截图接口有缩放留白，不能称该截图证明视觉合格；DOM数据另留。CUA已reset viewport，tab19 markDeliverable，browser-complete已发，tab18和其他用户页不动。Ego输入不送达已查，不循环。登录资料在 `history-current-test-login.json`，只入内存不输出密码。
+
+下一步先补安全核查错误原因、定位多轮失败，不盲跑12组。原日100次/500000token未改，最终网页后96次/382435token/预留0，余量4次。不得删配额桶、提高额度或重建副本规避；先做不依赖模型的后台修复/回归。原测试库/R7额度耗尽证据保留；SHA和恢复脚本见证据，--rm后恢复原封存字节，不重新生成。
+
+恢复114集合/10614文档/716索引及6附件差异0；实际R11→companion5→R11，13个业务/Agent集合摘要差异0、非草稿发送0。回执 `business-answer-restore-receipt.json`/`business-answer-rollback.json`，session31468已终态。companion5只有数据兼容、缺新问答能力，回退暂停受影响AI。实际LinuxNode22.23.4、Python29包保留；未读写server/.env/server/uploads。
+
+所有旧待办继续：报价上下文/受控自然语言、三种有依据回复策略、自动偏好/定时早会、相似成交80候选/24k边界与尾延迟、报价50条可达性/相似卡UI先出图、三品牌人工/真实渠道/试点、最终联合回归/匹配长稳、生产单独审批。原R8运行号 `ee393ff5-0a9d-4288-b7e9-4a6732d1a9e9`，23:47为695探测/70已对账，最早12/1 12:13:28满24小时，仅覆盖c4201f2，不干扰进程。
+
+## 历史接续 · R4时状态，以上述R11为准
+
+当前分支feat/globalsite-ai-answer，从f5518d8继续，代码和package锁尚未提交；[本批发现、实际失败、当前方案和收尾](business-answer-evidence.md)。18124桌宠版不变。新18126仅独立合成库cdlm_answer_preview_1796048425633，globalcrm-answer-browser，域名http://ai-check.localhost:18126/，防止Cookie串到旧版。CUA重置后iab编号变为1，tab19已登录并留报价场景；原tab18和其他用户页不动，Ego失败不重试。
+
+原六场景SHA8a531cce1f06a0fe25308c34190ec8e32d1430b0d917ec8193c9d6bf6fc3a542未改，R1=1/6、R2=4/6、R3=2/6，失败回复和每段核验均保留。R3已固定镜像bbd5b609f8e6254632cff4c3a66b3b3a4464408988d41c44575bafaef42a7b4d。正确内容/标题拦截、JSON抄写偏移、遗漏客户身份已定位；自由生成又混淆公司/联系人及自行补结论，不能用重复碰运气达标。
+
+当前R4代码让AI选来源和字段，服务器取事实值并生成既有Markdown，解释仍核查；未知来源/原型路径/非标value拒绝，多个客户不能冒充一个。原SSE阶段、受控草稿、Mock和语言转换保留。161项相关回归已通过，但实际模型/浏览器/恢复/回退/冻结/提交/私有备份待补，不能称完成。business-answer-build-r4.cjs已准备，必须等最终根构建完再build；runtime3包含package与lock元数据。build后business-answer-start.cjs --upgrade仅换18126；每次--rm重建后运行business-answer-restore-seal.cjs恢复原封存文件（校验固定SHA），再business-answer-live.cjs run。之前结果先另存rN文件，不能覆盖失败。最终制品对照必须包含新Linux依赖；不能用旧根typecheck证明新代码。
+
+原R8采样240064与观察280380已用宿主权限核实存活；22:34为622探测、63写/62已对账，最早12/1 12:13:28满24小时，只覆盖c4201f2。原71分/生产暂缓/全部旧待办保留，目标继续active。
+
 ## 当前接续：桌宠本批技术验收完成，继续AI回答与原遗留
 
 应用9dfb48aec20a566582714e1d79aada36fc7f7351，分支feat/globalsite-ai-companion；[本批八项证据、失败和剩余](crm-ai-companion-evidence.md)。用户已批准18118柯基，真实隔离体验 http://work.localhost:18124/ ，CUA iab ID2/tab18留在Linden真实草稿对话，已markDeliverable并browser-complete。使用原GlobalCRM-Daily-Work-AI/deepseek-flash，不重配密钥；真实Northstar/Linden任务均awaiting_review，合计非草稿邮件0。原页面、导航、今日工作与页签不改，正式生产和其他候选不动。
