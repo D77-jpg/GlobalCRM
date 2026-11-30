@@ -1,5 +1,21 @@
 # GlobalCRM 升级会话交接
 
+## 最新接续 · 偏好候选后台技术批次已提交，自动记忆整体继续
+
+分支feat/globalsite-memory-extraction，应用d5473ef995216168de677103752b19f434f4817b，接续bdc380d。[本批八项证据](customer-memory-extraction-evidence.md)。329个不同检查（246+83）及根三检通过，11既有lint警告；新7场景与旧受控3项已含246。Node22三种CommonJS入口及本机已构建入口通过；CI增加新提炼用例及构建后加载检查，仅声明本机已执行，未推远程。最后检查/运行session54684/11464/76979均终态，不要再poll。
+
+独立18132 http://127.0.0.1:18132 、globalcrm-customer-memory-api、库cdlm_memory_preview_1796063726354，仅API，无Web/Worker；镜像customer-memory3、ID sha256:bbc1dd60d1702f13f8eae25e33be41b3390b17b9cacf6da090877d54c43abda6。启动customer-memory-start.cjs --resume/--switch，--disabled为同代码关闭提炼。最终构建build-v3、smoke、http、restore、freeze均customer-memory-*。不要重跑clone（文件存在会拒绝）或用v1/v2制品替换；18124/18126、18128/18130、原R8及生产不变。克隆时只短暂停18128/18130，finally已恢复quotation-mail2/quotation-companion4。
+
+新增source/types/extraction三个服务，模型只选完整句子编号；来源带归属和回复状态，支持workbench/mail/channel/followup，模型等待后重查ACL和指纹。原memory可选sourceKind/expectedSourceFingerprint与target_price_band；批准仍原主管事务，旧workbench指纹保留。私有邮箱不能借主管、镜像、生成跟进、待审批列表或记忆缓存泄露。新AI_MEMORY_EXTRACTION_ENABLED默认false、示例同步；当前仅18132显式true。没有新集合/索引/依赖，未改Web。
+
+V1夹具seed两次失败，单独Node22探测定位source枚举被服务循环引用；拆到叶子模块修好，真实3种加载顺序通过。V2修加载，V3补消息归属/回复状态；v1/v2 pin/日志/HTTP/恢复回执保留，失败元数据customer-memory-v1-runtime-failure.json。首轮9/10另因累计HTTP命中原30/min，保留first-rate-limit日志，预算/供应商异常改直接在租户上下文测同服务，没改应用限流。新接口独立冻结customer-memory-extraction.json，原集成冻结不变。
+
+最终真实HTTP以虚构共享来信原句手动提交目标价带建议，4次主管并发批准只存1条，14集合在同代码启用→关闭→重启用时摘要一致。原模型配额仍UTC11/30的100次/388409token/预留0，提炼返回429，不算模型生成通过。实际原生恢复114集合/10723文档/716索引差异0，无附件声明。908API/6解析/29Python包固定customer-memory-frozen.json；http/restore-receipt/smoke回执同前缀。本机代码/文档私有bundle定位customer-memory-code-backup.json，禁止公开推送。
+
+下一步必须继续随新消息自动触发、周期业务键/租约重试、跨会话增量来源、同字段多来源合并/冲突、正式模型及独立盲样、原小精灵/审核UI先出图；当前所选源API不等于整项自动记忆。旧二进制不懂新字段：本批仅同代码功能关闭/恢复，完整兼容旧行为制品与版本切换尚未验，不能混报。私有来信未明确共享前不替业务员公开给主管；后续自动任务须还原组织上下文，不能在bypass下选错模型。
+
+报价完整模型/追问/出稿/改价/审核/队列、全局自然语言、三种真实业务策略、定时早会、相似成交容量/尾延迟/复标、报价50条/相似卡/遮挡等先出图、全站双语、三品牌人工/真实渠道/试点、最终统一版本联合/对应长稳/生产规模迁移回退与用户业务验收和生产审批全部继续。原71分不是完成率，总目标active、生产暂缓。原R8进程240064/280380已宿主只读确认存活，02:46为874探测、88写87已对账，最早12/1 12:13:28满24h，只证明c4201f2，不覆盖本批。模型最早08:00新UTC日恢复，不提额/清桶/造新账号刷模型；先查旧夹具queued任务再开受控Worker。
+
 ## 最新接续 · 报价小精灵技术批次已提交，完整模型与业务链继续
 
 分支feat/globalsite-quotation-companion，应用d81ed647dddc187f522191f3080701e77c3d4aaa，后台仍fc952fc。[本批八项证据](quotation-agent-companion-evidence.md)。最后增加新建会话返回/流事件的取消检查后，根三检和319个不同检查（236+83）通过，11既有lint警告。所有进程session22727/26025/90302均已终态，不要再poll。没有改原盲样、评分、权限、额度或布局。

@@ -2,6 +2,8 @@
 
 依据原升级蓝图第16、20页及分阶段计划第5页：自动提炼跨会话的材质忌讳、目标价带、付款习惯等，沿用项目权限、主管审核、来源及纠错。原计划的自动提炼、自动调度和真实模型验收全部保留，本批先实现来源读取、提炼接口及原审核链，不将接口完成称为整项完成。现有页面及生产不改。
 
+本批应用d5473ef已完成上述技术验证，完整自动化仍待续。[八项证据与实际失败](operations/customer-memory-extraction-evidence.md)。
+
 ## 增量接口
 
 POST /api/agent/customer-memory/:id/extract，Cookie/CSRF/显式项目头，正文sources为1–20个{kind,id}，kind为workbench/mail/channel/followup。服务器读取授权来源，客户端不能上传正文或指定事实。返回所选来源指纹、候选字段/原句、当前记忆版本及待人工选择标记；不声称扫描完整客户历史。
