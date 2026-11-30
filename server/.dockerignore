@@ -3,6 +3,8 @@
 **/coverage
 **/*.log
 **/*.tsbuildinfo
+.cache
+**/__pycache__
 .env
 .env.*
 !.env.example

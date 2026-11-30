@@ -1,0 +1,36 @@
+# Optional attachment-parser image. Build context: server/.
+# Supply a reviewed CRM runtime image (prefer a registry digest); never secrets.
+ARG CRM_RUNTIME_IMAGE
+ARG PYTHON_RUNTIME_IMAGE=python:3.12-slim-bookworm@sha256:935c3c5b12357a7e10caa9c1e6ca5692344d97cf229832ef584be2cec9fc03df
+FROM ${CRM_RUNTIME_IMAGE} AS crm
+FROM ${PYTHON_RUNTIME_IMAGE} AS production
+
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=5000 UPLOAD_DIR=/data/uploads \
+    KNOWLEDGE_PYTHON=/opt/knowledge-parser/venv/bin/python \
+    KNOWLEDGE_TOKENIZER_DIR=/opt/knowledge-parser/assets \
+    PYTHONDONTWRITEBYTECODE=1
+
+# Both upstream images use Debian bookworm. No compiler or business data needed.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgl1 libglib2.0-0 libgomp1 libstdc++6 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd --gid 1000 node && useradd --uid 1000 --gid node --create-home node \
+    && mkdir -p /data/uploads /data/knowledge-index /opt/knowledge /backups /app \
+    && chown -R node:node /data /backups /app
+
+COPY --from=crm /usr/local/bin/node /usr/local/bin/node
+WORKDIR /app
+COPY --from=crm --chown=node:node /app /app
+COPY --chown=root:root parsers /app/parsers
+RUN python -m venv /opt/knowledge-parser/venv \
+    && /opt/knowledge-parser/venv/bin/python -m pip install --no-cache-dir --only-binary=:all: -r parsers/requirements.lock \
+    && /opt/knowledge-parser/venv/bin/python -I parsers/setup_runtime.py --assets /opt/knowledge-parser/assets \
+    && /opt/knowledge-parser/venv/bin/python -I parsers/verify_runtime.py \
+    && /opt/knowledge-parser/venv/bin/python -m pip freeze --all > /opt/knowledge-parser/installed-requirements.txt \
+    && chmod -R a-w /opt/knowledge-parser /app/parsers
+
+USER node
+EXPOSE 5000
+HEALTHCHECK --interval=30s --timeout=5s --start-period=90s --retries=3 \
+  CMD node -e "require('node:http').get('http://127.0.0.1:5000/api/health',r=>{let b='';r.on('data',c=>b+=c);r.on('end',()=>{try{const j=JSON.parse(b);process.exit(r.statusCode===200&&j.data?.status==='ok'?0:1)}catch{process.exit(1)}})}).on('error',()=>process.exit(1))"
+CMD ["node", "dist/index.js"]
