@@ -1,5 +1,33 @@
 # GlobalCRM 升级会话交接
 
+## 最新接续 · 报价小精灵技术批次已提交，完整模型与业务链继续
+
+分支feat/globalsite-quotation-companion，应用d81ed647dddc187f522191f3080701e77c3d4aaa，后台仍fc952fc。[本批八项证据](quotation-agent-companion-evidence.md)。最后增加新建会话返回/流事件的取消检查后，根三检和319个不同检查（236+83）通过，11既有lint警告。所有进程session22727/26025/90302均已终态，不要再poll。没有改原盲样、评分、权限、额度或布局。
+
+18130 http://quote-check.localhost:18130/ 、globalcrm-quotation-companion、cdlm_quotation_preview_1796057382608，最终quotation-companion4、ID sha256:ea98bf8235caceaf231e2ce5445c58ff1d9acf7bb7a3fb7f09b4d166f98746a3，无Worker、独立6附件副本。18128同库API仍quotation-mail2；18124/18126/R8/生产不变。启动quotation-companion-start.cjs --resume/--upgrade，旧Web用--old；最终构建build-v4、回退rollback-v4、恢复restore-v4。不要用build-v2/v3或旧context启动脚本降级。
+
+真实V4浏览器确认入口/assets/index-D6iGph8b.js：三对象输入分开、QA/QB切换和手选历史收起重开、任务QA1/QB0、并排聚焦、小屏/横屏；空白报价只有customerId，原EUR800×117.93保存报价保留。V3最初复验仍是旧V2，因为未保存合成表单阻止刷新；丢弃本轮空表单后确认新入口再验，不能把旧页现象归给新代码。Cua browser2/tab20保留为本批继续页，最后已markHandoff与browser-complete，视口已reset、浅色/中文恢复；其他18/19不动。最终截图quotation-companion-final-browser.jpg、证据quotation-companion-browser.json；V3几何及旧截图保留-v3或原名。
+
+最终V4新→control旧Web→同V4的13集合摘要与HTTP报价零差异，原UTC11/30配额100次/388409token/预留0未变、无新模型请求或发信。静默18130及18128后原生恢复114集合/10699文档/716索引及6附件差异0，随后两容器恢复原固定版。回执quotation-companion-rollback.json/restore-receipt.json；902API/244Web/6解析/29Python包固定在quotation-companion-frozen.json，Web=d81ed64/API=fc952fc。旧control缺报价上下文，回退须暂停对应AI；这不是正式生产规模/拓扑/零停机验收。
+
+原R8进程240064/280380已宿主只读确认存活；02:13为841探测、85写84已对账，最早北京时间12/1 12:13:28满24h，只证明c4201f2。模型最早08:00新UTC日恢复，不能提额/清桶/造副本；恢复后先查暂停旧HTTP queued夹具任务，再开严格限定本库的Worker跑正式模型、报价追问/出稿/改价/审核/队列整链。当前尚无本批正式模型业务通过。报价对话1280遮挡并排按钮和全站双语等仍须先出图，不能因技术适配通过记用户已接受。
+
+下一步继续AI准确性/多轮/简洁性与结论范围、全局受控操作、三种真实业务回复策略、自动长期偏好/定时早会、相似成交大库/80候选/24k边界/尾延迟/独立复核；报价50条/相似卡/遮挡等先出图获批。三品牌人工复标/真实渠道/试点、统一最终候选联合/对应长稳/生产规模迁移回退/用户业务验收与生产审批保留。原71分是旧评分，非完成率，生产暂缓、总目标active。文档本机提交及私有bundle定位quotation-companion-code-backup.json；不公开推送。
+
+## 历史过程 · 原小精灵报价适配V3开发，以最新接续为准
+
+当前分支feat/globalsite-quotation-companion，基于b4aa07e；Web及新测试/约定尚未提交，不能丢弃。server/src未改，后台仍fc952fc。新增web/src/lib/agent-context.ts，报价类型/绑定名称/当前任务范围、每对象内存输入及切换等待保护已接，原桌宠/导航/样式不改。docs/quotation-agent-companion.md先登记，quotation-companion-context.test.ts现5场景。
+
+18130独立http://quote-check.localhost:18130、globalcrm-quotation-companion，复用cdlm_quotation_preview_1796057382608但无Worker，独立quotation-companion-uploads六合成附件副本；18124/18126/18128/R8/生产不改。当前容器quotation-companion2、ID sha256:d1f667c285f91366e11a5b2ffad552cd6388ce3962f9b37f312930bd935c193b；回退control ID sha256:1b6e33e783e6160c741838df176e449ee9f1e35d0c00773efaceb8e934c0c32b，是已冻结ai-runtime1旧Web+同API+修正静态入口，不是失败的V1。新启动/构建/检查均quotation-companion-*，V3构建尚未写/执行。
+
+V1发现静态/login目录301到/login/，原客户端过期会话只认/login引发循环，416个401/30个403/397个429；不是Ego工具失灵。已加静态redirect:false和auth.store的尾斜线保护，不调限流/不清锁；V2根三检/318通过，Cua真实登录成功。quotation-companion-login-loop.json保留安全计数，无正文/密钥。Ego空间6为本次代理新建，已关闭；Cua浏览器2/tab20保留，其他18/19等用户页不动。Cua最后browser-complete已发，viewport已reset，语言/主题已恢复中文浅色。
+
+V2真实浏览器已验两报价切换/并排聚焦/输入隔离、任务只显示当前报价（QA1/QB0）、手选旧会话收起重开、QA任务暂停、375x812深色及812x375横屏面板不溢出。仅一次QB只读提问被原100次额度拦截，不算正式模型通过；报价未保存117.93→118.41→117.93仅改页面未保存，后续需DB核对报价无变化。quotation-companion-browser.json、mobile-dark/landscape-dark.jpg为V2证据。1280下展开聊天覆盖并排按钮，收起后可操作；属于原布局体验项，须先出图再改，未擅自挪动。原全站双语仍混中文，新报价文案已集中翻译。
+
+V2最后实测发现新建空白单只清编辑器，URL仍带旧quotationId，小精灵仍认旧报价。现修web/src/pages/quotations.tsx：在工作区打开同客户独立新草稿页，保留旧报价页；非工作区清除旧ID。增第5场景，新草稿tabKey和上下文独立。最终根三检正在session99855（quotation-companion-v3-*日志）；319回归/集成正在session16105（quotation-companion-{regression,integration}.log），不能按预期报通过。接下来保留V2 pin/浏览器证据，再从quotation-companion-build-v2.cjs派生V3、部署仅18130，重验新建空白/返回旧报价/切换输入与任务/窄屏，并核对原限流和配额。
+
+最终还需同栈新旧Web回退、暂停18130及18128后的整库/独立附件恢复、制品逐文件核对、代码/文档提交与私有备份。当前尚未写本批恢复/冻结/回退脚本。原24h仅c4201f2，不能归给本批；正式模型/浏览器完整报价草稿、全局受控操作/三策略/偏好/早会、相似成交容量/尾延迟/复标、报价50条/相似卡先出图、全站双语、三品牌人工/真实渠道/试点、最终联合/对应长稳/生产审批全部保留，原71分/生产暂缓/目标active。
+
 ## 最新接续 · 报价邮件后台本批通过，原桌宠与正式模型继续
 
 当前feat/globalsite-quotation-mail，应用fc952fc4f1189b1d77209190ae8f2e4641ee3fda。[本批八项证据](quotation-agent-mail-evidence.md)。原根三检/314不同检查（231+83）通过，11既有lint警告；22报价场景已含其中。新报价草稿已复用原任务/客户分析/知识核查和quotationAttachment，不再保留未接通的人为拒绝。服务端sourceQuotationId绑定客户，核准/有效期门禁、精确逐行条件、改价/撤回/等待后失效和旧稿保留已技术验证，合成全流程正文保留当前价格、不混另一份币种。无新模型/索引/依赖/环境变量。
