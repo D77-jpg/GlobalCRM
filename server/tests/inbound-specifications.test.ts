@@ -385,3 +385,26 @@ test('a new extraction revision retires old previews while keeping adopted RFQ d
   await retire();const stale=await request('POST',route,202,{});assert.equal(stale.status,'stale');assert.equal(stale.rfqId,adopted.id);
   assert.deepEqual(await models.CustomerRfq.findById(adopted.id).lean(),before);
 });
+
+test('cached accepted references must still belong to this customer, version and accepted state when read', async () => {
+  const rfqCountBefore=await models.CustomerRfq.countDocuments({customerId});
+  const { MailMessage }=await import('../src/models/MailMessage');
+  const { runWithTenant }=await import('../src/models/tenant-context');
+  const { runInboundSpecificationJob }=await import('../src/services/inbox-specification-job.service');
+  const quote=await runWithTenant({organizationId},()=>models.Quotation.create({projectId,customerId,quotationNo:'HISTORY-READ-CHECK',title:'Synthetic accepted precedent',currency:'USD',status:'accepted',version:1,items:[{productName:'Fictional history pouch',quantity:500,unitPrice:2}],totalAmount:1000}));
+  const mail=await runWithTenant({organizationId},()=>MailMessage.create({projectId,customerId,mailboxUserId:ownerId,visibility:'private',dedupKey:'history-read-check',threadId:'history-read-check',from:'history-buyer@example.test',to:['fixture@example.test'],subject:'Synthetic history check',text:'Product: Fictional history pouch\nQuantity: 680 pcs',sentAt:new Date()}));
+  const route=`/inbox/specifications/mail/${mail.id}`;
+  await request('POST',route,202,{});await runInboundSpecificationJob();
+  const first=await request('GET',route,200);assert.equal(first.preview.history.length,1);assert.equal(first.preview.history[0].id,quote.id);assert.equal(first.preview.history[0].items[0].qty,500);
+  quote.status='draft';await quote.save();assert.deepEqual((await request('GET',route,200)).preview.history,[],'unaccepted quote is no longer a valid precedent');
+  quote.status='accepted';quote.version=2;await quote.save();assert.deepEqual((await request('GET',route,200)).preview.history,[],'a different version cannot reuse the cached precedent');
+  quote.version=1;quote.items[0].quantity=750;await quote.save();assert.deepEqual((await request('GET',route,200)).preview.history,[],'legacy edits without version increments must not retain an obsolete quantity');
+  quote.items[0].quantity=500;await quote.save();assert.equal((await request('GET',route,200)).preview.history.length,1);
+  const other=await models.Customer.create({organizationId,projectId,ownerId,name:'Fictional other buyer',email:'other-history@example.test'});
+  quote.customerId=other._id;await quote.save();assert.deepEqual((await request('GET',route,200)).preview.history,[],'moved quotations must not leak across customers');
+  await request('GET',route,404,undefined,colleagueHeaders);
+  assert.equal(await models.CustomerRfq.countDocuments({customerId}),rfqCountBefore,'reading history must not create or alter adopted RFQs');
+  const { InboundSpecification }=await import('../src/models/InboundSpecification');
+  await runWithTenant({organizationId},()=>InboundSpecification.updateOne({sourceId:mail._id},{$unset:{'preview.history':1}}));
+  assert.deepEqual((await request('GET',route,200)).preview.history,[],'legacy previews without history remain readable');
+});

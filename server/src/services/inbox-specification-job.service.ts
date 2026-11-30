@@ -10,6 +10,7 @@ import { canonicalSpecificationSource, inboundSpecificationIdentity, previewInbo
 import { createRfq } from './workbench-rfq.service';
 import { enqueueInboundSpecification } from './inbox-specification-queue';
 import { getCustomerByIdOrThrow } from './customer.service';
+import { revalidateInboundHistory } from './inbox-history.service';
 
 function sourceScope(actor: AuthUser, sourceKind: InboundSpecificationKind, sourceId: string) {
   if (!actor.organizationId || !Types.ObjectId.isValid(actor.organizationId)) throw ApiError.notFound('无权读取来信');
@@ -40,7 +41,8 @@ export async function getInboundSpecification(kind: InboundSpecificationKind, id
   }
   const preview = job?.status === 'ready' && job.preview?.sourceFingerprint === identity.fingerprint ? job.preview : undefined;
   const rfqId = job?.preview?.source.customerId === identity.customerId ? job.adoptedRfqId?.toString() : undefined;
-  return { status: job?.status === 'ready' && !preview ? 'stale' : job?.status ?? 'new', preview, rfqId };
+  const visiblePreview = preview ? { ...preview, history: await revalidateInboundHistory(preview.history, identity.customerId, actor) } : undefined;
+  return { status: job?.status === 'ready' && !preview ? 'stale' : job?.status ?? 'new', preview: visiblePreview, rfqId };
 }
 
 export async function runInboundSpecificationJob(now = new Date()) {
