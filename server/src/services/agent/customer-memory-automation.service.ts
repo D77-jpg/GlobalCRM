@@ -6,7 +6,7 @@ import { AgentAction } from '../../models';
 import { CustomerMemoryAutomation, CustomerMemoryJob, type CustomerMemoryJobDocument } from '../../models/CustomerMemoryAutomation';
 import { CustomerSalesMemory } from '../../models/CustomerSalesMemory';
 import type { AuthUser } from '../../types/express';
-import { isReadOnly, requireProjectId } from '../../utils/access';
+import { isReadOnly, isProjectManager, requireProjectId } from '../../utils/access';
 import { ApiError } from '../../utils/ApiError';
 import { controlledSalesActionInput, listCustomerSalesMemory, proposeControlledSalesAction } from './controlled-sales-actions';
 import { currentMemoryActor } from './customer-memory-extraction';
@@ -104,15 +104,16 @@ export async function getCustomerMemoryJob(id: string, actor: AuthUser, includeR
 export async function proposeCustomerMemoryCandidate(id: string, index: number, actor: AuthUser) {
   const current = await currentMemoryActor(actor);
   if (isReadOnly(current)) throw ApiError.forbidden();
-  const detail = await getCustomerMemoryJob(id, current), candidate = detail.candidates[index];
+  const detail = await getCustomerMemoryJob(id, current, true), candidate = detail.candidates[index];
   if (detail.status !== 'ready' || !candidate) throw ApiError.conflict('请先核对当前有效的候选');
+  if (candidate.reviewAccess === 'private_source_owner' && !isProjectManager(current)) throw ApiError.conflict('个人来信仍属私有，请先人工核实并整理成可共享记录，再提交主管审核');
   const requestKey = 'memory-job-' + hash(`${detail.id}:${index}:${current.id}`);
   const previous = await AgentAction.findOne({ ...memoryActorScope(current), toolName: 'controlled_sales_proposal', requestKey });
   if (previous) return { proposal: await proposeControlledSalesAction(controlledSalesActionInput.parse(previous.arguments.input), current), replayed: true, memory: null };
   const applied = (await listCustomerSalesMemory(detail.customerId, current)).find(row => row.active && row.field === candidate.field &&
     row.value === candidate.value && row.sourceId === candidate.sourceId && (row.sourceKind ?? 'workbench') === candidate.sourceKind);
   if (applied) return { proposal: null, replayed: true, memory: { id: applied.id, version: applied.version } };
-  const { needsChoice: _needsChoice, ...input } = candidate;
+  const { needsChoice: _needsChoice, reviewAccess: _reviewAccess, ...input } = candidate;
   return { proposal: await proposeControlledSalesAction(controlledSalesActionInput.parse({ ...input, kind: 'memory', customerId: detail.customerId, requestKey }), current), replayed: false, memory: null };
 }
 export async function retryCustomerMemoryJob(id: string, input: z.infer<typeof memoryJobRetryInput>, actor: AuthUser) {

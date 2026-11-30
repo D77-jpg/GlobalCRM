@@ -224,6 +224,8 @@ test('private sources remain private and edited references are invalidated on re
   const row = (await job())!;
   assert.equal((await http('/agent/customer-memory-jobs/' + row.id)).candidates.length, 1);
   await http('/agent/customer-memory-jobs/' + row.id, 'GET', undefined, manager, 404);
+  await http('/agent/customer-memory-jobs/' + row.id + '/proposals', 'POST', { candidate: 0 }, sales, 409);
+  assert.equal(await scope(() => models.AgentAction.countDocuments({ toolName: 'controlled_sales_proposal', 'arguments.customerId': buyer })), 0);
   await scope(() => mailModel.updateOne({ _id: incoming._id }, { $set: { text: 'This order alone uses printed cartons.' } }));
   const stale = await http('/agent/customer-memory-jobs/' + row.id);
   assert.equal(stale.status, 'stale'); assert.equal(stale.candidates.length, 0);
