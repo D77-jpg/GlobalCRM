@@ -1,5 +1,17 @@
 # GlobalCRM 升级会话交接
 
+## 最新接续：附件镜像已冻结，桌宠具体交互已批准
+
+当前feat/globalsite-parser-runtime、应用6cdf4846c72e6637cac05572b19a498068bf91e7。18122最终parser-runtime2、镜像sha256:b3dfb6a48932be3e01d9800a64e40e87234a7c383e05322b05ecf4d7507d9060，基础业务源码仍1ea52c1。完整29包requirements.lock、固定Python基础镜像和原OCR/分词器核验；`.cache`/`__pycache__`排除，普通核心镜像不变。[本批八项证据](parser-runtime-evidence.md)。
+
+根三检、集成83/安全22/健康5/容器3通过，11既有lint警告不变。首次并发两个测试文件退出，定点35及原完整集成重跑83通过，未知根因/旧失败保留。首次镜像只锁直接依赖的遗漏已修，旧镜像/证据为parser-runtime1-*。最终镜像断网1GB/1CPU六格式及两项拒绝通过；正式deepseek-flash+候选Worker+Linux附件+HTTP三场景3/3（12:54:18 UTC，已知合成技术场景，非独立业务盲测）。脚本qty/rfqId误写按既有契约纠正，非应用改标准。
+
+最终640件核价采纳、重复同单、刷新回读通过；114集合/10348文档/716索引与六合成附件恢复零差异。实际新附件镜像→原full-context3→固定新版，八业务集合、三规格及核价关联零差异；旧镜像没有解析器，回退需暂停新增附件分析。888API/242Web/6解析文件逐一核对，parser-runtime-frozen.json；私有bundle恢复/fsck通过，code-backups/6cdf4846c72e-Dbx9dS/receipt.json。原始证据均在忽略目录parser-runtime-*，18122独立parser-runtime-uploads；未公开推送，禁止server/.env/server/uploads及生产变更。
+
+用户最新明确答复“认可，按这个继续开发”：批准18118 awesome-codex-pet风格柯基与其具体动态交互。下一批直接接现有真实AI，不重复索要同版批准。原型仍无真实AI，素材MIT来源见crm-desktop-pet-design.md；同一会话/权限/确认链，顶栏同入口，保留拖动/隐藏/当前对象/流式反馈，不改变原导航和页面。下面“桌宠待认可”均为历史。
+
+现有“三版草稿”只是完整/简短/知识库版，三种不同业务策略仍未完成。相似成交80候选/24k边界、尾延迟/界面/独立复标，偏好/早会/全局AI和全部旧缺口继续；原71分/生产暂缓不变。R8 ee393ff5-0a9d-4288-b7e9-4a6732d1a9e9采样240064/观察280380保持运行，20:55为523探测、53写/52对账；最早12/1 12:13:28满24h，不覆盖新代码。本批终端均已终态，无需poll旧session。
+
 ## 最新接续：完整来信/附件语境与段落引用已验
 
 当前feat/globalsite-similar-deals、接续bd01ae9，本批应用提交1ea52c138cfc1a60555c726ffb639c93ed97b55d。新增私有inbound-comparison-context服务，Worker共用附件解析并加密完整来源缓存；默认字段隐藏、绑定组织/项目/来源/预览/任务，不改旧DTO。相似模型带主题、正文、附件全文，缺失/超长拒绝静默截断；模型送前后复查权限及候选。取消请求区分confirmed/excluded/unclear，出处改为原文段落编号，未增加语种或样本特例。[本批八项验收](inbound-comparison-context-evidence.md)。
