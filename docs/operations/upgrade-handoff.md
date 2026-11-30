@@ -1,5 +1,15 @@
 # GlobalCRM 升级会话交接
 
+## 最新接续 · 报价邮件后台本批通过，原桌宠与正式模型继续
+
+当前feat/globalsite-quotation-mail，应用fc952fc4f1189b1d77209190ae8f2e4641ee3fda。[本批八项证据](quotation-agent-mail-evidence.md)。原根三检/314不同检查（231+83）通过，11既有lint警告；22报价场景已含其中。新报价草稿已复用原任务/客户分析/知识核查和quotationAttachment，不再保留未接通的人为拒绝。服务端sourceQuotationId绑定客户，核准/有效期门禁、精确逐行条件、改价/撤回/等待后失效和旧稿保留已技术验证，合成全流程正文保留当前价格、不混另一份币种。无新模型/索引/依赖/环境变量。
+
+仍是18128独立API（globalcrm-quotation-context-api、cdlm_quotation_preview_1796057382608），无Web/Worker，当前镜像quotation-mail2、ID sha256:c9a3523ac29e1e37ae40f2c721a632dab7ffe0dc0b262c9857b203b31d0ec289；902API/6解析/29Python包核验，quotation-mail-frozen.json。启动/构建/HTTP/恢复/冻结均用quotation-mail-*.cjs，勿误用quotation-context-start把当前版本降回。HTTP真实Cookie/CSRF创建1个正确queued任务、重放同ID，新邮件0、原配额不变；API新→quotation-context2→新，13集合摘要零差异。114集合/10686文档/716索引恢复零差异，未做附件或生产规模声明。回执quotation-mail-http.json/quotation-mail-restore-receipt.json；私有bundle由quotation-mail-code-backup.json定位。旧只读版不理解新任务来源和条件事实，回退必须停止对应Agent任务处理，不能由旧Worker接着跑。
+
+下一步原Web适配：web/src/components/agent/agent-panel.tsx的routeContext只识别客户/邮件，web/src/types的AgentContext需增量quotation；保留用户已批准桌宠/页签/布局，不出新交互。现web/src/pages/quotations.tsx已用/quotations?quotationId=保存/打开报价，优先复用该深链，核对并排时当前焦点页签的有效location，不建立另一套全局选择状态。报价编辑器有已保存对象ID后精确绑定；不能把未保存内容当已保存来源，避免客户页/报价页签串对象。再走正式模型与浏览器的报价追问、待审/改价旧稿/审核/队列整链。后台Mock场景不是正式模型验收，18124/18126仍旧运行版本，不能冒称用户已能从原桌宠使用新报价能力。原UTC11/30日100次/388409token，08:00最早新日；不加额、清桶或克隆刷模型。
+
+原R8采样240064/观察280380此前已宿主核实存活，01:16为784探测/79写78已对账，最早12:13:28满24小时，仅证明c4201f2；继续保留原进程。全局受控操作/三策略/自动偏好/定时早会、相似成交容量/尾延迟/独立复标、报价50条/相似卡先出图、全站双语、三品牌人工/真实渠道/试点、最终统一候选联合/对应长稳/迁移回退及生产审批全部继续。原71分/生产暂缓/总目标active，不报无依据百分比。
+
 ## 最新接续 · 报价只读后台本批通过，完整报价AI继续
 
 当前分支feat/globalsite-quotation-agent，应用98c265467417bc6d8f1501c9eed5c2e70af932f0。[本批八项证据](quotation-agent-context-evidence.md)。根三检及309不同检查通过，11既有lint警告；V2独立错误码的类型登记已补齐。V1真实HTTP功能提示错误已修，最终HTTP及新→旧→新零差异。114集合/10666文档/716索引原生恢复零差异，无附件演练冒称。
