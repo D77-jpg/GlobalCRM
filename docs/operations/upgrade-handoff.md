@@ -1,5 +1,29 @@
 # GlobalCRM 升级会话交接
 
+## 最新接续 · 报价只读后台本批通过，完整报价AI继续
+
+当前分支feat/globalsite-quotation-agent，应用98c265467417bc6d8f1501c9eed5c2e70af932f0。[本批八项证据](quotation-agent-context-evidence.md)。根三检及309不同检查通过，11既有lint警告；V2独立错误码的类型登记已补齐。V1真实HTTP功能提示错误已修，最终HTTP及新→旧→新零差异。114集合/10666文档/716索引原生恢复零差异，无附件演练冒称。
+
+独立18128仅API、无Worker/Web，容器globalcrm-quotation-context-api，库cdlm_quotation_preview_1796057382608，镜像quotation-context2、ID sha256:0eb1820bf124e945def7b4adcd86e9ac77c1fab895657b8081b49d6000a3194a。902API/6解析文件/29Python包已核验，quotation-context-frozen.json。最初解析路径核验失败，启动脚本已显式容器路径，修配置前回执保留，修后HTTP/恢复/回退重验通过。启动/构建/HTTP/恢复/冻结脚本均quotation-context-*，恢复后已回同一新版。只允许该侧车，不动18124、18126、原R8或生产。不要重跑clone，不用旧V1 pin重新部署。
+
+私有bundle及恢复/fsck由quotation-context-code-backup.json定位。原副本保留UTC 11/30日100次/388409token，未造额度、未获得新正式模型答案；北京时间08:00前不能把限额分支当AI质量通过。原R8采样240064/观察280380已宿主只读确认存活，01:01为769探测/77已对账，最早12:13:28满24小时，仅证明c4201f2。
+
+用户完成度汇报已说明主要业务首轮、15人工作台和页签完成，AI及最终整合未完；71是旧综合分，不是百分比。下一步报价专属邮件准备及改价/撤回后草稿保护，再接原桌宠；不得只读阶段冒称整个报价AI。全局受控操作/三策略/自动偏好/定时早会、相似成交容量/尾延迟、报价50条/相似卡先出图、全站双语、三品牌独立人工/真实渠道/试点、最终统一候选联合/对应长稳/迁移回退及生产审批全部继续。生产暂缓、总目标active。
+
+## 历史过程 · 报价只读后台开发中，以上述最终记录为准
+
+当前分支 `feat/globalsite-quotation-agent`，从a9969de接续；源码和新增测试/约定未提交，不能记完工。`docs/quotation-agent-context.md` 已先登记新quotation上下文，原三类型/既有租户字段保留，新快照独立。Web源码未改，18124/18126原运行版和生产不动；计划先完成后台精确绑定与失效检查，再补报价邮件和原桌宠适配，不把只读阶段当完整报价AI。
+
+新增 `server/src/services/agent/quotation-context.ts` 复用原报价/客户服务；服务端固定会话客户锚点quotationCustomerId，不接客户端伪造值。AgentContextType/模型/验证新增quotation；会话权限/命名、每轮预读当前报价、Model等待后重验已接；整份与line来源分开，币种/报价/客户/版本绑定，跨报价结构化值自动显示真实来源。邮件委托阶段明确拒绝，未误降级客户开发信。无新模型/索引/迁移/依赖。
+
+`quotation-agent-context.test.ts` 新17场景含真实Cookie/CSRF和独立 `snapshots/quotation-agent-context.json`；business-answer-plan补跨报价来源显示。最初13/14：测试前端Origin未在本测试CORS内，已改独立显式Origin，未弱化CSRF；再按既有422和原tenant插件organizationId字段修正新冻结文件，并明确断言返回组织等于当前组织。之后全套仅status.toolCount原12未更新，现对应新增第13个只读工具，原密钥泄漏断言保留。所有红测日志保留，不改原业务样本/评分。
+
+最终根typecheck/build/lint已通过（11既有警告），源码最后改动在这次根构建前完成，之后只改测试预期/文档。最终全回归仍须检查：session33165，日志 `quotation-context-regression-verified.log` 与随后integration；不能按预期309项提前报通过。前两次失败在 `quotation-context-regression-first.log`/`quotation-context-regression-tool-count-fail.log`。root检查session5919已终态。单文件初测另有targeted/final日志。
+
+已构建未部署镜像 `globalcrm-rehearsal-server:quotation-context1`，ID `sha256:f9eac49f14a9fb433b13bad4f769b49f2b87bda14e9b96397f9f794412abc777`；Node22.23.4断网只读验证新schema/模型/明细币种已过，pin `quotation-context-image-pin.json`、脚本 `quotation-context-build.cjs`。原18126仍ai-runtime1，不可用其运行结果冒充新后台。接下来拟做仅API验收侧车（18128已只读查空闲，仍应启动前复核），新库从当前合成库原100次配额完整复制、禁Worker；必要时仅短暂静默18126克隆并finally用ai-runtime-start.cjs --resume恢复，原18124用户当前使用、R8绝不动。尚未写clone/start/API/恢复/回退脚本，未创建该侧车，不根据端口或文件猜存活。
+
+原正式模型配额UTC日11/30的100次/388409token，未加额/删桶/造新副本刷模型；预定副本仅原样备份做后端API/恢复，不能用其绕过额度。正式模型与真实浏览器/原UI接入、报价草稿仍待完成。继续全局受控操作/三策略/自动偏好/定时早会、相似成交大库/尾延迟、报价50条UI先出图、独立三品牌/真实渠道/试点、最终联合/匹配长稳/生产审批。原71分与目标active不变。R8最后00:38为746探测/75已对账，仍只覆盖c4201f2。
+
 ## 当前接续 · AI运行统计已修，继续报价上下文与原待办
 
 分支 `feat/globalsite-ai-runtime`，应用 `6aa9925ae1fb2bfb26cd4e2f355763f7793b653d`，接续605aa11。[本批八项证据](ai-runtime-usage-evidence.md)。原71分/生产暂缓/总目标active，Web及所有未获批UI不动。
