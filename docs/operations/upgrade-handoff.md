@@ -1,5 +1,17 @@
 # GlobalCRM 升级会话交接
 
+## 最新接续：自动偏好任务后台技术批次已提交，整体继续
+
+分支feat/globalsite-memory-automation，应用c9c09e9f68d516942dace881e60c041f421fdc0e，从8e207ba接续。[本批八项证据](customer-memory-automation-evidence.md)。根三检/344项（214+47+83）通过、11既有lint警告，skip=0；新15项及旧7项已包含。对照保留上批原246项覆盖。五种构建后加载、新测试独立类型检查和实际Node22加载通过。测试和部署终态见memory-automation-*日志/回执，失败日志保留；不重复poll已终态session。
+
+18132仍globalcrm-customer-memory-api，库cdlm_memory_preview_1796063726354，复用原库未另建全业务副本；新镜像memory-automation1、ID sha256:aa24cb096e5a600315fdd7be1d5c6bf70af3c751cf829c42ca9e8121b3a325ee。无Web/常驻Worker，仅单独记忆周期实测，个人设置已关闭。迁移035实跑并重跑0项，四源队列/候选/审核/权限/幂等/关闭/转交/未决/原额度等待已验证。原100次/388409tokens/预留0没改，模型未通过；8点新UTC日后先查实际配额，不绕过。18124/18126/18128/18130/R8/生产不改。
+
+新旧不同程序切换、同数据回读及116集合/10736文档/725索引恢复零差异。兼容旧镜像memory-bridge1、sha256:fe5e9e9a21f78d6d2dc51df51b8993449e3bdfb0ec7a2fdead9ade95d697de43，仅在customer-memory3补035模型/迁移登记3文件，原应用文件不变，自动任务API真实404；并非同程序关开关。916API/6解析/原29Python包逐项核对提交，memory-automation-frozen.json与bridge-frozen.json定位。
+
+实际启动使用memory-automation-start.cjs（--bridge仅回退），当前指针memory-automation-preview.json；旧customer-memory-start/build/preview均历史，不能误用覆盖。实际HTTP/migration/周期/回退脚本memory-automation-http.cjs非幂等夹具，已成功不要重跑；restore/freeze与私有bundle回执同前缀。只用当前已授权隔离配置，不再读生产。
+
+继续自动记忆正式模型/独立业务盲样、合并/冲突体验和扫描容量，UI先出图；报价正式模型/多轮/出稿/改价旧稿/审核/队列、全局受控操作/三策略/定时早会、相似成交容量/尾延迟/复核、报价50条/相似卡/遮挡先出图、全站双语、三品牌人工/真实渠道/试点、最终统一版本联合/对应长稳/生产规模迁移回退/用户验收与生产批准全部保留。旧71分不是完成率，生产暂缓，总目标继续。
+
 ## 最新接续 · 偏好候选后台技术批次已提交，自动记忆整体继续
 
 分支feat/globalsite-memory-extraction，应用d5473ef995216168de677103752b19f434f4817b，接续bdc380d。[本批八项证据](customer-memory-extraction-evidence.md)。329个不同检查（246+83）及根三检通过，11既有lint警告；新7场景与旧受控3项已含246。Node22三种CommonJS入口及本机已构建入口通过；CI增加新提炼用例及构建后加载检查，仅声明本机已执行，未推远程。最后检查/运行session54684/11464/76979均终态，不要再poll。
