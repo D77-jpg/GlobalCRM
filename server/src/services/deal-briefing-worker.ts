@@ -34,7 +34,9 @@ export async function tickDealBriefings(now = new Date(), build: typeof getDealR
       const claimedAt = Date.now();
       const schedule = await DealBriefingSchedule.findOneAndUpdate({ enabled: true, nextCheckAt: { $lte: now },
         $or: [{ leaseUntil: { $exists: false } }, { leaseUntil: { $lte: now } }] }, {
-        $set: { leaseToken: token, leaseUntil: new Date(+now + 120_000), nextCheckAt: new Date(+now + 60_000) },
+        // Schedules have minute precision. Preserve that boundary so a scan at
+        // hh:mm:57 cannot postpone the requested hh:mm+1 until :57 again.
+        $set: { leaseToken: token, leaseUntil: new Date(+now + 120_000), nextCheckAt: new Date(Math.floor(+now / 60_000) * 60_000 + 60_000) },
       }, { new: true, sort: { nextCheckAt: 1, _id: 1 } });
       if (!schedule) break;
       const fence = { _id: schedule._id, organizationId: schedule.organizationId, projectId: schedule.projectId,

@@ -105,6 +105,20 @@ test('IANA local-day catch-up handles DST gaps/repeated hours, weekdays and inva
   assert.equal(worker.dueBriefingDay({ localTime: '09:00', timeZone: 'Asia/Shanghai', weekdays: [2] }, new Date('2026-12-01T04:01:00Z')), undefined);
 });
 
+test('a future minute is checked at its boundary rather than one minute after the preceding scan', async () => {
+  const f = await fixture();
+  const boundary = Math.floor(Date.now() / 60_000) * 60_000 + 60_000;
+  await http('/schedule', f.headers, { enabled: true, expectedVersion: 0,
+    localTime: new Date(boundary).toISOString().slice(11, 16), timeZone: 'UTC', weekdays: [0, 1, 2, 3, 4, 5, 6] });
+  const before = new Date(boundary - 3000);
+  await due(f, before); await worker.tickDealBriefings(before);
+  assert.equal(await m.DealBriefing.countDocuments({ userId: f.user._id }), 0, 'must not prepare before the requested minute');
+  const schedule = await m.DealBriefingSchedule.findOne({ userId: f.user._id });
+  assert.equal(+schedule!.nextCheckAt, boundary, 'the next minute must not inherit the previous scan seconds');
+  await worker.tickDealBriefings(new Date(boundary + 2000));
+  assert.equal(await m.DealBriefing.countDocuments({ userId: f.user._id }), 1, 'the first tick after the requested minute must prepare it');
+});
+
 test('six concurrent workers prepare one daily reference-only briefing and restart cannot duplicate it', async () => {
   const f = await fixture('user', true); await enable(f); const now = await due(f);
   await Promise.all(Array.from({ length: 6 }, () => worker.tickDealBriefings(now)));
