@@ -10,6 +10,55 @@ const fact = (label: string, path: string, sourceId = customer.sourceId) => ({ l
 const facts = (entries: ReturnType<typeof fact>[]) => ({ kind: 'facts', entries, columns: [], sourceIds: [], text: '' });
 const prose = (text: string) => ({ kind: 'text', entries: [], columns: [], sourceIds: [], text });
 
+test('registered business objects own their identifiers and saved status, regardless of model labels or number prefixes', () => {
+  const queries = [{ name: 'get_customer_rfq', arguments: {}, sourceId: 'crm-record:rfq', snapshot: JSON.stringify({
+    id: 'saved-request', rfqNo: 'QT-FICTIONAL-17', status: 'ready_for_costing', quotationId: 'linked-quotation',
+    lines: [{ product: 'Fictional sleeve', qty: '317/634' }],
+  }) }, { name: 'get_current_quotation', arguments: {}, sourceId: 'crm-record:quote', snapshot: JSON.stringify({
+    id: 'linked-quotation', quotationNo: 'RFQ-FICTIONAL-29', status: 'draft', items: [],
+  }) }];
+  const evidence = businessQueryEvidence(queries);
+  const request = JSON.parse(evidence.find(source => source.sourceId === 'crm-record:rfq')!.text);
+  assert.equal(request.record.status, 'ready_for_costing');
+  const query = JSON.parse(evidence.find(source => source.sourceId === 'crm-query:rfq')!.text);
+  assert.equal(query.fieldMeanings.savedStatuses.ready_for_costing.zh, '待核价');
+  assert(!('fieldMeanings' in request));
+  assert.equal(request.businessObject, 'purchase_request');
+  const body = renderBusinessAnswerPlan({ blocks: [facts([
+    fact('报价单号', '/record/rfqNo', 'crm-record:rfq'), fact('订单状态', '/record/status', 'crm-record:rfq'),
+    fact('采购需求编号', '/record/quotationNo', 'crm-record:quote'),
+    fact('数量', '/record/qty', 'crm-record:rfq:line:1'),
+  ])] }, evidence);
+  assert.match(body, /采购需求编号：QT-FICTIONAL-17/);
+  assert.match(body, /采购需求状态：待核价/);
+  assert.match(body, /报价单号：RFQ-FICTIONAL-29/);
+  assert.match(body, /数量：317\/634/);
+  assert.doesNotMatch(body, /ready_for_costing|订单状态|报价单号：QT-/);
+});
+
+test('field presentation preserves English, table meaning, missing values and unknown saved statuses', () => {
+  const evidence = businessQueryEvidence([{ name: 'get_customer_rfqs', arguments: {}, sourceId: 'crm-record:list', snapshot: JSON.stringify({
+    items: [{ rfqNo: 'FICTIONAL-A', status: 'costing_done' }, { rfqNo: 'FICTIONAL-B', status: 'future_unknown_status' }],
+  }) }]);
+  const body = renderBusinessAnswerPlan({ blocks: [{ kind: 'table', columns: [
+    { label: 'Quotation number', path: '/record/rfqNo' }, { label: 'Status', path: '/record/status' },
+  ], sourceIds: ['crm-record:list:1', 'crm-record:list:2'] }] }, evidence);
+  assert.match(body, /\| RFQ number \| RFQ status \|/);
+  assert.match(body, /FICTIONAL-A \| Costed/);
+  assert(body.includes(String.raw`FICTIONAL-B | future\_unknown\_status`));
+  const missing = renderBusinessAnswerPlan({ blocks: [facts([fact('包装', '/record/packaging', 'crm-record:list:1')])] }, evidence);
+  assert.match(missing, /本次查询未返回该字段/);
+});
+
+test('a mixed business-object table cannot use one misleading identity heading for different objects', () => {
+  const evidence = businessQueryEvidence([
+    { name: 'get_customer_rfq', arguments: {}, sourceId: 'crm-record:r', snapshot: '{"rfqNo":"Fictional request"}' },
+    { name: 'get_current_quotation', arguments: {}, sourceId: 'crm-record:q', snapshot: '{"quotationNo":"Fictional quotation"}' },
+  ]);
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [{ kind: 'table', columns: [{ label: '报价单号', path: '/record/rfqNo' }],
+    sourceIds: ['crm-record:r', 'crm-record:q'] }] }, evidence), /AMBIGUOUS_BUSINESS_COLUMN/);
+});
+
 test('the server supplies exact record values, preserving distinct company/contact, zero, false and missing data', () => {
   const body = renderBusinessAnswerPlan({ blocks: [facts([fact('公司', '/record/company'), fact('联系人', '/record/name'), fact('数量', '/record/quantity'), fact('零值', '/record/zero'), fact('启用', '/record/enabled')])] }, [customer]);
   assert.match(body, /公司：Fictional & Co\./); assert.match(body, /联系人：Different contact name/);

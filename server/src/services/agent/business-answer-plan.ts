@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CUSTOMER_STATUS_LABEL, QUOTATION_STATUS_LABEL } from '../../constants';
+import { presentBusinessRecordField } from './business-record-presentation';
 
 interface Source { sourceId: string; text: string }
 interface ReadQuery { name: string; arguments: unknown; sourceId: string; snapshot: string }
@@ -155,6 +156,8 @@ export function renderBusinessAnswerPlan(parsed: unknown, evidence: Source[], qu
     const id = record.recordKind === 'quotation_line' ? record.quotationId : record.id;
     return typeof id === 'string' && typeof record.quotationNo === 'string' ? { id, number: record.quotationNo } : undefined;
   };
+  const present = (sourceId: string, path: string, label: string) =>
+    presentBusinessRecordField(JSON.parse(sources.get(sourceId)?.text ?? 'null'), path, label, read(sourceId, path));
   const heading = identity(queries, customerId);
   const pieces = heading ? [heading] : [];
   if (quotationId) {
@@ -168,14 +171,20 @@ export function renderBusinessAnswerPlan(parsed: unknown, evidence: Source[], qu
     if (part.kind === 'facts') pieces.push(part.entries.map(entry => {
       const origin = quotationId ? quotationOf(entry.sourceId) : undefined;
       const label = origin && origin.id !== quotationId ? `报价 ${escape(origin.number)} · ` : '';
-      return `- ${label}${escape(entry.label)}：${read(entry.sourceId, entry.path)}`;
+      const field = present(entry.sourceId, entry.path, entry.label);
+      return `- ${label}${escape(field.label)}：${field.value}`;
     }).join('\n'));
     else if (part.kind === 'table') {
       const identify = Boolean(quotationId && part.sourceIds.some(sourceId => { const origin = quotationOf(sourceId); return origin && origin.id !== quotationId; }));
+      const columns = part.columns.map(item => {
+        const labels = new Set(part.sourceIds.map(sourceId => present(sourceId, item.path, item.label).label));
+        if (labels.size !== 1) throw Error('AMBIGUOUS_BUSINESS_COLUMN');
+        return escape([...labels][0]!);
+      });
       pieces.push([
-        `| ${[...(identify ? ['来源报价'] : []), ...part.columns.map(item => escape(item.label))].join(' | ')} |`,
+        `| ${[...(identify ? ['来源报价'] : []), ...columns].join(' | ')} |`,
         `| ${[...(identify ? ['---'] : []), ...part.columns.map(() => '---')].join(' | ')} |`,
-        ...part.sourceIds.map(sourceId => `| ${[...(identify ? [quotationOf(sourceId) ? escape(quotationOf(sourceId)!.number) : '非报价资料'] : []), ...part.columns.map(item => read(sourceId, item.path))].join(' | ')} |`),
+        ...part.sourceIds.map(sourceId => `| ${[...(identify ? [quotationOf(sourceId) ? escape(quotationOf(sourceId)!.number) : '非报价资料'] : []), ...part.columns.map(item => present(sourceId, item.path, item.label).value)].join(' | ')} |`),
       ].join('\n'));
     }
     else {

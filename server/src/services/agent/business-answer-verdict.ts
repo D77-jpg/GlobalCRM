@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { SemanticCheck } from './fact-verifier';
 import { CONTROLLED_CATALOG_TOOL } from './controlled-chat-types';
+import { businessRecordMeaning } from './business-record-presentation';
 
 const verdict = z.object({ checks: z.array(z.object({
   id: z.string(), status: z.enum(['supported', 'unsupported', 'contradicted', 'unverifiable', 'non_claim']),
@@ -45,11 +46,13 @@ export function businessQueryEvidence(queries: { name: string; arguments: unknow
   const evidence: { sourceId: string; text: string }[] = [];
   for (const query of queries) {
     const data: unknown = JSON.parse(query.snapshot);
+    const meaning = businessRecordMeaning(query.name);
+    const recordMeaning = 'businessObject' in meaning ? { businessObject: meaning.businessObject } : {};
     // One quotation's line items are not a collection of quotation records.
     const records = query.name !== 'get_current_quotation' && data && typeof data === 'object' && 'items' in data && Array.isArray(data.items) ? data.items : undefined;
     const references = query.name === CONTROLLED_CATALOG_TOOL && data && typeof data === 'object' && 'references' in data && Array.isArray(data.references) ? data.references : undefined;
     const queryId = query.sourceId.replace('crm-record:', 'crm-query:');
-    evidence.push({ sourceId: queryId, text: JSON.stringify({ tool: query.name, arguments: query.arguments,
+    evidence.push({ sourceId: queryId, text: JSON.stringify({ tool: query.name, arguments: query.arguments, ...meaning,
       coverage: { records: 'returned_snapshot_only', omittedFields: 'not_returned', nullFields: 'explicit_null_in_snapshot',
         relatedRecords: 'require_separate_query', completeCustomerHistory: false },
       ...(query.name === 'get_customer_rfqs' && data && typeof data === 'object' && 'hasMore' in data && 'sourceScope' in data
@@ -68,13 +71,13 @@ export function businessQueryEvidence(queries: { name: string; arguments: unknow
       evidence.push({ sourceId: query.sourceId, text: JSON.stringify({ queryId, record: metadata }) });
       references.forEach((record, index) => evidence.push({ sourceId: `${query.sourceId}:reference:${index + 1}`, text: JSON.stringify({ queryId, record }) }));
     }
-    else if (records) records.forEach((record, index) => evidence.push({ sourceId: `${query.sourceId}:${index + 1}`, text: JSON.stringify({ queryId, record }) }));
-    else evidence.push({ sourceId: query.sourceId, text: JSON.stringify({ queryId, record: data }) });
+    else if (records) records.forEach((record, index) => evidence.push({ sourceId: `${query.sourceId}:${index + 1}`, text: JSON.stringify({ queryId, ...recordMeaning, record }) }));
+    else evidence.push({ sourceId: query.sourceId, text: JSON.stringify({ queryId, ...recordMeaning, record: data }) });
     if (query.name === 'get_current_quotation' && data && typeof data === 'object' && 'items' in data && Array.isArray(data.items)) {
       const quotation = data as Record<string, unknown>;
       data.items.forEach((item: unknown, index: number) => {
         if (!item || typeof item !== 'object') return;
-        evidence.push({ sourceId: `${query.sourceId}:line:${index + 1}`, text: JSON.stringify({ queryId, record: {
+        evidence.push({ sourceId: `${query.sourceId}:line:${index + 1}`, text: JSON.stringify({ queryId, ...recordMeaning, record: {
           ...item, recordKind: 'quotation_line', quotationId: quotation.id, quotationNo: quotation.quotationNo,
           quotationVersion: quotation.version, customerId: quotation.customerId, currency: quotation.currency, lineNumber: index + 1,
         } }) });
@@ -84,7 +87,7 @@ export function businessQueryEvidence(queries: { name: string; arguments: unknow
       const rfq = data as Record<string, unknown>;
       data.lines.forEach((line: unknown, index: number) => {
         if (!line || typeof line !== 'object') return;
-        evidence.push({ sourceId: `${query.sourceId}:line:${index + 1}`, text: JSON.stringify({ queryId, record: {
+        evidence.push({ sourceId: `${query.sourceId}:line:${index + 1}`, text: JSON.stringify({ queryId, ...recordMeaning, record: {
           ...line, recordKind: 'rfq_line', rfqId: rfq.id, rfqNo: rfq.rfqNo, customerId: rfq.customerId,
           rfqUpdatedAt: rfq.updatedAt, rfqStatus: rfq.status, lineNumber: index + 1,
         } }) });

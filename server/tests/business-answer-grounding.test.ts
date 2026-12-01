@@ -189,6 +189,8 @@ test('query limits, separate records and current-request side effects have disti
   const queries = [{ name: 'get_customer_quotations', arguments: { customerId: 'synthetic-only', limit: 2 }, sourceId: 'crm-record:7', snapshot: JSON.stringify(data) }];
   const evidence = businessQueryEvidence(queries);
   assert.deepEqual(JSON.parse(evidence.find(row => row.sourceId === 'crm-query:7')!.text), { tool: 'get_customer_quotations', arguments: { customerId: 'synthetic-only', limit: 2 },
+    businessObject: 'quotation', fieldMeanings: { identifier: 'quotationNo', label: { zh: '报价单号', en: 'Quotation number' },
+      description: 'A saved supplier quotation; its approval and validity still govern external use.' },
     coverage: { records: 'returned_snapshot_only', omittedFields: 'not_returned', nullFields: 'explicit_null_in_snapshot', relatedRecords: 'require_separate_query', completeCustomerHistory: false }, returnedRecords: 2 });
   const first = JSON.parse(evidence.find(row => row.sourceId === 'crm-record:7:1')!.text);
   assert.equal(first.queryId, 'crm-query:7'); assert.equal(first.record.quotationNo, 'ISOLATED-A'); assert.equal(first.record.currency, 'EUR');
