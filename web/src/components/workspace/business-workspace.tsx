@@ -112,9 +112,11 @@ function WorkPages({ storageKey }: { storageKey: string }): React.JSX.Element {
   // Outer browser history and sidebar select a page; each page owns its memory history.
   React.useEffect(() => {
     if (!isBusiness) return;
+    const safe = businessPath(path);
     const active = current.current.tabs.find(tab => tab.id === current.current.activeId);
-    if (active?.path !== path) openRef.current(path, false);
-  }, [path, location.key, isBusiness]);
+    if (active?.path !== safe) openRef.current(path, false);
+    if (safe && safe !== path) void navigate(safe, { replace: true });
+  }, [path, location.key, isBusiness, navigate]);
   React.useEffect(() => {
     for (const tab of current.current.tabs) if (accessPath(tab.path) || tab.id===current.current.leftId || tab.id===current.current.rightId) void checkAccess(tab);
   }, [checkAccess]);
