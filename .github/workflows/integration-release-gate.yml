@@ -237,6 +237,8 @@ jobs:
         run: npm run test:agent-content
       - name: Agent workflow regression
         run: npm run test:agent-workflow
+      - name: Business reply option edits and request recovery
+        run: npm run test:reply-strategies
       - name: ESLint（前端代码检查）
         run: npm run lint
       - name: Production build（含 typecheck）

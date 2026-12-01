@@ -23,6 +23,10 @@ import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { useI18n } from '@/i18n';
+import { useAuthStore } from '@/store/auth.store';
+import { useProjectStore } from '@/store/project.store';
+import { replyRequestSlot } from '@/lib/reply-strategy-drafts';
+import { MailReplyStrategies } from './mail-reply-strategies';
 import type { GuardCheckItem, LearnedCandidate, MultiChannelDraftResult, ReplyScoreResult } from '@/types';
 
 export interface MailCopilotPaneProps {
@@ -59,7 +63,28 @@ type ReplyScenario = (typeof SCENARIO_OPTIONS)[number]['id'];
 type DraftKey = 'B' | 'A' | 'K';
 
 export function MailCopilotPane(props: MailCopilotPaneProps): React.JSX.Element {
-  return <CopilotEditor key={JSON.stringify([props.mode, props.customerId, props.sourceMailId])} {...props} />;
+  const actorId = useAuthStore(state => state.user?.id);
+  const projectId = useProjectStore(state => state.activeProject?.id);
+  return <ScopedCopilot key={JSON.stringify([actorId, projectId, props.mode, props.customerId, props.sourceMailId])} {...props} actorId={actorId} projectId={projectId} />;
+}
+
+function ScopedCopilot(props: MailCopilotPaneProps & { actorId?: string; projectId?: string }): React.JSX.Element {
+  const { t } = useI18n();
+  const [legacy, setLegacy] = React.useState(false);
+  const [legacyOpened, setLegacyOpened] = React.useState(false);
+  const { sourceMailId, customerId, actorId, projectId } = props;
+  if (props.mode === 'multichannel' || !sourceMailId || !customerId || !actorId || !projectId) return <CopilotEditor {...props} />;
+  return <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+    <div className={legacy ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
+      <MailReplyStrategies {...props} sourceMailId={sourceMailId} customerId={customerId}
+        requestSlot={replyRequestSlot(actorId, projectId, sourceMailId, customerId)} enabled={!legacy}
+        onLegacy={() => { setLegacyOpened(true); setLegacy(true); }} />
+    </div>
+    {legacyOpened ? <div className={legacy ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+      <div className="border-b p-3"><Button size="sm" variant="outline" className="w-full text-xs" onClick={() => setLegacy(false)}>{t('replyStrategies.back')}</Button></div>
+      <CopilotEditor {...props} enabled={legacy} />
+    </div> : null}
+  </div>;
 }
 
 function CopilotEditor({
@@ -73,10 +98,11 @@ function CopilotEditor({
   threadText = '',
   sourceMailId,
   onApplyReply,
-}: MailCopilotPaneProps): React.JSX.Element {
+  enabled = true,
+}: MailCopilotPaneProps & { enabled?: boolean }): React.JSX.Element {
   const { t } = useI18n();
   const workspace = useWorkspacePage();
-  const focused = !workspace || workspace.focused && workspace.visible;
+  const focused = enabled && (!workspace || workspace.focused && workspace.visible);
   const reviewRevision = React.useRef(0);
   const [channel, setChannel] = React.useState<'email' | 'whatsapp' | 'alibaba' | 'trademanager' | 'instagram'>('email');
   const activeChannel = fixedChannel ?? (mode === 'mail' ? 'email' : channel);
