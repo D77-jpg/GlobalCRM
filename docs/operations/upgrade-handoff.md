@@ -1,5 +1,13 @@
 # GlobalCRM 升级会话交接
 
+## 当前状态：按用户要求暂停开发，45个开发测试容器已停止
+
+北京时间2026年12月1日18:38:59核对完成。用户要求暂停本轮开发并停止积累的CRM服务，目标状态保持paused。已按后台任务→网页/接口→数据库顺序停止7个明确隔离项目的45个运行容器：8个Worker、30个应用、7个Mongo。项目为globalcrm-sales-work、globalcrm-phase4-final8、globalcrm-phase4-final、globalcrm-model-check、globalcrm-upgrade-candidate、globalcrm-upgrade-dev、globalcrm-upgrade-stage，包含phase4-ui9附加预览。未删除卷、数据库、附件、镜像或代码；部分原--rm临时容器停止后由Docker自动移除，不能直接docker start这些已不存在的容器。
+
+生产globalcrm-web-1/server-1/worker-1/mongo-1共4个容器保持原ID、启动时间和重启次数，最终均running/healthy；GlobalSite及模型等其他项目不在停止范围。原18138体验地址和其他本轮测试地址现已停止，不要继续向用户提供为在线入口。开发目标没有完成、没有恢复、没有正式发布；除本次用户要求的停容器和接续记录，不继续研发或新测试。
+
+只含非敏感元数据的实际停止清单和结果：tmp/upgrade-rehearsal/development-container-pause.json；明确范围的停止脚本pause-development-containers.cjs，已经成功完成，不重复执行plan。恢复开发必须等用户明确要求；届时先读本节和下方最新b8aa64f/answer-query-scope1状态，使用原隔离配置和保留数据卷恢复必要服务及官方worker/5100健康检查，不自动重启所有历史版本。不要直接重跑要求旧基线/运行中容器的历史升级或非幂等业务夹具。最后应用/验收提交和私有备份仍见下节，全部未完项保留。
+
 ## 当前接续：AI时间线附带事实遗漏已修，原额度等待只影响模型验收
 
 2026年12月1日，分支feat/globalsite-answer-query-scope，应用b8aa64fe1759bf83892230c1411bfc1fcf155592。18138/globalcrm-unified-preview、共库18132/globalcrm-customer-memory-api和globalcrm-unified-worker同镜像globalcrm-rehearsal-server:answer-query-scope1，IDafc1d7e5f084070119ad3d8d69d4a26d789ffafd77d7521dc1e6e51ebbf084dd。原cdlm_memory_preview_1796063726354及unified-uploads不变；Web逐文件摘要8ad0b3d37ebc28a1e8ad63a7e4c26db4f4e1323769fa2103f9f80f31e618c3ca，与认可B相同。生产和其他候选未动。下方所有旧指针均历史，不覆盖本节。[本批八项与完整剩余](answer-query-scope-evidence.md)。
