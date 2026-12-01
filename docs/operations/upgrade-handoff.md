@@ -1,5 +1,19 @@
 # GlobalCRM 升级会话交接
 
+## 当前接续：多产品历史成交覆盖已整合，早会B保持
+
+2026年12月1日，分支feat/globalsite-similar-coverage，应用32467397ec3f85a832ef473ddafb232db31aa50f。原18138/globalcrm-unified-preview、共库18132/globalcrm-customer-memory-api和globalcrm-unified-worker同镜像globalcrm-rehearsal-server:similar-coverage1，ID80c22abbc5b7e3a30b18d7b09ab9eaa917855ac854b1f8910562de6a2bc78f49。原cdlm_memory_preview_1796063726354、unified-uploads、B早会和全部Web保持，摘要8ad0b3d37ebc28a1e8ad63a7e4c26db4f4e1323769fa2103f9f80f31e618c3ca。生产和其他候选未动。[本批八项与完整限制](similar-coverage-evidence.md)。下方旧版本指针全部历史，不覆盖本节。
+
+检索按需求分别取池、轮流合并去重，投影命中行保留原行号；原128词项/80行/24000字符/两次调用与权限重验不改。旧新增回归失败，新相似23项、完整来源附件/规格共39项、集成83/安全22/健康5，共149不同检查skip0；根门禁和独立测试严格类型通过，11旧lint警告0错误。初次类型/解析运行时/本机Origin失败记录保留，未放宽产品或验收要求。
+
+已编译制品从空纯虚构库cdlm_similar_coverage_1796117279836跑38迁移，10001报价/50003商品行，1冷+10顺序+12四并发共23检索，较少的两种产品每次进入80行、原商业事实相同，业务存储摘要不变。冷550ms、顺序P95 619ms、并发P95 2856ms；全部明确为测试替身，不是正式模型或盲验。真实编译HTTP另验Cookie/CSRF和401/409/无模型如实不可用。恢复至cdlm_similar_coverage_1796117445186，119集合/10056文档/736索引摘要一致，同编译检索复验后仍相同；归档/tmp/similar-coverage-1796117445186.archive.gz在隔离Mongo。runtime/restore-receipt.json定位，临时运行已结束，无本批新长稳。
+
+只读巡检发现旧候选Worker实际5001正常，但server服务继承API5000探测，Docker154次标红；本批启动改用原worker服务/5100，实际Docker三进程healthy。先预检在途/真实通道/模型预留0，Worker排空退出0，新→旧customer-brief-rfq1→新，118集合/11084文档/735索引（排除迁移锁）四次摘要同、6附件差异0。similar-coverage-candidate-switch.json、image-pin.json、final-state.json及unified-preview.json/worker-ready.json为当前指针。切换记录at继承制品构建时间，最终实查时间见final-state。成功的升级脚本不要重跑，旧B/RFQ启动脚本不用于最新候选；启动Worker必须用worker服务，不能退回继承API探测的server方式。
+
+正式模型仍75次/494529tokens/预留0/余5471，本批未调用、不提额/清桶/克隆。原模型三策略/报价AI整链、多轮/六类操作、偏好多源冲突、相似成交正式模型独立复标/更多需求和大客户范围容量/完整尾延迟、待批客户建议UI和链接工作页签、三品牌人工/真实渠道/试点、最终同版联合/长稳/生产规模和异机恢复、业务签认及生产批准全部保留。旧R8的24小时只属于旧版，不归当前。沿用71分、生产暂缓，完整目标active，不标complete/blocked。
+
+原始证据、账号和数据库归档仅本地，源码和本批文档本地提交，完整代码bundle实际还原/fsck由similar-coverage-code-backup.json定位。docs/design/原WIP仍未提交，原独立备份保留，不批量git add docs，不公开push。
+
 ## 当前接续：客户分析补读RFQ已验，已认可B界面保持
 
 2026年12月1日。当前分支feat/globalsite-customer-brief-rfq，应用81340dc019692944100abee29855d5486f6194e4。原18138/globalcrm-unified-preview、共库18132/globalcrm-customer-memory-api及globalcrm-unified-worker同镜像globalcrm-rehearsal-server:customer-brief-rfq1，IDffe34f2a6b46498b5da6cd0ecba9cbc756765b653a576ce226a0486fd6000c14，库仍cdlm_memory_preview_1796063726354、附件unified-uploads。仅服务端改变，Web逐文件摘要8ad0b3d37ebc28a1e8ad63a7e4c26db4f4e1323769fa2103f9f80f31e618c3ca，与已认可B相同。早会全局true及个人选择保留，生产/其他候选不动。下面B旧镜像和旧状态为历史，不拿旧B检查脚本覆盖新版。
