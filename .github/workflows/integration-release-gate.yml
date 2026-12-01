@@ -67,6 +67,9 @@ jobs:
           npm run test:health
           npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/prospecting-profiles.test.ts tests/prospecting.test.ts tests/security-hardening.test.ts tests/health-readiness.test.ts
           npm run test:ai-settings
+          npm run test:similar-deals
+          npm run test:inbound-specifications
+          npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/inbound-similar-deals.test.ts tests/inbound-comparison-attachments.test.ts tests/inbound-specifications.test.ts
           npm run test:website-research
           npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/website-research.test.ts tests/website-public-web.test.ts tests/fixtures/website-research/local-retrieval.ts
       - name: Knowledge evaluation fixture and metric contracts (no holdout tuning)
@@ -95,6 +98,7 @@ jobs:
           echo "KNOWLEDGE_TOKENIZER_DIR=$PWD/.cache/knowledge-parser/assets" >> "$GITHUB_ENV"
       - name: Isolated document/OCR/lease recovery and mailbox ACL regression
         run: |
+          npm run test:comparison-attachments
           npm run test:knowledge-retrieval
           npm run test:knowledge-index
           npm run test:knowledge-ingestion

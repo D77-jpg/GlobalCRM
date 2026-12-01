@@ -77,7 +77,8 @@ async function fixture(extraText = '') {
   });
 }
 
-async function scripted(afterPlan?: (input: any) => Promise<void> | void, selection?: (input: any) => unknown, phrases = ['shopping tote', 'carryall', '购物袋']) {
+async function scripted(afterPlan?: (input: any) => Promise<void> | void, selection?: (input: any) => unknown, phrases = ['shopping tote', 'carryall', '购物袋'],
+  plans?: { requestLine: number; phrases: string[]; disposition: 'confirmed'; exclusion: null }[]) {
   const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
   const provider = new MockAgentProvider();
   Object.defineProperty(provider, 'name', { value: 'isolated-scripted-provider' });
@@ -92,7 +93,7 @@ async function scripted(afterPlan?: (input: any) => Promise<void> | void, select
       for (const candidate of input.candidates) assert.deepEqual(Object.keys(candidate).sort(), ['candidate', 'colorSpec', 'model', 'product']);
       await afterPlan?.(input);
     }
-    const result = query ? { plans: [{ requestLine: 0, phrases, disposition: 'confirmed', exclusion: null }] }
+    const result = query ? { plans: plans ?? [{ requestLine: 0, phrases, disposition: 'confirmed', exclusion: null }] }
       : selection?.(input) ?? { matches: input.candidates.map((candidate: any) => ({ requestLine: 0, candidate: candidate.candidate, relation: 'same_product' })).slice(0, 20) };
     return { text: JSON.stringify(result), output: [], toolCalls: [], usage: { inputTokens: 0, outputTokens: 0, totalTokens: 0 } };
   };
@@ -235,6 +236,85 @@ test('candidate cap is explicit rather than a false claim of complete historical
   assert(result.issues.includes('candidate_limit')); assert.equal(result.matches.length, 5);
 });
 
+test('a crowded first product cannot remove a second requested product from the unchanged 80-item review budget', async () => {
+  const f = await fixture('\n\nProduct: Jar divider\nMaterial: Pulp\nQuantity: 900 pcs\nSize: 12 x 15 cm');
+  assert.equal(f.preview.rfqLines.length, 2, 'the real source preview must contain both requests');
+  const second = await run({ organizationId: orgId }, async () => {
+    const target = await models.Quotation.create({ projectId, customerId: f.historical.id, quotationNo: 'COVERAGE-SECOND',
+      title: 'Fictional second product', status: 'accepted', currency: 'USD', items: [{ productName: 'Pulp jar divider', quantity: 900, unitPrice: 3 }], totalAmount: 2700,
+      createdAt: new Date('2024-01-01'), updatedAt: new Date('2024-01-01') });
+    await models.Quotation.insertMany(Array.from({ length: 90 }, (_, n) => ({ projectId, customerId: f.historical.id, quotationNo: 'COVERAGE-FIRST-' + n,
+      title: 'Fictional crowded product', status: 'accepted', currency: 'USD', items: [{ productName: 'Canvas shopping tote carryall ' + n, quantity: 700, unitPrice: 3 }], totalAmount: 2100 })));
+    return target;
+  });
+  let sent: any[] = [];
+  const result = await find(f, await scripted(input => { sent = input.candidates; }, input => ({ matches: input.candidates
+    .filter((row: any) => row.product === 'Pulp jar divider').map((row: any) => ({ requestLine: 1, candidate: row.candidate, relation: 'same_product' })) }), [], [
+    { requestLine: 0, phrases: ['canvas', 'shopping tote', 'carryall'], disposition: 'confirmed', exclusion: null },
+    { requestLine: 1, phrases: ['jar divider'], disposition: 'confirmed', exclusion: null },
+  ]));
+  assert(sent.some(row => row.product === 'Pulp jar divider'), 'the second request must reach the semantic review');
+  assert.equal(result.coverage.examinedItems, 80); assert.equal(result.coverage.matchingQuotations, 92);
+  assert.equal(result.coverage.limited, true); assert.equal(result.status, 'partial'); assert(result.issues.includes('candidate_limit'));
+  assert.equal(result.matches[0]?.quotationId, second.id); assert.equal(result.matches[0]?.requestLine, 1);
+});
+
+test('overlapping product queries do not duplicate historical rows or falsely consume the shared candidate budget', async () => {
+  const f = await fixture('\n\nProduct: Shoulder carryall\nMaterial: Cotton\nQuantity: 950 pcs');
+  assert.equal(f.preview.rfqLines.length, 2);
+  let sent: any[] = [];
+  const result = await find(f, await scripted(input => { sent = input.candidates; }, () => ({ matches: [
+    { requestLine: 0, candidate: 0, relation: 'variant' }, { requestLine: 1, candidate: 0, relation: 'variant' },
+  ] }), [], [0, 1].map(requestLine => ({ requestLine, phrases: ['shopping tote'], disposition: 'confirmed' as const, exclusion: null }))));
+  assert.equal(sent.length, 1); assert.equal(result.coverage.examinedItems, 1); assert.equal(result.coverage.limited, false);
+  assert.equal(result.status, 'ready'); assert.equal(result.matches.length, 2);
+  assert(result.matches.every(row => row.quotationId === f.quote.id));
+});
+
+test('projecting a selected history item preserves its original quotation line and exact commercial facts', async () => {
+  const f = await fixture();
+  await run({ organizationId: orgId }, () => models.Quotation.updateOne({ _id: f.quote.id }, { $set: { items: [
+    { productName: 'Unrelated ceramic mug', quantity: 19, unitPrice: 49.9 },
+    { productName: 'Cotton shopping tote', model: '30 x 40 cm', colorSpec: 'Natural', quantity: 600, unitPrice: 2.71 },
+  ] } }));
+  const before = await models.Quotation.findById(f.quote.id).lean();
+  const result = await find(f, await scripted());
+  assert.equal(result.status, 'ready'); assert.equal(result.coverage.examinedItems, 1); assert.equal(result.matches.length, 1);
+  assert.equal(result.matches[0].itemIndex, 1); assert.equal(result.matches[0].product, 'Cotton shopping tote');
+  assert.equal(result.matches[0].quantity, 600); assert.equal(result.matches[0].unitPrice, 2.71); assert.equal(result.matches[0].colorSpec, 'Natural');
+  assert.deepEqual(await models.Quotation.findById(f.quote.id).lean(), before);
+});
+
+test('ten thousand crowded multi-item quotations keep each request in scope with the original model budgets', async () => {
+  const f = await fixture('\n\nProduct: Jar divider\nMaterial: Pulp\nQuantity: 900 pcs\nSize: 12 x 15 cm');
+  const target = await run({ organizationId: orgId }, async () => {
+    const row = await models.Quotation.create({ projectId, customerId: f.historical.id, quotationNo: 'SCALE-SECOND', title: 'Fictional older second item',
+      status: 'accepted', currency: 'USD', items: [{ productName: 'Pulp jar divider', model: '12 x 15 cm', quantity: 900, unitPrice: 3 }], totalAmount: 2700,
+      createdAt: new Date('2024-01-01'), updatedAt: new Date('2024-01-01') });
+    for (let offset = 0; offset < 10000; offset += 500) await models.Quotation.insertMany(Array.from({ length: 500 }, (_, index) => ({ projectId,
+      customerId: f.historical.id, quotationNo: 'MULTI-SCALE-' + (offset + index), title: 'Fictional crowded multi-item quotation', status: 'accepted', currency: 'USD',
+      items: [{ productName: 'Canvas shopping tote carryall ' + (offset + index), quantity: 700, unitPrice: 3 },
+        ...Array.from({ length: 4 }, (_, j) => ({ productName: 'Unrelated display fixture ' + j, quantity: 1, unitPrice: 1 }))], totalAmount: 2104 })));
+    return row;
+  });
+  const elapsed: number[] = [];
+  for (let round = 0; round < 3; round++) {
+    let calls = 0;
+    const provider = await scripted(input => { assert.equal(input.candidates.length, 80); }, input => ({ matches: input.candidates
+      .filter((row: any) => row.product === 'Pulp jar divider').map((row: any) => ({ requestLine: 1, candidate: row.candidate, relation: 'same_product' })) }), [], [
+      { requestLine: 0, phrases: ['canvas', 'shopping tote', 'carryall'], disposition: 'confirmed', exclusion: null },
+      { requestLine: 1, phrases: ['jar divider'], disposition: 'confirmed', exclusion: null },
+    ]);
+    const original = provider.createTurn; provider.createTurn = request => { calls++; return original(request); };
+    const start = performance.now(), result = await find(f, provider); elapsed.push(Math.round(performance.now() - start));
+    assert.equal(calls, 2, 'pooling must not multiply model calls'); assert.equal(result.coverage.matchingQuotations, 10002);
+    assert.equal(result.coverage.examinedItems, 80); assert.equal(result.coverage.limited, true); assert.equal(result.status, 'partial');
+    assert.equal(result.matches[0]?.quotationId, target.id); assert.equal(result.matches[0]?.requestLine, 1);
+  }
+  console.info(JSON.stringify({ check: 'similar-coverage-multi-item-capacity', quotations: 10002, crowdedItemsPerQuotation: 5,
+    elapsedMs: elapsed, reviewedCandidates: 80, modelCallsPerLookup: 2, scriptedProviderOnly: true }));
+});
+
 test('matching does not write business records or change the legacy specification preview', async () => {
   const f = await fixture();
   const { InboundSpecification } = await import('../src/models/InboundSpecification');
@@ -313,14 +393,15 @@ test('full source cache is encrypted, hidden by default and absent from every ex
     InboundSpecification.findOne({ sourceId: f.mail._id }).lean(), InboundSpecification.findOne({ sourceId: f.mail._id }).select('+comparisonContext').lean(),
   ]));
   assert(!('comparisonContext' in publicJob!)); assert(privateJob?.comparisonContext);
+  const ciphertext = privateJob.comparisonContext;
   assert(!JSON.stringify(privateJob).includes(canary), 'context plaintext must not be stored in the task');
   assert.deepEqual(Object.keys(privateJob.comparisonContext).sort(), ['ciphertext', 'iv', 'tag']);
   const response = await fetch(origin + `/inbox/specifications/mail/${f.mail.id}`, { headers });
   const dto = await response.text(); assert.equal(response.status, 200);
   assert(!dto.includes(canary)); assert(!dto.includes('comparisonContext')); assert(!dto.includes('ciphertext'));
   const { decryptInboundContext, decryptCredential } = await import('../src/services/credential-crypto');
-  assert(decryptInboundContext(privateJob.comparisonContext).includes(canary));
-  assert.throws(() => decryptCredential(privateJob.comparisonContext), 'the same key must not decrypt it under the mail-credential purpose');
+  assert(decryptInboundContext(ciphertext).includes(canary));
+  assert.throws(() => decryptCredential(ciphertext), 'the same key must not decrypt it under the mail-credential purpose');
 });
 
 test('ciphertext copied from another source is never used as current evidence', async () => {

@@ -107,8 +107,9 @@ async function modelJson<T extends z.ZodType>(provider: AgentProvider, schema: T
 }
 
 function candidateOf(quote: { _id: unknown; quotationNo: string; version?: number; customerId: unknown; currency: string;
-  items: { productName: string; model?: string; colorSpec?: string; quantity: number; unitPrice: number; pricingStatus?: string }[] }, itemIndex: number): Candidate {
-  const item = quote.items[itemIndex];
+  items: { productName: string; model?: string; colorSpec?: string; quantity: number; unitPrice: number; pricingStatus?: string }[] }, itemIndex: number,
+  selectedItem?: (typeof quote)['items'][number]): Candidate {
+  const item = selectedItem ?? quote.items[itemIndex];
   const facts = { quotationId: String(quote._id), quotationNo: quote.quotationNo, version: Number(quote.version ?? 1),
     customerId: String(quote.customerId), itemIndex, product: item.productName, model: item.model, colorSpec: item.colorSpec,
     quantity: item.quantity, unitPrice: item.unitPrice, currency: quote.currency };
@@ -157,6 +158,7 @@ export async function findInboundSimilarDeals(kind: InboundSpecificationKind, id
   } catch { return { ...base, status: 'unavailable', issues: ['query_planning_failed'] }; }
   const issues: string[] = [];
   const phrases = new Set<string>();
+  const requestPhrases = new Map<number, string[]>();
   const eligible = new Set<number>();
   for (const plan of plans.plans) {
     if (plan.requestLine >= requirements.length) issues.push('invalid_model_reference');
@@ -173,6 +175,7 @@ export async function findInboundSimilarDeals(kind: InboundSpecificationKind, id
     }
     if (plan.disposition !== 'confirmed' || plan.exclusion || !plan.phrases.length) { issues.push('requirements_need_review'); continue; }
     eligible.add(requestLine); phrases.add(requirement.product); plan.phrases.forEach(phrase => phrases.add(phrase));
+    requestPhrases.set(requestLine, [requirement.product, ...plan.phrases]);
   }
   current = await currentActor(actor);
   await readySource(kind, id, fingerprint, current);
@@ -183,9 +186,10 @@ export async function findInboundSimilarDeals(kind: InboundSpecificationKind, id
   // Literal whole phrases are brittle: translations and interleaved modifiers
   // must reach the semantic judge too. Use language-native word segmentation,
   // without a product synonym dictionary or sample-specific replacements.
-  const expandedTerms = [...new Set([...phrases].flatMap(phrase => [phrase, ...[...wordSegmenter.segment(phrase)]
+  const expand = (values: Iterable<string>) => [...new Set([...values].flatMap(phrase => [phrase, ...[...wordSegmenter.segment(phrase)]
     .filter(part => part.isWordLike).map(part => part.segment)]).map(term => term.trim().toLowerCase())
     .filter(term => term.length >= 2 && /\p{L}/u.test(term)))];
+  const expandedTerms = expand(phrases);
   if (expandedTerms.length > MAX_SEARCH_TERMS) issues.push('query_term_limit');
   const terms = expandedTerms.slice(0, MAX_SEARCH_TERMS);
   const pattern = new RegExp(terms.map(escapeRegExp).join('|'), 'iu');
@@ -194,29 +198,55 @@ export async function findInboundSimilarDeals(kind: InboundSpecificationKind, id
   const scope = { organizationId: new Types.ObjectId(current.organizationId), projectId: requireProjectId(current), customerId: { $in: customers },
     status: 'accepted', approvalStatus: { $nin: ['pending_approval', 'rejected'] } };
   const filter = { ...scope, $or: [{ 'items.productName': pattern }, { 'items.model': pattern }] };
-  const [quotes, count] = await Promise.all([
-    Quotation.aggregate<IQuotation & { _id: unknown; itemIndex: number }>([
-      { $match: filter },
+  type SearchRow = Pick<IQuotation, 'quotationNo' | 'version' | 'customerId' | 'currency'> & {
+    _id: unknown; itemIndex: number; item: IQuotation['items'][number];
+  };
+  const allowedTerms = new Set(terms);
+  const searches = [...requestPhrases.values()].map(values => expand(values).filter(term => allowedTerms.has(term))).filter(values => values.length);
+  const buckets: SearchRow[][] = [];
+  // Keep the original model/context budgets. Each confirmed request gets a
+  // candidate pool before sharing those budgets, so a busy product cannot
+  // silently crowd another requested product out of semantic review.
+  const ranked = (search: string[]) => {
+    const query = new RegExp(search.map(escapeRegExp).join('|'), 'iu');
+    return Quotation.aggregate<SearchRow>([
+      { $match: { ...scope, $or: [{ 'items.productName': query }, { 'items.model': query }] } },
       { $project: { quotationNo: 1, version: 1, customerId: 1, currency: 1, items: 1, updatedAt: 1 } },
-      { $set: { searchItem: '$items' } },
-      { $unwind: { path: '$searchItem', includeArrayIndex: 'itemIndex' } },
-      { $match: { 'searchItem.pricingStatus': { $ne: 'pending' }, $or: [{ 'searchItem.productName': pattern }, { 'searchItem.model': pattern }] } },
-      { $set: { termScore: { $sum: terms.map(term => ({ $cond: [{ $regexMatch: {
-        input: { $concat: ['$searchItem.productName', ' ', { $ifNull: ['$searchItem.model', ''] }] }, regex: escapeRegExp(term), options: 'i',
+      { $unwind: { path: '$items', includeArrayIndex: 'itemIndex' } },
+      { $match: { 'items.pricingStatus': { $ne: 'pending' }, $or: [{ 'items.productName': query }, { 'items.model': query }] } },
+      { $set: { termScore: { $sum: search.map(term => ({ $cond: [{ $regexMatch: {
+        input: { $concat: ['$items.productName', ' ', { $ifNull: ['$items.model', ''] }] }, regex: escapeRegExp(term), options: 'i',
       } }, 1, 0] })) } } },
       { $sort: { termScore: -1, updatedAt: -1, _id: -1, itemIndex: 1 } },
       { $limit: MAX_CANDIDATES + 1 },
-      { $project: { quotationNo: 1, version: 1, customerId: 1, currency: 1, items: 1, itemIndex: 1 } },
-    ]).option({ maxTimeMS: 5000 }),
-    Quotation.countDocuments(filter).maxTimeMS(5000),
+      // Return only the selected item, keeping its original line index. Do not
+      // duplicate a whole multi-item quotation for every pool and matched row.
+      { $project: { quotationNo: 1, version: 1, customerId: 1, currency: 1, item: '$items', itemIndex: 1 } },
+    ]).option({ maxTimeMS: 5000 });
+  };
+  const [, count] = await Promise.all([
+    (async () => {
+      for (let offset = 0; offset < searches.length; offset += 4) {
+        buckets.push(...await Promise.all(searches.slice(offset, offset + 4).map(ranked)));
+      }
+    })(), Quotation.countDocuments(filter).maxTimeMS(5000),
   ]);
   let candidates: Candidate[] = [];
   const matchingInput = (items: Candidate[]) => ({ ...modelContext, requirements: requirementData.filter(line => eligible.has(line.requestLine)), candidates: items.map((item, candidate) => ({
     candidate, product: item.product, model: item.model ?? null, colorSpec: item.colorSpec ?? null,
   })) });
-  let limited = quotes.length > MAX_CANDIDATES;
-  for (const quote of quotes) {
-    const candidate = candidateOf(quote, quote.itemIndex);
+  let limited = buckets.some(rows => rows.length > MAX_CANDIDATES);
+  const visited = new Set<string>();
+  const ordered: SearchRow[] = [];
+  const depth = Math.max(0, ...buckets.map(rows => rows.length));
+  for (let index = 0; index < depth; index++) for (const bucket of buckets) {
+    const quote = bucket[index];
+    if (quote && !visited.has(`${quote._id}:${quote.itemIndex}`)) {
+      visited.add(`${quote._id}:${quote.itemIndex}`); ordered.push(quote);
+    }
+  }
+  for (const quote of ordered) {
+    const candidate = candidateOf({ ...quote, items: [] }, quote.itemIndex, quote.item);
     if (candidates.length >= MAX_CANDIDATES || JSON.stringify(matchingInput([...candidates, candidate])).length > MAX_CONTEXT) { limited = true; continue; }
     candidates.push(candidate);
   }
