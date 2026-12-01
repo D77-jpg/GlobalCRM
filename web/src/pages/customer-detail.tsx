@@ -5,6 +5,7 @@ import { DraftCleanupDialog } from '@/components/customers/draft-cleanup-dialog'
 import {usePendingDrafts} from '@/hooks/use-pending-drafts';
 import {CustomerAgreements} from '@/components/agent/customer-agreements';
 import {CustomerWorkbenchSidebar} from '@/components/workbench/customer-workbench-sidebar';
+import { CustomerMemoryReview } from '@/components/customers/customer-memory-review';
 import { customerTextPatch } from '@/lib/customer-payload';
 /**
  * 客户详情页
@@ -1219,6 +1220,8 @@ export function CustomerDetailPage(): React.JSX.Element {
                       ))}
                     </div>
                   </div>
+
+                  <CustomerMemoryReview customerId={customer.id} />
                 </div>
               ) : (
                 <div className="p-3.5 [&_.space-y-4]:space-y-3">
