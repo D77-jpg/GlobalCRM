@@ -1,5 +1,19 @@
 # GlobalCRM 升级会话交接
 
+## 最新接续：18138同版整合已接，继续完整业务流程
+
+当前feat/globalsite-unified-candidate，从00fb715接续，应用093f16295adfdee6f79dc0aafc7f6033916e4d32。[本批八项证据与完整接续](unified-candidate-evidence.md)。可信业务类型及中英字段含义由注册读取工具提供，编号/状态展示不再让模型改业务含义；未知状态保留、歧义表头拒绝，原核查仍在。无Web/接口/迁移/依赖改动，旧快照不变。根三检、503不同场景、12构建加载、修改测试TS通过，11旧lint警告；全部失败及复验日志保留。
+
+当前<http://crm-preview.localhost:18138/>，globalcrm-unified-preview/globalcrm-unified-worker同unified1，sha256:f30d85cffd158c55e4eeb9deb1d96c2138762fd6772141ee9a21a903a48ab98a；复用cdlm_memory_preview_1796063726354，与18132共享候选数据，非独立新库。934API/244Web/6解析/29Python包对应应用，unified-frozen.json；6附件独立unified-uploads。官方Worker当前运行，内部5001健康200，无宿主端口、mock/IMAPfalse；个人自动记忆仍关，旧唯一排队合成任务经原CSRF/version接口暂停，unified-paused-task.json。启动前所有外部通道/旧任务核对0，worker-ready/preflight留证；禁止误用旧18132脚本替换新入口。
+
+Worker启动前新→旧RFQ后台+同Web→新，117集合/11070文档摘要一致；同库双API静默后原生恢复117集合/11070文档/729索引及6附件零差异，unified-switch.json和restore-receipt.json。当前Worker已运行，两历史演练脚本加workers=false门禁，不可直接重跑；下一轮必须全栈排空/静默。原生产/R8/其他候选不变，旧R8长稳不归新版。
+
+新封存合成题正式DeepSeek6.996秒，采购需求编号/待核价/两产品数量正确、原报价1仍1、邮件/建议0。unified-live.json及seal/preflight保留；首次Node别名DNS失败确认session/run0后，同题用127网络/同Origin续跑，无换题。原额度75次/494529tokens/预留0，余5471，本日不再模型验收，不提额/清桶/克隆。非独立人员盲标，不证明整体AI或P95通过。Ego10导航/输入截图不响应已关闭；Cua浏览器1/tab22实际登录/搜索/并排/小精灵回读通过并保留，不是从浏览器新生成。密码只读取本机history-current-test-login.json，未输出。
+
+下一步在该入口继续报价出稿/改价旧稿保护/审核/队列、六类建议、三策略正式模型/编辑器/审批和先出图UI；偏好多源合并冲突/独立复核、定时早会、相似成交容量/尾延迟/复标、AI准确/简洁/范围/多轮/性能全部继续。客户页静态建议未读RFQ而称需求未登记，是本次新发现的实际范围问题，要修业务依据，不能只改话术。报价查找/相似卡/遮挡/双语先出图；三品牌人工/真实渠道/试点、最终联合/匹配长稳/生产规模迁移回退、业务验收/生产批准全部保留。原71分/生产暂缓/总目标active。
+
+应用已提交、文档另提交，私有bundle由unified-code-backup.json定位并实际核对还原/fsck；前批00fb715备份已通过。??docs/design是未批准WIP，禁止git add docs误纳入。配置/证据/备份仅本地，不公开push。
+
 ## 最新接续：RFQ全文只读已接通，纠正术语并优先整合可体验候选
 
 当前feat/globalsite-agent-rfq-read，从5bf806d接续，基础49b507a、最终ac0e8399664c1469176e05fd098571ba8ce95159。[八项记录](rfq-agent-read-evidence.md)。新增get_customer_rfqs目录与get_customer_rfq全文，组织/项目/客户/负责人限制、已关联报价需求仍可查、逐行源及原保存状态。业务编号精确等值/内部id均可，歧义拒绝；执行后AgentAction/readQueries由服务器改为实际id，缓存保留原调用key，后续编号改名重用不串单。无新UI/模型/迁移/依赖/外发权限。首版snapshot保留，agent-rfq-read-v2.json单独冻结。
