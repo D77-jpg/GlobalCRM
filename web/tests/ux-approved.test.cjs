@@ -36,3 +36,22 @@ test('approved UI wiring preserves RFQ hint, dialog auto-dodge, quotation list p
   const channels = fs.readFileSync(path.join(webRoot, 'src/pages/channels.tsx'), 'utf8');
   assert.ok(channels.includes("usePageTitle(t('inbox.channels'))"), 'channels page sets its own browser tab title');
 });
+
+test('next-batch approved UI wiring preserves similar deals option A, memory review option A and workspace citation links option 1', () => {
+  const specDialog = fs.readFileSync(path.join(webRoot, 'src/components/workbench/inbound-specifications.tsx'), 'utf8');
+  assert.ok(specDialog.includes('<InboundSimilarDeals'), 'inbound-specifications mounts InboundSimilarDeals option A');
+
+  const similarDeals = fs.readFileSync(path.join(webRoot, 'src/components/workbench/inbound-similar-deals.tsx'), 'utf8');
+  assert.ok(similarDeals.includes('/similar-deals'), 'InboundSimilarDeals calls official similar-deals endpoint');
+  assert.ok(similarDeals.includes('similar-deals-partial-banner'), 'InboundSimilarDeals surfaces partial coverage limit');
+
+  const sidebar = fs.readFileSync(path.join(webRoot, 'src/components/workbench/customer-workbench-sidebar.tsx'), 'utf8');
+  assert.ok(sidebar.includes('<CustomerMemoryReview'), 'customer sidebar mounts CustomerMemoryReview option A');
+
+  const memReview = fs.readFileSync(path.join(webRoot, 'src/components/customers/customer-memory-review.tsx'), 'utf8');
+  assert.ok(memReview.includes('/agent/customer-memory-automation'), 'CustomerMemoryReview reads/toggles personal automation');
+  assert.ok(memReview.includes('/agent/customer-memory-jobs'), 'CustomerMemoryReview loads and submits conflict review proposals');
+
+  const agentPanel = fs.readFileSync(path.join(webRoot, 'src/components/agent/agent-panel.tsx'), 'utf8');
+  assert.ok(agentPanel.includes('onNavigateInternal='), 'AgentPanel routes internal business citations into top workspace tabs');
+});

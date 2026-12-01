@@ -44,3 +44,16 @@ test('code stays literal and remote images remain descriptions', () => {
   assert.match(html, /图片：示意图/);
   assert.doesNotMatch(html, /<img|src="https:/);
 });
+
+test('internal CRM business links open in workspace tabs when handler is provided, while external and restricted routes stay isolated', () => {
+  const html = renderToStaticMarkup(
+    React.createElement(AgentMessageContent, {
+      content: '[查看报价](/quotations?quotationId=507f1f77bcf86cd799439011)\n\n[系统设置](/ai-settings)\n\n[外链](https://example.com)',
+      onNavigateInternal: () => {},
+    }),
+  );
+  assert.match(html, /href="\/quotations\?quotationId=507f1f77bcf86cd799439011" data-workspace-link="true"/);
+  assert.doesNotMatch(html, /href="\/quotations\?quotationId=507f1f77bcf86cd799439011"[^>]*target="_blank"/);
+  assert.doesNotMatch(html, /href="\/ai-settings"[^>]*data-workspace-link="true"/);
+  assert.match(html, /href="https:\/\/example.com" target="_blank" rel="noopener noreferrer"/);
+});

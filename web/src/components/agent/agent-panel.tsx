@@ -725,7 +725,7 @@ export function AgentPanel(): React.JSX.Element | null {
                     AI 助手 · 请核对关键信息
                   </p>
                 )}
-                {message.role === 'assistant' ? <AgentMessageContent content={message.content} /> : <p className="whitespace-pre-wrap break-words leading-relaxed">{message.content}</p>}
+                {message.role === 'assistant' ? <AgentMessageContent content={message.content} onNavigateInternal={(target) => navigate(target)} /> : <p className="whitespace-pre-wrap break-words leading-relaxed">{message.content}</p>}
                 {message.batchId&&<Button variant="outline" size="sm" className="mt-3" onClick={()=>setTab('batches')}>查看批量计划</Button>}
                 {message.taskId && <Button variant="outline" size="sm" className="mt-3" onClick={()=>showTask(message.taskId!)}>查看任务进度</Button>}
                 {message.role === 'assistant' && message.uiAction && <Button type="button" size="sm" className="mt-3" onClick={() => openOutreachComposer(message.uiAction!)}>打开首封开发信</Button>}

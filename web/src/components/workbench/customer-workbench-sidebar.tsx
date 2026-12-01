@@ -23,6 +23,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ROUTES } from '@/constants';
+import { CustomerMemoryReview } from '@/components/customers/customer-memory-review';
 import type {
   CommitmentGrade,
   Customer,
@@ -414,6 +415,8 @@ export function CustomerWorkbenchSidebar({
           )}
         </CardContent>
       </Card>
+
+      <CustomerMemoryReview customerId={customer.id} />
 
       {/* Buyer Update Draft Preview Dialog */}
       <Dialog open={Boolean(updateDraftDialog)} onOpenChange={(open) => { if (!open) setUpdateDraftDialog(null); }}>

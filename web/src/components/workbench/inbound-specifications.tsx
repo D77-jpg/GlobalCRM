@@ -5,6 +5,7 @@ import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { apiGet, apiPost, toErrorMessage } from '@/lib/api';
 import { useI18n } from '@/i18n';
+import { InboundSimilarDeals } from './inbound-similar-deals';
 
 type Evidence = { sourceId: string; title: string; page?: number; start: number; end: number; quote: string; reviewRequired: boolean };
 type Preview = {
@@ -140,6 +141,7 @@ function SpecificationDialog({ kind, id }: { kind: 'mail' | 'channel'; id: strin
             {preview.history.length > 0 && <details><summary className="text-sm">{zh ? '本客户相同产品的历史成交依据' : 'Accepted quotes for this customer and product'}</summary>
               <ul className="mt-1 space-y-1 text-sm">{preview.history.map(row => <li key={row.id}>{row.quotationNo} · v{row.version} · {row.items.map(item => `${item.product} × ${item.qty}`).join(' / ')}</li>)}</ul>
             </details>}
+            <InboundSimilarDeals kind={kind} id={id} fingerprint={preview.fingerprint} />
             {preview.warnings.length > 0 && <ul className="list-disc space-y-1 pl-4 text-sm text-muted-foreground">{preview.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}
             {!job?.rfqId && <Button type="button" variant="outline" loading={saving === 'retry'} disabled={saving !== null} onClick={() => void retry(preview)}>{t('inbox.specRetry')}</Button>}
             {!job?.rfqId && customerId && !dealsReady && <p role="status" className="text-sm text-muted-foreground">
