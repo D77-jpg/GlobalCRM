@@ -1,5 +1,7 @@
 # GlobalCRM 升级会话交接
 
+交给Antigravity接手时，先读[集中接手说明](antigravity-handoff.md)：已实现与未验事项、用户批准范围、原始依据、证据/备份位置及可直接复制的指令。此次仅整理交接，保持暂停，未重启容器、恢复研发或变更生产；当前应用版本仍为下方b8aa64f。
+
 ## 当前状态：按用户要求暂停开发，45个开发测试容器已停止
 
 北京时间2026年12月1日18:38:59核对完成。用户要求暂停本轮开发并停止积累的CRM服务，目标状态保持paused。已按后台任务→网页/接口→数据库顺序停止7个明确隔离项目的45个运行容器：8个Worker、30个应用、7个Mongo。项目为globalcrm-sales-work、globalcrm-phase4-final8、globalcrm-phase4-final、globalcrm-model-check、globalcrm-upgrade-candidate、globalcrm-upgrade-dev、globalcrm-upgrade-stage，包含phase4-ui9附加预览。未删除卷、数据库、附件、镜像或代码；部分原--rm临时容器停止后由Docker自动移除，不能直接docker start这些已不存在的容器。
