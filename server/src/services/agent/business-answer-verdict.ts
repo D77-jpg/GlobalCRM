@@ -71,7 +71,15 @@ export function businessQueryEvidence(queries: { name: string; arguments: unknow
       evidence.push({ sourceId: query.sourceId, text: JSON.stringify({ queryId, record: metadata }) });
       references.forEach((record, index) => evidence.push({ sourceId: `${query.sourceId}:reference:${index + 1}`, text: JSON.stringify({ queryId, record }) }));
     }
-    else if (records) records.forEach((record, index) => evidence.push({ sourceId: `${query.sourceId}:${index + 1}`, text: JSON.stringify({ queryId, ...recordMeaning, record }) }));
+    else if (records) {
+      // Splitting event rows must not discard envelope facts such as the
+      // timeline service's lastContactAt. Preserve returned metadata without
+      // treating it as another quotation/RFQ or duplicating whole item lists.
+      const { items: _items, customer: _customer, ...metadata } = data as Record<string, unknown>;
+      if (Object.keys(metadata).length) evidence.push({ sourceId: query.sourceId,
+        text: JSON.stringify({ queryId, recordScope: 'returned_query_metadata', record: metadata }) });
+      records.forEach((record, index) => evidence.push({ sourceId: `${query.sourceId}:${index + 1}`, text: JSON.stringify({ queryId, ...recordMeaning, record }) }));
+    }
     else evidence.push({ sourceId: query.sourceId, text: JSON.stringify({ queryId, ...recordMeaning, record: data }) });
     if (query.name === 'get_current_quotation' && data && typeof data === 'object' && 'items' in data && Array.isArray(data.items)) {
       const quotation = data as Record<string, unknown>;

@@ -194,6 +194,30 @@ test('business values cannot turn into Markdown links, HTML, injected rows or ne
   assert.doesNotMatch(body, /\n#|\]\(https/); assert.match(body, /\\\[Fake/); assert.match(body, /\\\| injected/);
 });
 
+test('a timeline answer retains its real last-contact value separately from limited event rows', () => {
+  const lastContactAt = '2026-11-27T12:34:56.789Z';
+  const snapshot = JSON.stringify({ items: [{ id: 'event-only', type: 'created', at: '2025-01-02T00:00:00.000Z' }], lastContactAt });
+  const queries = [{ name: 'get_customer_timeline', arguments: { customerId: 'synthetic-only', limit: 1 }, sourceId: 'crm-record:timeline', snapshot }];
+  const evidence = businessQueryEvidence(queries);
+  const metadata = evidence.find(source => source.sourceId === 'crm-record:timeline');
+  assert(metadata, 'lastContactAt is returned by the tool and must remain available to the answer');
+  assert.deepEqual(JSON.parse(metadata.text), { queryId: 'crm-query:timeline', recordScope: 'returned_query_metadata', record: { lastContactAt } });
+  const rendered = renderBusinessAnswerPlan({ blocks: [facts([fact('最近联系时间', '/record/lastContactAt', metadata.sourceId)])] }, evidence, queries);
+  assert(rendered.includes(lastContactAt)); assert(!rendered.includes('2025-01-02')); assert(!rendered.includes('未返回'));
+  assert.equal(queries[0].snapshot, snapshot, 'authority revalidation must retain the untouched original snapshot');
+});
+
+test('empty result metadata retains explicit null and bounded scope rather than inventing an exhaustive history', () => {
+  const data = { items: [], lastContactAt: null, hasMore: false, selectedCount: 0, completeHistory: false };
+  const evidence = businessQueryEvidence([{ name: 'get_customer_timeline', arguments: { customerId: 'synthetic-only', limit: 2 }, sourceId: 'crm-record:empty', snapshot: JSON.stringify(data) }]);
+  const metadata = evidence.find(source => source.sourceId === 'crm-record:empty'); assert(metadata);
+  assert.deepEqual(JSON.parse(metadata.text).record, { lastContactAt: null, hasMore: false, selectedCount: 0, completeHistory: false });
+  const rendered = renderBusinessAnswerPlan({ blocks: [facts([fact('最近联系时间', '/record/lastContactAt', metadata.sourceId)])] }, evidence);
+  assert(rendered.includes('当前返回记录为空值')); assert(!rendered.includes('未返回该字段'));
+  const query = JSON.parse(evidence.find(source => source.sourceId === 'crm-query:empty')!.text);
+  assert.equal(query.returnedRecords, 0); assert.equal(query.coverage.completeCustomerHistory, false);
+});
+
 test('only an already authorized matching customer identity can frame an answer', () => {
   const query = { name: 'get_current_customer', arguments: { customerId: 'fictional-customer' }, sourceId: customer.sourceId, snapshot: JSON.stringify(JSON.parse(customer.text).record) };
   const parsed = { blocks: [facts([fact('数量', '/record/quantity')])] };

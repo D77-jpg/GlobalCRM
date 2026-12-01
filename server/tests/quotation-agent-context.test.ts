@@ -31,8 +31,8 @@ before(async () => {
     otherProject = second.id;
     const user = await models.User.create({ organizationId: org._id, username: 'quotation-context-owner', passwordHash: await models.hashPassword(password), role: 'user', projectIds: [project._id, second._id] });
     const foreign = await models.User.create({ organizationId: org._id, username: 'quotation-context-other', passwordHash: await models.hashPassword(password), role: 'user', projectIds: [project._id] });
-    actor = { id: user.id, username: user.username, role: 'user', projectId: project.id, organizationId: org.id };
-    foreignSales = { id: foreign.id, username: foreign.username, role: 'user', projectId: project.id, organizationId: org.id };
+    actor = { id: user.id, username: user.username, displayName: user.username, role: 'user', projectId: project.id, organizationId: org.id };
+    foreignSales = { id: foreign.id, username: foreign.username, displayName: foreign.username, role: 'user', projectId: project.id, organizationId: org.id };
   });
   await own(async () => { await Promise.all([models.AgentSession.init(), models.AgentMessage.init(), models.AgentRun.init(), models.AgentAction.init(), models.AgentQuotaBucket.init(), models.Customer.init(), models.Quotation.init()]); });
   service = await import('../src/services/agent/agent.service'); tools = await import('../src/services/agent/tool-registry');
@@ -144,7 +144,7 @@ async function providerFor(quotationId: string, mutate?: () => Promise<void>) {
   const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
   const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let generations = 0, checks = 0;
   provider.createTurn = async request => {
-    if (request.outputFormat?.name === 'business_answer_entailment') {
+    if (request.outputFormat?.type === 'json_schema' && request.outputFormat.name === 'business_answer_entailment') {
       checks++;
       const payload = JSON.parse((request.input[0]!.content as { text: string }[])[0]!.text) as { segments: { id: string }[]; evidence: { sourceId: string }[] };
       assert(payload.evidence.some(row => row.sourceId === 'crm-record:1'));
@@ -152,7 +152,8 @@ async function providerFor(quotationId: string, mutate?: () => Promise<void>) {
     }
     generations++;
     assert.equal(request.context.type, 'quotation'); assert.equal(request.context.resourceId, quotationId);
-    assert.equal(request.outputFormat?.name, 'business_answer_plan');
+    assert.equal(request.outputFormat?.type, 'json_schema');
+    assert.equal(request.outputFormat.name, 'business_answer_plan');
     const refreshed = request.input.find(item => item.role === 'user' && typeof item.content === 'string' && item.content.startsWith('SERVER_REFRESHED_READ_DATA'));
     assert(refreshed && String(refreshed.content).includes(quotationId));
     if (mutate) await mutate();

@@ -65,6 +65,7 @@ export const businessAnswerPlanInstructions = [
   '单份报价的整份来源保留报价总计、状态、条款和items。逐项表格可选本次实际提供的 :line: 来源；每行已绑定所属报价、客户、版本和币种，不得将产品明细说成另一份报价。路径仍从该行JSON根开始，例如/record/productName、/record/quantity、/record/unitPrice、/record/currency。',
   '采购需求目录不包含规格；核对数量、尺寸、材质、条款或缺项前，用get_customer_rfq读取指定需求。其:line:来源绑定RFQ编号、客户、更新时刻和行号，可按/record/product、/record/qty、/record/size等原字段对照；多份需求须同时显示RFQ编号，不能混成一单。需求和内部核价不是我方已核准报价或成交承诺。',
   '业务依据目录的每条候选使用独立 :reference: 来源，可用table对照本次候选的title、sourceKind和updatedAt等原值。目录父来源保留hasMore和查询范围；候选不等于已批准报价或已执行操作，不能从展示顺序或相同时间自行判定用户指代。',
+  '列表父来源标记returned_query_metadata时，其record只保留该次查询在列表外明确返回的字段，例如时间线lastContactAt、hasMore和来源范围。用户问这些信息时引用父来源中的原字段，不从第一条事件推算、不把目录里的字段缺失当完整记录未填写，也不能把查询元数据当成另一份报价或采购需求。',
   'facts和table的path均从该来源完整JSON的根开始，不是从record内部开始。来源为{"queryId":"…","record":{"someField":"…"}}时必须使用/record/someField，不能写/someField。来源为{"customer":{"company":"…"}}时用/customer/company。不存在的顶层键是格式错误，不能当成业务字段未填写；只在正确记录内部查缺失字段。',
   '字段可引用文字、数值、布尔值或一维基础值列表；列表由系统按原顺序原值显示，空列表仍为空列表，不代表客户没有相应需求。不能把整个对象或对象列表当单个字段显示，应定位实际需要的子字段；记录列表用table逐行引用。修正失败计划时，按issues中的sourceId和path定位有问题的引用，不重复原来的无效路径，也不删除必答项。',
   'text只用于用户明确问到的业务含义解释或下一步，最多两小段，事实仍须核对。字段查询和缺失信息核对只用facts，不用text重复字段或概括缺失项，不额外写背景、备注、统计、自述或追问。解释必须区别记录状态、尚缺信息和建议，不制造成交、客户意图、对外承诺或已执行操作。',
