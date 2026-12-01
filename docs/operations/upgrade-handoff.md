@@ -1,5 +1,19 @@
 # GlobalCRM 升级会话交接
 
+## 最新接续：报价人工/模拟整链已验，正式模型和UI批准仍待
+
+当前仍feat/globalsite-unified-candidate，应用093f162、此前文档b32f336，无应用源码改动。[本批八项证据](quotation-workflow-acceptance.md)。18138/globalcrm-unified-preview及globalcrm-unified-worker仍同unified1、f30d85cffd158c55e4eeb9deb1d96c2138762fd6772141ee9a21a903a48ab98a；同cdlm_memory_preview_1796063726354，18132共享合成库。健康已确认，原生产/其他入口不变。
+
+quote-flow.cjs新增一虚构客户及单项目审核员：RFQ/受控报价建议、销售批准403、主管4并发仅一报价、人工核价USD2670→提交/批准→99545字节PDF→人工正文绑定报价草稿→审核→官方Worker一封mock；再建草稿后改首价4.17→4.38/总额2775，旧稿审核和发送409，原正文保留、只有一封模拟投递。首脚本误期待200而原resend正确201，保存quote-flow-first-failure.json，续跑同订单/同邮件不重排，最终quote-flow.json passed。非AI正文/非浏览器建稿，不替代正式模型验收；模型运行92不变，额度75/494529/预留0，余5471，本日不再模型验收、不提额/清桶/克隆。quote-flow-final-read.cjs后续只读验证browser后仍一sent一draft、真实通道0。
+
+Cua浏览器1/tab25为本批接续页，已取消编辑并恢复柯基，原tab22不动。真实原编辑器发送旧稿拦截并提示重新选择核准报价，后台复核未多发。1280×720下按钮中心被companion-pet命中，导致点击实际打开柯基；用原隐藏功能才完成验收。quote-flow-browser.json存坐标/命中/失败说明，**遮挡未修复，新交互先效果图获批**。审核器错误的通用“收件人取自原官网询盘”文字、客户页建议未读RFQ也继续登记，不冒称整链UI通过。
+
+三策略原WIP静态设计18136进程267296本轮已确认存活，Cua tab23 A页签、tab24 B卡片已实际比较/切换/编辑保留/填审稿预览并保留deliverable；截图reply-strategy-design-a.png/b.png仅虚构数据。异步已问用户A/B/都不认，尚无答案，不接Web；后续别重复索要同图确认。docs/design/reply-strategy-preview四文件未提交，reply-design-verified-backup.json逐文件复制/hash通过，不要git add docs误入。后续需另准备桌宠弹窗避让的局部效果预览。
+
+测试审核员本地登录quote-flow-reviewer-login.json已ACL限当前Windows用户，不能输出密码/截图；fixture/evidence仅本地。UI曾展开原预览含隔离退订链接，后续不输出完整邮件正文/链接，优先只取必要节点。无新源码故本批不重复跑同093f162已通过503检查；新的是实际HTTP/业务/浏览器证据。文档另提交和私有bundle由quote-workflow-code-backup.json定位并核对实际还原/fsck。
+
+下一步继续原完整范围：同入口正式模型报价出稿/追问/改价旧稿/审核/队列、六类自然语言、三策略模型/编辑器/审批及获批UI；偏好多源合并冲突/独立复核、定时早会、相似成交容量/尾延迟/复标、AI范围/简洁/性能。报价查找/相似结果/遮挡/双语先出图；三品牌人工/真实渠道/试点、最终联合/匹配长稳/生产规模迁移回退、业务验收和生产批准保留。旧恢复11070文档在新夹具之前，不能称覆盖新增订单；有Worker后旧API-only演练门禁不可绕过。原71分/生产暂缓/总目标active。
+
 ## 最新接续：18138同版整合已接，继续完整业务流程
 
 当前feat/globalsite-unified-candidate，从00fb715接续，应用093f16295adfdee6f79dc0aafc7f6033916e4d32。[本批八项证据与完整接续](unified-candidate-evidence.md)。可信业务类型及中英字段含义由注册读取工具提供，编号/状态展示不再让模型改业务含义；未知状态保留、歧义表头拒绝，原核查仍在。无Web/接口/迁移/依赖改动，旧快照不变。根三检、503不同场景、12构建加载、修改测试TS通过，11旧lint警告；全部失败及复验日志保留。
