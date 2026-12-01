@@ -1,5 +1,17 @@
 # GlobalCRM 升级会话交接
 
+## 最新接续：83f8181早会分钟调度修复，实际Worker/恢复通过，UI仍待先出图
+
+当前分支feat/globalsite-deal-briefing-acceptance，应用83f81819ff431ca01438125fee9fd133f793ac6e。18138/globalcrm-unified-preview、globalcrm-unified-worker及共库18132/globalcrm-customer-memory-api已同globalcrm-rehearsal-server:briefing2，ID6c611e0fc9dec67fc6a4796b9b104c8ad7460b7a6eebe92f2122ebbd987981e3。只改下一次检查对齐整分钟，原值now+60秒会把前一扫描的:57继承到设定时刻之后；源回归旧代码失败57秒、新代码全部16项通过。根检查、测试单独严格类型检查及集成83/安全22/健康5/雷达6，共132不同检查通过，skip0。原UI、A方案、工作台、页签和桌宠的全部Web制品摘要相同，无界面变更。[本批八项、失败及剩余](deal-briefing-runtime-acceptance.md)。
+
+实际验收从空库cdlm_briefing_runtime_1796104570406执行38迁移，纯虚构5个用户及12意向/12沉默报价等。两只官方Worker/API而非测试tick注入，原各最多10准确；新计划06:11:00在06:11:03.181生成，原30秒窗口不变。提前关闭0、当日去重、当前归属/已读/越权重验、真实重启补跑通过。恢复库cdlm_briefing_runtime_restore_1796104570406，119集合/170文档/736索引完整BSON/索引摘要相同；同镜像HTTP登录读取及恢复Worker不重复。模型配置/调用/外发0。临时18142/18144及两只测试Worker均正常退出，记录与备份本地留存。
+
+不要重跑整个非幂等fixture：首次slug下划线、tenant嵌套组织字段的脚本断言错误保留；第二次真实时钟超时才修了代码。后续沿同库、已读和已转交状态接续，保存初次各10的证明，并按原引用和当前归属独立核对剩余ID，不靠少要求几条过关。first/slug/reference/clock四份failure.json保留，最终briefing-runtime-acceptance.json和timing.json passed，progress.json终态passed；PID非存活证明，任务确已退出。随机测试账号登录只本地briefing-runtime-private-login.json（Windows本人ACL），不输出/不入Git。
+
+候选排空前检查在途任务、真实通道与模型预留均0，新→旧→新程序切换，118集合/11084文档/735索引（排除临时迁移锁）摘要相同，Worker退出0并已恢复。证据briefing-candidate-switch.json、briefing-runtime-image-pin.json、unified-preview.json、unified-worker-ready.json。原生产、R8、无关入口未动；早会DEAL_BRIEFING_ENABLED=false。原每日15人固定名单、A及模型额度保持75次/494529tokens/预留0/余5471；不把无模型的定时后台通过算作模型质量通过或新24小时长稳通过。新UI仍先多版效果图，早会界面/个人设置尚未批准，原71分和生产暂缓不变。
+
+下一步继续早会界面预览评审、三策略正式模型/报价完整链和原未完AI/自然语言/偏好冲突/相似成交等；桌宠遮挡、错提示及RFQ档案判断先按既定UI约束处理。三品牌人工/真实渠道/团队试点、最终同版联合/长稳/生产规模/最终业务签认和生产授权不省略。docs/design/四个原WIP继续未提交、有原备份；本批本地代码bundle实际还原/fsck由briefing-runtime-code-backup.json定位，不公开push。下方均为历史接续。
+
 ## 最新接续：A已实装，当前候选d2f94cd，三策略模型验收未关项
 
 用户明确回复“A”，批准18136/layout-a.html横排局部方案，不要重复问同图。应用分支feat/globalsite-reply-strategies-ui，功能d2b3e87、窄屏d2f94cd；父f28e402为早会后台。当前18138/globalcrm-unified-preview、globalcrm-unified-worker及共库18132/globalcrm-customer-memory-api都用globalcrm-rehearsal-server:unified2-ui2，ID6145900a6cfd352b40b0c9f0d53b995b51f619f0ea3305b485acd99dc945f466。库仍cdlm_memory_preview_1796063726354，附件仍独立unified-uploads。原生产、R8和无关候选未动。[八项结果、失败及完整剩余](reply-strategies-ui-acceptance.md)。
