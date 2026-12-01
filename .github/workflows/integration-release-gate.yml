@@ -239,6 +239,8 @@ jobs:
         run: npm run test:agent-workflow
       - name: Business reply option edits and request recovery
         run: npm run test:reply-strategies
+      - name: Personal briefing visibility and safe navigation
+        run: npm run test:deal-briefing
       - name: ESLint（前端代码检查）
         run: npm run lint
       - name: Production build（含 typecheck）

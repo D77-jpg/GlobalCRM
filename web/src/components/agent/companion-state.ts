@@ -7,11 +7,15 @@ export const useCompanionState = create<{
   position: { x: number; y: number } | null;
   hidden: boolean;
   activity: CompanionActivity;
+  briefingView: 'closed' | 'feed' | 'settings';
+  showBriefing: (view: 'closed' | 'feed' | 'settings') => void;
   move: (position: { x: number; y: number } | null) => void;
   hide: (hidden: boolean) => void;
   setActivity: (activity: CompanionActivity) => void;
 }>(set => ({
   position: null, hidden: false, activity: 'idle',
+  briefingView: 'closed',
+  showBriefing: briefingView => set({ briefingView }),
   move: position => set({ position }),
   hide: hidden => set({ hidden }),
   setActivity: activity => set({ activity }),

@@ -577,6 +577,7 @@ export function AgentPanel(): React.JSX.Element | null {
             <DropdownMenuItem onSelect={() => { startNewSession(); setTab('chat'); }}>{t('companion.new')}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setTab('chat')}>{t('companion.chat')}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setTab('tasks')}>{t('companion.tasks')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => { setOpen(false); useCompanionState.getState().showBriefing('feed'); }}>{t('briefing.title')}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => setTab('tools')}>{t('companion.tools')}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => useCompanionState.getState().move(null)}>{t('companion.corner')}</DropdownMenuItem>
             <DropdownMenuSeparator />

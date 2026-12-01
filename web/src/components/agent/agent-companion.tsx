@@ -2,7 +2,10 @@ import * as React from 'react';
 import { MessageCircle, X } from 'lucide-react';
 import { useUiStore } from '@/store/ui.store';
 import { useI18n } from '@/i18n';
+import { useAuthStore } from '@/store/auth.store';
+import { useProjectStore } from '@/store/project.store';
 import { clampCompanion, useCompanionState } from './companion-state';
+import { CompanionBriefing } from './companion-briefing';
 import './agent-companion.css';
 
 const measureViewport = () => ({ width: window.visualViewport?.width ?? window.innerWidth, height: window.visualViewport?.height ?? window.innerHeight });
@@ -25,6 +28,8 @@ export function AgentCompanion() {
   const drag = React.useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
   const ignoreClick = React.useRef(false);
   const button = React.useRef<HTMLButtonElement>(null);
+  const user = useAuthStore(s => s.user), projectId = useProjectStore(s => s.activeProject?.id);
+  const returnToPet = React.useCallback(() => button.current?.focus({ preventScroll: true }), []);
   const restore = React.useRef<HTMLButtonElement>(null);
   const wasOpen = React.useRef(open);
   const [visible, setVisible] = React.useState(!document.hidden);
@@ -55,6 +60,7 @@ export function AgentCompanion() {
   if (hidden && !open) return <button ref={restore} type="button" className="companion-restore" aria-label={t('companion.restore')} title={t('companion.restore')} onClick={() => { move(null); hide(false); setOpen(true); }}><MessageCircle className="h-5 w-5" aria-hidden /></button>;
   return <div className="companion-dock no-print" style={{ left: point.x, top: point.y }} data-activity={activity}>
     {status && <span className="companion-status" role="status" style={{ maxWidth: Math.min(240, point.x + 84) }}>{status}</span>}
+    {user && projectId ? <CompanionBriefing key={JSON.stringify([user.id, projectId])} projectId={projectId} Frame={AgentCompanionFrame} allowBadge={!status && !open} point={point} writable={user.role !== 'viewer'} returnFocus={returnToPet} /> : null}
     <button ref={button} type="button" className="companion-pet" aria-label={t('companion.open')} aria-expanded={open} aria-controls={open ? 'agent-companion-panel' : undefined} title={t('companion.move')}
       onClick={() => { if (ignoreClick.current) { ignoreClick.current = false; return; } setOpen(!open); }}
       onPointerDown={event => { if (event.button !== 0) return; ignoreClick.current = false; drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: point.x, top: point.y, moved: false }; event.currentTarget.setPointerCapture(event.pointerId); }}
@@ -67,7 +73,7 @@ export function AgentCompanion() {
   </div>;
 }
 
-export function AgentCompanionFrame({ children, expanded, wide = false, title, onClose }: React.PropsWithChildren<{ expanded: boolean; wide?: boolean; title: string; onClose: () => void }>) {
+export function AgentCompanionFrame({ children, expanded, wide = false, limitHeight, title, onClose }: React.PropsWithChildren<{ expanded: boolean; wide?: boolean; limitHeight?: number; title: string; onClose: () => void }>) {
   const viewport = useViewport(), position = useCompanionState(s => s.position);
   const point = clampCompanion(position, viewport.width, viewport.height);
   const ref = React.useRef<HTMLDivElement>(null);
@@ -80,7 +86,7 @@ export function AgentCompanionFrame({ children, expanded, wide = false, title, o
     return () => observer.disconnect();
   }, []);
   const width = Math.min(wide ? 520 : 360, viewport.width - 24);
-  const maxHeight = Math.max(160, viewport.height - 88);
+  const maxHeight = Math.max(160, Math.min(viewport.height - 88, limitHeight ?? Infinity));
   const panelHeight = expanded ? Math.min(560, maxHeight) : Math.min(height, maxHeight);
   const above = point.y - panelHeight - 10;
   const top = above >= 12 ? above : point.y + 114 + panelHeight <= viewport.height - 12 ? point.y + 114 : Math.max(12, viewport.height - panelHeight - 12);

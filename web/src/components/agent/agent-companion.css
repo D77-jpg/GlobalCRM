@@ -10,4 +10,8 @@
 .companion-restore { position: fixed; bottom: 20px; right: 20px; z-index: 40; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid hsl(var(--border)); border-radius: 50%; background: hsl(var(--card)); box-shadow: var(--shadow-sm); color: hsl(var(--foreground)); }
 .companion-panel { position: fixed; z-index: 40; display: flex; min-height: 0; flex-direction: column; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: 18px; background: hsl(var(--card)); color: hsl(var(--foreground)); box-shadow: var(--shadow-pop); }
 .companion-panel [role='tabpanel'][data-state='inactive'] { display: none; }
+.companion-briefing-badge { position: absolute; right: 8px; bottom: calc(100% + 22px); max-width: 112px; min-height: 30px; border: 1px solid hsl(var(--border)); border-radius: 9px; padding: 5px 10px; white-space: nowrap; background: hsl(var(--card)); color: hsl(var(--foreground)); font-size: 11px; line-height: 1.6; box-shadow: var(--shadow-sm); }
+.companion-briefing-badge:hover { background: hsl(var(--muted)); }
+.companion-briefing-badge:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 3px; }
+@media (max-width: 639px) { .companion-briefing-badge { min-height: 44px; } }
 @media (prefers-reduced-motion: reduce) { .companion-sprite { animation: none; } }
