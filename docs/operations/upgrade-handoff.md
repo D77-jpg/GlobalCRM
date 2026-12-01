@@ -1,5 +1,21 @@
 # GlobalCRM 升级会话交接
 
+## 当前接续：早会 B 已接原体验入口，本批技术验收完成
+
+2026年12月1日。用户已认可18146/option-b.html的柯基小角标与个人时间小弹窗，已实装，不再重复问批准。当前分支feat/globalsite-deal-briefing-ui，应用f361756120bf64c0935c2ad36b4b6399b54a0eea。18138/globalcrm-unified-preview、共库18132/globalcrm-customer-memory-api及globalcrm-unified-worker同镜像globalcrm-rehearsal-server:briefing-ui1，ID66dee7e8230820c6368982f28b2deff815f7d2f96e2b5c06c72514f2342464e1。合成库仍cdlm_memory_preview_1796063726354、附件unified-uploads。仅Web制品改变，后台仍83f8181；隔离全局DEAL_BRIEFING_ENABLED=true，个人启用计划0，没有代选时间。正式生产和其他候选未动。
+
+[本批八项证据、失败、五步体验和原剩余](deal-briefing-ui-acceptance.md)。根typecheck/build/lint通过（11旧警告0错误），前端23+服务器integration83/security22/health5共133不同检查通过。正式模型入口在线，但本批早会不调用模型，不抵模型质量验收。
+
+真实浏览器登录纯虚构独立库cdlm_briefing_ui_1796108299496：默认off/空字段、缺项拒绝/取消、07:06实际保存、官方Worker07:06:05.130生成（原30秒窗口）、一条归属建议、原聊天留稿、客户/报价原ID跳转、另一品牌off、viewer禁写与私有内容隔离、两页保存409保留输入、标读503保留内容/库仍未读，恢复后07:19:19.616真实标读。375px通过同源iframe完整应用验证：document和scrollWidth375，清单351，设置343，星期44×44，角标高44。不是失效viewport覆盖或实体手机验收。报价RUNTIME-11仅入口通过，排名夹具商品行0，不冒充报价整链。
+
+本批所有临时API18148/18150和测试Worker已正常退出，不轮询旧PID。briefing-ui-final-state.json已只读复核三候选进程同版运行、API健康、个人计划0、测试生成5130ms、模型/发信0。briefing-ui-browser-progress.json及candidate-browser.json/截图只留本地。Cua交付tab35保留，原22/23/24/29/30/31等用户页未关闭；本批33/34临时页已关闭。设计18146继续保留，A不实施，不扩为桌宠自动避让或其他布局批准。
+
+候选更新已先预检在途/真实通道/模型预留0，再排空Worker退出0；新→旧briefing2→新切换，118集合/11084文档/735索引（排除迁移锁）及6附件摘要差异0。briefing-ui-candidate-switch.json记录真实对账。独立虚构库恢复到cdlm_briefing_ui_1796110339080，119集合/185文档/736索引完整摘要相同，真实HTTP读取设置/业务内容/已读一致，重复标读保留原时间；归档/tmp/briefing-ui-1796110339080.archive.gz位于隔离Mongo。实时asOf在各自真实请求时间窗单独核验，不当存储字段强行比较。briefing-ui-restore-receipt.json passed，失败与脚本语法修正记录未删除。
+
+早会技术体验本批完成，建议价值/采纳率/误报和真实业务签认未完成。原AI三策略/报价AI整链、多轮/六类操作、偏好多源冲突、相似成交容量、档案与RFQ范围等继续；原正式模型日额度上次75次/494529tokens、余5471，本批未调用，不提额/清桶/克隆。人工三品牌、真实渠道/试点、最终同版联合/长稳、生产规模及异机恢复、用户最终签认与生产授权均保留；原71分和生产暂缓保持。旧R8已24小时通过，仅属旧c4201f2，不能归新制品，也没有当前新长稳进程正在跑。
+
+原始测试证据、账号与数据库归档只本地，不公开push；代码已本地提交，本批文档同步。完整Git bundle实际还原/fsck由briefing-ui-code-backup.json定位。docs/design/仍未提交，原回复四文件+早会三源及截图/观察共12文件已有briefing-design-backup.json独立校验备份，不批量git add docs。下方均为历史接续，不以旧状态覆盖本节。
+
 ## 最新接续：83f8181早会分钟调度修复，实际Worker/恢复通过，UI仍待先出图
 
 当前分支feat/globalsite-deal-briefing-acceptance，应用83f81819ff431ca01438125fee9fd133f793ac6e。18138/globalcrm-unified-preview、globalcrm-unified-worker及共库18132/globalcrm-customer-memory-api已同globalcrm-rehearsal-server:briefing2，ID6c611e0fc9dec67fc6a4796b9b104c8ad7460b7a6eebe92f2122ebbd987981e3。只改下一次检查对齐整分钟，原值now+60秒会把前一扫描的:57继承到设定时刻之后；源回归旧代码失败57秒、新代码全部16项通过。根检查、测试单独严格类型检查及集成83/安全22/健康5/雷达6，共132不同检查通过，skip0。原UI、A方案、工作台、页签和桌宠的全部Web制品摘要相同，无界面变更。[本批八项、失败及剩余](deal-briefing-runtime-acceptance.md)。
