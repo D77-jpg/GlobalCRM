@@ -1,5 +1,21 @@
 # GlobalCRM 升级会话交接
 
+## 当前接续：AI时间线附带事实遗漏已修，原额度等待只影响模型验收
+
+2026年12月1日，分支feat/globalsite-answer-query-scope，应用b8aa64fe1759bf83892230c1411bfc1fcf155592。18138/globalcrm-unified-preview、共库18132/globalcrm-customer-memory-api和globalcrm-unified-worker同镜像globalcrm-rehearsal-server:answer-query-scope1，IDafc1d7e5f084070119ad3d8d69d4a26d789ffafd77d7521dc1e6e51ebbf084dd。原cdlm_memory_preview_1796063726354及unified-uploads不变；Web逐文件摘要8ad0b3d37ebc28a1e8ad63a7e4c26db4f4e1323769fa2103f9f80f31e618c3ca，与认可B相同。生产和其他候选未动。下方所有旧指针均历史，不覆盖本节。[本批八项与完整剩余](answer-query-scope-evidence.md)。
+
+发现时间线工具返回lastContactAt，但businessQueryEvidence拆分items后把它丢了；现通用保留列表外元数据，绑定queryId/returned_query_metadata，不复制items/customer、不冒充业务记录，生成和核查共享原值，原快照/权限重验/预算不变。旧新增两场景红测，修后回答47项及完整相关189项，集成83/安全22/健康5，共299不同检查skip0。根三检通过、11旧lint警告0错误；独立严格类型发现旧quotation-agent-context夹具漏displayName/未收窄联合类型，补齐后22项同断言复验及类型通过，不加计重复数。before/test-types首次日志保留，CI加入原报价组。
+
+本批编译制品从空库cdlm_query_scope_1796118762978跑38迁移，真实Cookie/CSRF新增/修改跟进。最后联系2024-06-17T11:22:33.456Z，第一条却是2026建档；依据和回答引用取前者。PUT改2025-07-21T09:08:07.654Z后引用同步，移交后HTTP和工具404，恢复归属仍读新值。模型配置/调用、报价/外发0，不冒充正式模型/浏览器整链。恢复cdlm_query_scope_1796118805861，119集合/54文档/736索引摘要一致，同编译工具及回答引用复验后仍相同；归档/tmp/answer-query-scope-1796118805861.archive.gz在隔离Mongo。runtime/restore-receipt.json定位，临时任务已结束。
+
+原候选预检在途/真实通道/模型预留0，Worker排空退出0，新→旧similar-coverage1→新，118集合/11084文档/735索引（排除迁移锁）四次摘要同，6附件差异0。官方Worker保持原worker服务/5100，三进程同版Dockerhealthy，实际核对2026-12-01T09:54:51.859Z；answer-query-scope-final-state.json、candidate-switch.json、image-pin.json及unified-preview.json/worker-ready.json为当前指针。本批切换回执区分builtAt/实际at，修正旧批次at覆盖问题；成功升级脚本不重复，历史脚本不得覆盖新版。
+
+新封存六条范围判断，实际读取授权档案/RFQ目录后，连提示/格式和输出预算预计6144 tokens，原余5471，预检waiting_original_quota、调用0。answer-scope-official-{seal,json}（结果为answer-scope-official.json）仅本地，样本为开发者封存新回归，不是独立人工盲标。原额度75次/494529tokens/预留0，不提额/清桶/克隆/换账号；原脚本成功输出等待结果后不可直接原样重跑（输出/封存wx），后续须保留原封存与等待证据，额度恢复后另建接续执行文件，不改预期、不重复原已曝光样本冒充盲验。结构修复不能算正式模型判断已通过；其他研发继续，不因配额等到次日才做事。
+
+原正式模型三策略/报价AI整链、多轮/六类操作、偏好多源冲突及复核、相似成交正式模型/独立复标/更多需求和大客户范围容量及尾延迟、待批客户建议/链接页签等UI、三品牌人工/真实渠道/试点、最终同版联合/长稳/生产等价规模与异机恢复、业务签认和单独生产批准全部保留。早会B已批准实装，不再等待；无本批新长稳，旧R8只属于旧制品。原71分/生产暂缓、完整目标active，不标complete/blocked。
+
+本地应用/本批文档提交，完整Git bundle实际还原/fsck由answer-query-scope-code-backup.json定位，设计WIP独立逐文件备份。原始证据/配置/归档仅本地，不公开push、不批量git add docs/design。下方均为历史。
+
 ## 当前接续：多产品历史成交覆盖已整合，早会B保持
 
 2026年12月1日，分支feat/globalsite-similar-coverage，应用32467397ec3f85a832ef473ddafb232db31aa50f。原18138/globalcrm-unified-preview、共库18132/globalcrm-customer-memory-api和globalcrm-unified-worker同镜像globalcrm-rehearsal-server:similar-coverage1，ID80c22abbc5b7e3a30b18d7b09ab9eaa917855ac854b1f8910562de6a2bc78f49。原cdlm_memory_preview_1796063726354、unified-uploads、B早会和全部Web保持，摘要8ad0b3d37ebc28a1e8ad63a7e4c26db4f4e1323769fa2103f9f80f31e618c3ca。生产和其他候选未动。[本批八项与完整限制](similar-coverage-evidence.md)。下方旧版本指针全部历史，不覆盖本节。
