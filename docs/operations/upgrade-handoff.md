@@ -1,5 +1,23 @@
 # GlobalCRM 升级会话交接
 
+## 当前接续：客户分析补读RFQ已验，已认可B界面保持
+
+2026年12月1日。当前分支feat/globalsite-customer-brief-rfq，应用81340dc019692944100abee29855d5486f6194e4。原18138/globalcrm-unified-preview、共库18132/globalcrm-customer-memory-api及globalcrm-unified-worker同镜像globalcrm-rehearsal-server:customer-brief-rfq1，IDffe34f2a6b46498b5da6cd0ecba9cbc756765b653a576ce226a0486fd6000c14，库仍cdlm_memory_preview_1796063726354、附件unified-uploads。仅服务端改变，Web逐文件摘要8ad0b3d37ebc28a1e8ad63a7e4c26db4f4e1323769fa2103f9f80f31e618c3ca，与已认可B相同。早会全局true及个人选择保留，生产/其他候选不动。下面B旧镜像和旧状态为历史，不拿旧B检查脚本覆盖新版。
+
+[本批八项、限制和操作](customer-brief-rfq-evidence.md)。发现原customerBrief只读档案expectedQuantity等，忽略已有RFQ却说数量未核实；复用原listAgentRfqs/readAgentRfq修正，不新建API/模型/配置。最近3单、每单3行、明确其余未展开，分单保留编号/状态/数量档等原值；内部价格不当预算，前后重验权限，不改档案。客户页面固定建议尚未改，继续先出效果图；不能把后端分析正确算作整页建议正确。
+
+旧源码3个新增业务场景实际失败（首次脚本漏虚构env单独保留），修复后官网/RFQ共37、集成83/安全22/健康5，共147不同检查skip0。根typecheck/build/lint和测试单独严格类型检查通过，11旧警告0错误。源码81340dc已本地提交。原RFQ冻结快照和所有Web文件不动。
+
+独立虚构库cdlm_customer_brief_1796111730573，使用原Cookie/CSRF、RFQ保存和助手消息API创建两笔不同需求731/1462、824，真实分析分别读取正确，单次HTTP127ms，确定性整理不算模型延迟/质量。浏览器专用子域customer-brief-check.localhost:18152，原柯基实际再次提问并显示两份原单；点引用按原行为打开新浏览器tab，编辑器产品/数量一致。会话/读取审计之外，报价12不变、开发信0、跟进0，2个AgentRun已完成、模型tokens0。新36/37临时浏览器页已关闭，原35交付页及其他用户页不动。
+
+完整恢复到cdlm_customer_brief_1796112129076，119集合/200文档/736索引摘要一致，恢复后同制品API再次分析与原回答逐字一致。归档/tmp/customer-brief-1796112129076.archive.gz在隔离Mongo。临时18152/18154已正常退出，无本批长稳/回归进程还在跑。customer-brief-rfq-runtime-inspection.json、browser.json、restore-receipt.json均为本地证据；private登录复用本人ACL的briefing-runtime-private-login.json，不输出/不入Git。
+
+候选预检在途/真实通道/模型预留0、Worker排空退出0，实际新→旧briefing-ui1→新回退：118集合/11084文档/735索引（排除迁移锁）四次摘要相同、6附件差异0，Worker恢复。旧程序仍会重现本批RFQ遗漏，回退不是修复保持有效。customer-brief-rfq-candidate-switch.json、image-pin.json、final-state.json和unified-preview.json/worker-ready.json是当前指针；final-state实际核对时间08:09:10UTC。pin/继承的切换记录at代表制品构建时间，不拿它当演练完成时刻。
+
+后续优先：固定客户建议与原RFQ来源范围/引用纳统一工作页签须先预览获批；正式模型三策略及报价AI全链、多轮/六类动作、偏好多源冲突、相似成交80候选/24k边界及尾延迟/独立复核继续。原正式模型上次75次/494529tokens/预留0、余5471，本批没调用，不提额/清桶/克隆。三品牌人工复标、真实渠道/试点、最终同版联合/长稳、生产等价规模/异机恢复、最终业务签认及生产授权均保留。旧R8的24小时只属于c4201f2，没有当前新长稳在跑。仍沿用上次71分、生产暂缓，完整目标active，不因为本批完成标complete或blocked。
+
+源代码和文档本地提交，原始证据/账号/数据库归档只本地，customer-brief-rfq-code-backup.json定位完整Git bundle实际还原/fsck。docs/design/未提交WIP及原独立备份保持，不批量git add docs，不公开push。下方全部历史接续。
+
 ## 当前接续：早会 B 已接原体验入口，本批技术验收完成
 
 2026年12月1日。用户已认可18146/option-b.html的柯基小角标与个人时间小弹窗，已实装，不再重复问批准。当前分支feat/globalsite-deal-briefing-ui，应用f361756120bf64c0935c2ad36b4b6399b54a0eea。18138/globalcrm-unified-preview、共库18132/globalcrm-customer-memory-api及globalcrm-unified-worker同镜像globalcrm-rehearsal-server:briefing-ui1，ID66dee7e8230820c6368982f28b2deff815f7d2f96e2b5c06c72514f2342464e1。合成库仍cdlm_memory_preview_1796063726354、附件unified-uploads。仅Web制品改变，后台仍83f8181；隔离全局DEAL_BRIEFING_ENABLED=true，个人启用计划0，没有代选时间。正式生产和其他候选未动。
