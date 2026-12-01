@@ -1,6 +1,16 @@
 # GlobalCRM 升级会话交接
 
-交给Antigravity接手时，先读[集中接手说明](antigravity-handoff.md)：已实现与未验事项、用户批准范围、原始依据、证据/备份位置及可直接复制的指令。此次仅整理交接，保持暂停，未重启容器、恢复研发或变更生产；当前应用版本仍为下方b8aa64f。
+## 当前状态（已恢复开发）：最小隔离环境已起，完成 AI 业务表达整改与 3 项待审界面效果图
+
+北京时间 2026 年 12 月 1 日晚按用户指令恢复开发。生产 4 容器（`globalcrm-web-1/server-1/worker-1/mongo-1`）保持零重启、未改动；仅按最小化原则恢复 `b8aa64f/answer-query-scope1` 对应的 3 个隔离容器（`globalcrm-sales-work-mongo-1`、`globalcrm-unified-preview`、官方 `worker/5100` 健康检查的 `globalcrm-unified-worker`），均 `running/healthy`，其余 42 个历史测试容器维持停止（回执见本机 `tmp/upgrade-rehearsal/minimal-resume-state.json`）。
+
+- **4 个早期本地分支核对闭环**：只读对照源码确认 `feat/globalsite-c5-oauth`、`feat/globalsite-customer-reply-display`、`feat/globalsite-customer-reply-mail`、`feat/globalsite-outreach-quality` 的功能与修复均已完整包含在当前分支中，无功能遗漏（未合并旧分支，也未删除）。
+- **真实模型配额实查**：2026-12-01 UTC 当日仍为 75 次 / 494,529 tokens、预留 0、剩余 5,471 tokens（不提额、不清桶、不绕过，待 2026-12-02 00:00 UTC 即北京时间 08:00 跨日恢复后接续已封存的 6 条范围判断及三策略/报价/六类操作正式模型验收）。
+- **本批后台代码提交 `2ddce93`**：在 `business-record-presentation.ts` 补齐报价（状态、审批、运输方式、明细核价）与客户（阶段、优先级）的中英业务词展示且不增加查询上下文 token 体积；在 `business-answer-plan.ts` 强化业务措辞简洁性指令，并加入内部协议标识（`crm-record:`/`crm-query:`/`returned_query_metadata`）确定性拦截以触发既有单次受控修复。
+- **本批门禁验证**：根 `typecheck`、`lint`（11 旧警告 0 错误）、`build`、7 组测试独立严格类型检查、原集成契约快照校验全部通过；服务端 `business-ai` 192 / `integration` 83 / `security` 22 / `health` 5 共 **302 项不同检查全过（0 失败、0 跳过）**（本机日志 `tmp/upgrade-rehearsal/ai-presentation-gates.json`）。未改任何已认可前端页面或生产；尚未构建含 `2ddce93` 的新隔离镜像，也未冒充正式模型质量已通过。仍沿用原 71 分、生产暂缓。
+- **待确认界面效果图**：已生成交互式效果图评审板（含客户页行动建议 A/B、1280×720 柯基桌宠避让 1/2、报价列表超 50 条筛选分页 1/2，外加审稿弹窗“收件人取自原官网询盘”误文案确认），全部使用虚构数据，等用户拍板后再进入前端开发。
+
+交给Antigravity接手时，先读[集中接手说明](antigravity-handoff.md)：已实现与未验事项、用户批准范围、原始依据、证据/备份位置及可直接复制的指令。下方为此前暂停记录与按新到旧的历史批次。
 
 ## 当前状态：按用户要求暂停开发，45个开发测试容器已停止
 
