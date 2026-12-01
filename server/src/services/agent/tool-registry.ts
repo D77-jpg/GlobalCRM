@@ -79,9 +79,9 @@ const tools: RegisteredAgentTool[] = [
   },
   {
     name: 'get_customer_rfq', refreshContext: 'customer', riskLevel: 'read',
-    description: 'Read one exact SAVED RFQ for the specified authorized customer: all product lines, material, dimensions, quantity tiers, artwork/packing, destination, trade terms and notes. RFQ requirements and internal costing are not an approved supplier offer or an order. Does not change, convert or send anything.',
-    parameters: { type: 'object', properties: { customerId: { type: 'string' }, rfqId: { type: 'string' } }, required: ['customerId', 'rfqId'], additionalProperties: false },
-    execute: ({ actor }, input) => { const { customerId, rfqId } = z.object({ customerId: objectId, rfqId: objectId }).strict().parse(input); return readAgentRfq(customerId, rfqId, actor); },
+    description: 'Read one exact SAVED RFQ for the specified authorized customer. rfqId accepts its complete visible RFQ number or the database id returned by discovery. Returns all saved product lines, material, dimensions, quantity tiers, artwork/packing, destination, terms and notes. RFQ requirements/internal costing do not authorize a supplier offer or order. Never converts, changes or sends.',
+    parameters: { type: 'object', properties: { customerId: { type: 'string' }, rfqId: { type: 'string', minLength: 1, maxLength: 60, description: 'Complete visible rfqNo or exact saved record id. No title fragments or guessed latest record.' } }, required: ['customerId', 'rfqId'], additionalProperties: false },
+    execute: ({ actor }, input) => { const { customerId, rfqId } = z.object({ customerId: objectId, rfqId: z.string().trim().min(1).max(60) }).strict().parse(input); return readAgentRfq(customerId, rfqId, actor); },
   },
   {
     name: CONTROLLED_MAIL_TOOL, controlledChatOnly: true, riskLevel: 'read',

@@ -1,0 +1,51 @@
+[
+  {
+    "type": "function",
+    "name": "get_customer_rfqs",
+    "description": "Discover 1-20 saved RFQs for one authorized customer, including RFQs already linked to quotations. Returns identifiers and saved status only, with hasMore. Use get_customer_rfq to read full lines before answering specifications or missing fields. Equal update timestamps do not identify a uniquely latest request.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "customerId": {
+          "type": "string"
+        },
+        "limit": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 20
+        }
+      },
+      "required": [
+        "customerId",
+        "limit"
+      ],
+      "additionalProperties": false
+    },
+    "strict": true
+  },
+  {
+    "type": "function",
+    "name": "get_customer_rfq",
+    "description": "Read one exact SAVED RFQ for the specified authorized customer. rfqId accepts its complete visible RFQ number or the database id returned by discovery. Returns all saved product lines, material, dimensions, quantity tiers, artwork/packing, destination, terms and notes. RFQ requirements/internal costing do not authorize a supplier offer or order. Never converts, changes or sends.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "customerId": {
+          "type": "string"
+        },
+        "rfqId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60,
+          "description": "Complete visible rfqNo or exact saved record id. No title fragments or guessed latest record."
+        }
+      },
+      "required": [
+        "customerId",
+        "rfqId"
+      ],
+      "additionalProperties": false
+    },
+    "strict": true
+  }
+]

@@ -88,6 +88,15 @@ test('discovery is bounded and stable, preserves hasMore and still finds RFQs al
   assert.equal(query.hasMore, true); assert.equal(query.sourceScope.includesSpecifications, false);
 }));
 
+test('a complete business number resolves beyond the directory window and ambiguous identifiers fail closed', async () => own(async () => {
+  const f = await fixture(), { readAgentRfq, listAgentRfqs } = await import('../src/services/agent/rfq-context');
+  for (let i = 0; i < 21; i++) await models.CustomerRfq.create({ projectId: actor.projectId, customerId: f.customer._id, rfqNo: 'ARF-' + new Types.ObjectId().toHexString(), title: 'Newer synthetic request', lines: [] });
+  assert.equal((await listAgentRfqs(f.customer.id, 20, actor)).items.some(row => row.id === f.rfq.id), false);
+  assert.equal((await readAgentRfq(f.customer.id, f.rfq.rfqNo.toLowerCase(), actor)).id, f.rfq.id);
+  await models.CustomerRfq.create({ projectId: actor.projectId, customerId: f.customer._id, rfqNo: f.rfq.id.toUpperCase(), title: 'Synthetic ambiguous business number', lines: [] });
+  await assert.rejects(() => readAgentRfq(f.customer.id, f.rfq.id, actor), (e: unknown) => (e as { statusCode?: number }).statusCode === 409);
+}));
+
 test('line evidence keeps RFQ identity and quantity tiers bound, with full saved lines rather than directory limits', async () => own(async () => {
   const f = await fixture(), { readAgentRfq } = await import('../src/services/agent/rfq-context');
   const { businessQueryEvidence } = await import('../src/services/agent/business-answer-verdict');
@@ -131,7 +140,7 @@ test('a follow-up rereads the bound RFQ and renders updated quantities instead o
       const payload = JSON.parse((request.input[0]!.content as { text: string }[])[0]!.text) as { segments: { id: string }[] };
       return { text: JSON.stringify({ checks: payload.segments.map(part => ({ id: part.id, status: 'supported', sourceIds: ['crm-record:1:line:1'], reason: 'Exact current RFQ line' })) }), output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
     }
-    if (++generations === 1) return { text: '', output: [], toolCalls: [{ callId: 'rfq-refresh', name: 'get_customer_rfq', arguments: JSON.stringify({ customerId: f.customer.id, rfqId: f.rfq.id }) }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+    if (++generations === 1) return { text: '', output: [], toolCalls: [{ callId: 'rfq-refresh', name: 'get_customer_rfq', arguments: JSON.stringify({ customerId: f.customer.id, rfqId: f.rfq.rfqNo }) }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
     if (generations === 3) {
       const fresh = request.input.find(item => item.role === 'user' && String(item.content).startsWith('SERVER_REFRESHED_READ_DATA'));
       assert(fresh); assert.match(String(fresh.content), /2910/); assert.doesNotMatch(String(fresh.content), /730\/1460/);
@@ -140,16 +149,19 @@ test('a follow-up rereads the bound RFQ and renders updated quantities instead o
   };
   const first = await service.sendAgentMessage(session.id, '只核对这份采购需求的数量。', actor, 'rfq-before', provider);
   assert.equal(first.degraded, false); assert.match(first.assistantMessage.content, /730\/1460/);
-  await models.CustomerRfq.updateOne({ _id: f.rfq._id }, { $set: { 'lines.0.qty': '2910' } });
+  assert.equal((await models.AgentAction.findOne({ sessionId: session.id, toolName: 'get_customer_rfq' }))?.arguments.rfqId, f.rfq.id);
+  const originalNumber = f.rfq.rfqNo;
+  await models.CustomerRfq.updateOne({ _id: f.rfq._id }, { $set: { 'lines.0.qty': '2910', rfqNo: 'RENAMED-' + f.rfq.id } });
+  await models.CustomerRfq.create({ projectId: actor.projectId, customerId: f.customer._id, rfqNo: originalNumber, title: 'Different record reusing old number', lines: [{ product: 'Different product', qty: '9999' }] });
   const next = await service.sendAgentMessage(session.id, '现在数量呢？只读最新记录。', actor, 'rfq-after', provider);
-  assert.equal(next.degraded, false); assert.match(next.assistantMessage.content, /2910/); assert.doesNotMatch(next.assistantMessage.content, /730|1460/);
+  assert.equal(next.degraded, false); assert.match(next.assistantMessage.content, /2910/); assert.doesNotMatch(next.assistantMessage.content, /730|1460|9999/);
   assert.equal(generations, 3); assert.equal(await models.Quotation.countDocuments({ customerId: f.customer._id }), 0);
 }));
 
 test('new tool definitions freeze separately and are reachable through the authenticated HTTP conversation', async () => own(async () => {
   const f = await fixture();
   const definitions = tools.agentToolSchemas().filter(tool => ['get_customer_rfqs', 'get_customer_rfq'].includes(tool.name));
-  assert.deepEqual(definitions, JSON.parse(await readFile(join(__dirname, 'snapshots/agent-rfq-read.json'), 'utf8')));
+  assert.deepEqual(definitions, JSON.parse(await readFile(join(__dirname, 'snapshots/agent-rfq-read-v2.json'), 'utf8')));
   const login = await fetch(base + '/auth/login', { method: 'POST', headers: { 'content-type': 'application/json', origin }, body: JSON.stringify({ username: actor.username, password }) }); assert.equal(login.status, 200);
   const cookies = login.headers.getSetCookie().map(c => c.split(';')[0]);
   const headers = { 'content-type': 'application/json', origin, cookie: cookies.join('; '), 'x-csrf-token': cookies.find(c => c.startsWith('cdlm_csrf='))!.slice(10), 'x-project-id': actor.projectId! };

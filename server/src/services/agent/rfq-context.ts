@@ -31,11 +31,20 @@ export async function listAgentRfqs(customerId: string, limit: number, actor: Au
 /** Exact saved RFQ, not the UI's recomputed costing evaluation, an order or
  * supplier commitment. Bound customer/project/org and recheck owner on return. */
 export async function readAgentRfq(customerId: string, rfqId: string, actor: AuthUser) {
-  if (!Types.ObjectId.isValid(rfqId)) throw ApiError.badRequest('采购需求编号格式不正确');
+  const identifier = rfqId.trim();
+  if (!identifier || identifier.length > 60) throw ApiError.badRequest('采购需求编号格式不正确');
   const filter = scope(customerId, actor);
-  const row = await CustomerRfq.findOne({ _id: rfqId, ...filter }).lean();
+  // Business users supply the visible RFQ number; the model may also use the
+  // id returned by discovery. Both are exact, customer-bound lookups, not a
+  // regex search or a guess based on a title or recency.
+  const selector = Types.ObjectId.isValid(identifier)
+    ? { $or: [{ _id: new Types.ObjectId(identifier) }, { rfqNo: identifier.toUpperCase() }] }
+    : { rfqNo: identifier.toUpperCase() };
+  const rows = await CustomerRfq.find({ ...filter, ...selector }).limit(2).lean();
+  const row = rows[0];
   if (!row) throw ApiError.notFound('采购需求不存在或无权访问');
   const customer = await getCustomerByIdOrThrow(customerId, actor);
+  if (rows.length > 1) throw ApiError.conflict('该编号对应多条采购需求，请先确认具体记录');
   return { id: String(row._id), rfqNo: row.rfqNo, customerId: customer.id,
     customer: { id: customer.id, name: customer.name, company: customer.company ?? null },
     title: row.title, status: row.status, destination: row.destination ?? null, incoterm: row.incoterm ?? null,
