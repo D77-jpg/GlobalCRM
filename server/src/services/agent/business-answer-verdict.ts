@@ -52,6 +52,8 @@ export function businessQueryEvidence(queries: { name: string; arguments: unknow
     evidence.push({ sourceId: queryId, text: JSON.stringify({ tool: query.name, arguments: query.arguments,
       coverage: { records: 'returned_snapshot_only', omittedFields: 'not_returned', nullFields: 'explicit_null_in_snapshot',
         relatedRecords: 'require_separate_query', completeCustomerHistory: false },
+      ...(query.name === 'get_customer_rfqs' && data && typeof data === 'object' && 'hasMore' in data && 'sourceScope' in data
+        ? { hasMore: data.hasMore, sourceScope: data.sourceScope } : {}),
       ...(records || references ? { returnedRecords: (records ?? references)!.length } : {}) }) });
     const customer = query.name === 'get_current_customer' ? data : data && typeof data === 'object' && 'customer' in data ? data.customer : undefined;
     if (customer && typeof customer === 'object' && 'id' in customer && 'name' in customer) {
@@ -75,6 +77,16 @@ export function businessQueryEvidence(queries: { name: string; arguments: unknow
         evidence.push({ sourceId: `${query.sourceId}:line:${index + 1}`, text: JSON.stringify({ queryId, record: {
           ...item, recordKind: 'quotation_line', quotationId: quotation.id, quotationNo: quotation.quotationNo,
           quotationVersion: quotation.version, customerId: quotation.customerId, currency: quotation.currency, lineNumber: index + 1,
+        } }) });
+      });
+    }
+    if (query.name === 'get_customer_rfq' && data && typeof data === 'object' && 'lines' in data && Array.isArray(data.lines)) {
+      const rfq = data as Record<string, unknown>;
+      data.lines.forEach((line: unknown, index: number) => {
+        if (!line || typeof line !== 'object') return;
+        evidence.push({ sourceId: `${query.sourceId}:line:${index + 1}`, text: JSON.stringify({ queryId, record: {
+          ...line, recordKind: 'rfq_line', rfqId: rfq.id, rfqNo: rfq.rfqNo, customerId: rfq.customerId,
+          rfqUpdatedAt: rfq.updatedAt, rfqStatus: rfq.status, lineNumber: index + 1,
         } }) });
       });
     }

@@ -3,6 +3,7 @@ import env from '../../config/env';
 import { CONTROLLED_CATALOG_TOOL, CONTROLLED_PREVIEW_TOOL, CONTROLLED_MAIL_TOOL } from './controlled-chat-types';
 import { controlledCatalogInput, controlledPreviewParameters, getControlledChatSources, previewControlledChatSelection } from './controlled-chat';
 import { readAgentQuotation } from './quotation-context';
+import { listAgentRfqs, readAgentRfq } from './rfq-context';
 import {knowledgeForModel,type KnowledgeBundle} from './knowledge-types';
 import {inboundAgentScope} from './mail-access';
 import {retrieveKnowledge} from './knowledge.service';
@@ -70,6 +71,18 @@ async function getMailThread(actor: AuthUser, input: unknown) {
 }
 
 const tools: RegisteredAgentTool[] = [
+  {
+    name: 'get_customer_rfqs', refreshContext: 'customer', riskLevel: 'read',
+    description: 'Discover 1-20 saved RFQs for one authorized customer, including RFQs already linked to quotations. Returns identifiers and saved status only, with hasMore. Use get_customer_rfq to read full lines before answering specifications or missing fields. Equal update timestamps do not identify a uniquely latest request.',
+    parameters: { type: 'object', properties: { customerId: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 20 } }, required: ['customerId', 'limit'], additionalProperties: false },
+    execute: ({ actor }, input) => { const { customerId, limit } = z.object({ customerId: objectId, limit: z.number().int().min(1).max(20) }).strict().parse(input); return listAgentRfqs(customerId, limit, actor); },
+  },
+  {
+    name: 'get_customer_rfq', refreshContext: 'customer', riskLevel: 'read',
+    description: 'Read one exact SAVED RFQ for the specified authorized customer: all product lines, material, dimensions, quantity tiers, artwork/packing, destination, trade terms and notes. RFQ requirements and internal costing are not an approved supplier offer or an order. Does not change, convert or send anything.',
+    parameters: { type: 'object', properties: { customerId: { type: 'string' }, rfqId: { type: 'string' } }, required: ['customerId', 'rfqId'], additionalProperties: false },
+    execute: ({ actor }, input) => { const { customerId, rfqId } = z.object({ customerId: objectId, rfqId: objectId }).strict().parse(input); return readAgentRfq(customerId, rfqId, actor); },
+  },
   {
     name: CONTROLLED_MAIL_TOOL, controlledChatOnly: true, riskLevel: 'read',
     description: 'READ-ONLY routing preview when the current user explicitly asks for a business email draft, not creation of a CRM quotation or another internal action. Server uses the original user message, session and existing mail-task service; never sends mail or changes customer status.',

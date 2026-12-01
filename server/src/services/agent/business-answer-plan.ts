@@ -62,6 +62,7 @@ export const businessAnswerPlanInstructions = [
   'facts用于用户要查的字段，无论字段已填还是缺失，都必须逐项放在entries，不能用text替代字段核对。entries里只选来源sourceId和JSON Pointer路径，label只是简短字段名，不写推断或结论；数值和名称由系统取值，你不能另写value。路径从来源JSON根开始，例如/record/company；数组使用/record/items/0/quantity。若当前资料确未提供该项，仍用facts引用该来源中待查询的字段路径。系统区分本次未返回字段、明确null、空白文字和空列表；未返回字段不能说成档案未填写，更不等于没有需求。只查用户所问的字段。',
   'table用于记录对照，columns是每行相同的字段路径与简短列名，单表最多8列；用户要求更多字段时拆成多个表或用facts，不能截掉要求的字段。sourceIds按实际返回记录选择，不能重复、混入其他客户、把最近几条当全部历史、把草稿当已批准。不得自己抄报价单号、公司名、数量、币种、单价或计算金额。表格里的每个值都由系统从该行来源取出。',
   '单份报价的整份来源保留报价总计、状态、条款和items。逐项表格可选本次实际提供的 :line: 来源；每行已绑定所属报价、客户、版本和币种，不得将产品明细说成另一份报价。路径仍从该行JSON根开始，例如/record/productName、/record/quantity、/record/unitPrice、/record/currency。',
+  '采购需求目录不包含规格；核对数量、尺寸、材质、条款或缺项前，用get_customer_rfq读取指定需求。其:line:来源绑定RFQ编号、客户、更新时刻和行号，可按/record/product、/record/qty、/record/size等原字段对照；多份需求须同时显示RFQ编号，不能混成一单。需求和内部核价不是我方已核准报价或成交承诺。',
   '业务依据目录的每条候选使用独立 :reference: 来源，可用table对照本次候选的title、sourceKind和updatedAt等原值。目录父来源保留hasMore和查询范围；候选不等于已批准报价或已执行操作，不能从展示顺序或相同时间自行判定用户指代。',
   'facts和table的path均从该来源完整JSON的根开始，不是从record内部开始。来源为{"queryId":"…","record":{"someField":"…"}}时必须使用/record/someField，不能写/someField。来源为{"customer":{"company":"…"}}时用/customer/company。不存在的顶层键是格式错误，不能当成业务字段未填写；只在正确记录内部查缺失字段。',
   '字段可引用文字、数值、布尔值或一维基础值列表；列表由系统按原顺序原值显示，空列表仍为空列表，不代表客户没有相应需求。不能把整个对象或对象列表当单个字段显示，应定位实际需要的子字段；记录列表用table逐行引用。修正失败计划时，按issues中的sourceId和path定位有问题的引用，不重复原来的无效路径，也不删除必答项。',

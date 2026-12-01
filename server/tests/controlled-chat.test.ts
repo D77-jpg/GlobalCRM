@@ -124,7 +124,7 @@ test('three new tools are read-only, disabled by default mode and expose no mode
   assert(preview); assert(!JSON.stringify(preview.parameters).includes('requestKey')); assert(!JSON.stringify(preview.parameters).includes('expectedSourceFingerprint'));
   const runtime = (await import('../src/config/env')).default as { AI_CONTROLLED_CHAT_ENABLED: boolean };
   runtime.AI_CONTROLLED_CHAT_ENABLED = false;
-  try { assert.equal(registry.listAgentTools().length, 13); await assert.rejects(() => registry.executeAgentTool('get_customer_operation_sources', { actor }, { customerId: new mongoose.Types.ObjectId().toHexString() })); }
+  try { assert.equal(registry.listAgentTools().length, 15); await assert.rejects(() => registry.executeAgentTool('get_customer_operation_sources', { actor }, { customerId: new mongoose.Types.ObjectId().toHexString() })); }
   finally { runtime.AI_CONTROLLED_CHAT_ENABLED = true; }
 });
 
