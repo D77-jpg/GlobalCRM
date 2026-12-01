@@ -20,10 +20,51 @@ function useViewport() {
   return size;
 }
 
+const DIALOG_SELECTOR = '[data-ui="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
+function hasBlockingDialog(): boolean {
+  const nodes = document.querySelectorAll(DIALOG_SELECTOR);
+  for (const node of nodes) {
+    if (node.id === 'agent-companion-panel') continue;
+    const rect = node.getBoundingClientRect();
+    if (rect.width > 0 && rect.height > 0) return true;
+  }
+  return false;
+}
+
+function useDialogOcclusion(): boolean {
+  const [dodged, setDodged] = React.useState(() => (typeof document !== 'undefined' ? hasBlockingDialog() : false));
+  React.useEffect(() => {
+    let raf = 0;
+    const check = () => {
+      raf = 0;
+      setDodged(hasBlockingDialog());
+    };
+    const schedule = () => {
+      if (!raf) raf = window.requestAnimationFrame(check);
+    };
+    check();
+    const observer = new MutationObserver(schedule);
+    observer.observe(document.body, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['data-state', 'data-ui', 'role', 'style', 'class'],
+    });
+    window.addEventListener('resize', schedule);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', schedule);
+      if (raf) window.cancelAnimationFrame(raf);
+    };
+  }, []);
+  return dodged;
+}
+
 export function AgentCompanion() {
   const { t } = useI18n();
   const open = useUiStore(s => s.agentOpen), setOpen = useUiStore(s => s.setAgentOpen);
   const { position, hidden, activity, move, hide } = useCompanionState();
+  const dialogDodged = useDialogOcclusion();
   const viewport = useViewport(), point = clampCompanion(position, viewport.width, viewport.height);
   const drag = React.useRef<{ id: number; x: number; y: number; left: number; top: number; moved: boolean } | null>(null);
   const ignoreClick = React.useRef(false);
@@ -58,9 +99,29 @@ export function AgentCompanion() {
   const frames = { idle: [0, 6, 1320], ask: [0, 6, 1380], working: [7, 6, 810], review: [6, 6, 1380], answer: [8, 6, 1260] }[active];
   const status = activity === 'working' ? t('companion.working') : activity === 'review' ? t('companion.review') : activity === 'answer' && !open ? t('companion.ready') : '';
   if (hidden && !open) return <button ref={restore} type="button" className="companion-restore" aria-label={t('companion.restore')} title={t('companion.restore')} onClick={() => { move(null); hide(false); setOpen(true); }}><MessageCircle className="h-5 w-5" aria-hidden /></button>;
+  const briefingNode = user && projectId
+    ? <CompanionBriefing key={JSON.stringify([user.id, projectId])} projectId={projectId} Frame={AgentCompanionFrame} allowBadge={!status && !open && !dialogDodged} point={point} writable={user.role !== 'viewer'} returnFocus={returnToPet} />
+    : null;
+  if (dialogDodged && !open) {
+    return <>
+      {briefingNode}
+      <button
+        type="button"
+        className="companion-dodged no-print"
+        data-companion-dodged="true"
+        aria-label={t('companion.open')}
+        title={t('companion.dodgedTitle')}
+        onClick={() => setOpen(true)}
+      >
+        <MessageCircle className="h-4 w-4 shrink-0" aria-hidden />
+        <span>{t('companion.dodged')}</span>
+        {status ? <span className="companion-dodged-dot" aria-hidden /> : null}
+      </button>
+    </>;
+  }
   return <div className="companion-dock no-print" style={{ left: point.x, top: point.y }} data-activity={activity}>
     {status && <span className="companion-status" role="status" style={{ maxWidth: Math.min(240, point.x + 84) }}>{status}</span>}
-    {user && projectId ? <CompanionBriefing key={JSON.stringify([user.id, projectId])} projectId={projectId} Frame={AgentCompanionFrame} allowBadge={!status && !open} point={point} writable={user.role !== 'viewer'} returnFocus={returnToPet} /> : null}
+    {briefingNode}
     <button ref={button} type="button" className="companion-pet" aria-label={t('companion.open')} aria-expanded={open} aria-controls={open ? 'agent-companion-panel' : undefined} title={t('companion.move')}
       onClick={() => { if (ignoreClick.current) { ignoreClick.current = false; return; } setOpen(!open); }}
       onPointerDown={event => { if (event.button !== 0) return; ignoreClick.current = false; drag.current = { id: event.pointerId, x: event.clientX, y: event.clientY, left: point.x, top: point.y, moved: false }; event.currentTarget.setPointerCapture(event.pointerId); }}

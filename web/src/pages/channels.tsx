@@ -28,6 +28,7 @@ import { formatDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import { selectCanManageProjects, selectIsReadOnly, useAuthStore } from '@/store/auth.store';
 import { useI18n } from '@/i18n';
+import { usePageTitle } from '@/hooks/use-ui';
 import { useProjectStore } from '@/store/project.store';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -93,6 +94,7 @@ function toCopilotChannel(ch?: OmnichannelType): 'whatsapp' | 'alibaba' | 'trade
 
 export function ChannelsPage(): React.JSX.Element {
   const { t } = useI18n();
+  usePageTitle(t('inbox.channels'));
   const canManage = useAuthStore(selectCanManageProjects);
   const readOnly = useAuthStore(selectIsReadOnly);
   const [params] = useSearchParams();

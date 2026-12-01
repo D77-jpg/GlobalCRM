@@ -16,6 +16,7 @@ import {
   Plus,
   ReceiptText,
   RefreshCw,
+  Search,
   ShieldCheck,
   Sparkles,
   Trash2,
@@ -34,6 +35,7 @@ import { CartonLoadingDialog } from '@/components/quotations/carton-loading-dial
 import { ProjectTradePackDialog } from '@/components/quotations/project-trade-pack-dialog';
 import { ProjectBillingDialog } from '@/components/fulfillment/project-billing-dialog';
 import { PageHeader } from '@/components/common/page-header';
+import { DataPagination } from '@/components/common/data-pagination';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { HealthRing, MiniSparkline } from '@/components/common/charts';
 import { Button } from '@/components/ui/button';
@@ -132,6 +134,17 @@ export function QuotationsPage(): React.JSX.Element {
   const [lockedRate, setLockedRate] = React.useState<QuotationExchangeRate>();
   const [summary, setSummary] = React.useState<QuotationSummaryDto | null>(null);
   const [quotations, setQuotations] = React.useState<Quotation[]>([]);
+  const [listSearch, setListSearch] = React.useState('');
+  const listQuery = useDebouncedValue(listSearch.trim(), 250);
+  const [listStatus, setListStatus] = React.useState<'all' | QuotationStatus>('all');
+  const [listApproval, setListApproval] = React.useState<'all' | 'none' | 'pending_approval' | 'approved' | 'rejected'>('all');
+  const [listPage, setListPage] = React.useState(1);
+  const [listLimit, setListLimit] = React.useState(20);
+  const [listTotal, setListTotal] = React.useState(0);
+  const [listTotalPages, setListTotalPages] = React.useState(1);
+  const [listLoading, setListLoading] = React.useState(false);
+  const [listRefreshKey, setListRefreshKey] = React.useState(0);
+  const [editingQuotation, setEditingQuotation] = React.useState<Quotation | null>(null);
   const [selectedCustomer, setSelectedCustomer] = React.useState<Customer | null>(null);
   const projectId = useProjectStore(state => state.activeProject?.id);
   const [bulkSelection, setBulkSelection] = React.useState<{ projectId?: string; ids: string[] }>({ ids: [] });
@@ -165,7 +178,7 @@ export function QuotationsPage(): React.JSX.Element {
   // Builder state
   const [editingId, setEditingId] = React.useState<string | null>(null);
   const [editingVersion, setEditingVersion] = React.useState<number>();
-  usePageTitle(editingId ? quotations.find(item => item.id === editingId)?.quotationNo || '报价与 RFQ 工作台' : '报价与 RFQ 工作台');
+  usePageTitle(editingId ? (quotations.find(item => item.id === editingId)?.quotationNo || editingQuotation?.quotationNo || '报价与 RFQ 工作台') : '报价与 RFQ 工作台');
   const [customerId, setCustomerId] = React.useState(preselectedCustomerId);
   const [productSearch, setProductSearch] = React.useState('');
   const productQuery = useDebouncedValue(productSearch.trim(), 250);
@@ -210,24 +223,54 @@ export function QuotationsPage(): React.JSX.Element {
   const loadAll = React.useCallback(async () => {
     setLoading(true);
     try {
-      const [cfg, sum, qList, rList, rate] = await Promise.all([
+      const [cfg, sum, rList, rate] = await Promise.all([
         apiGet<WorkbenchConfigDto>('/workbench/config'),
         apiGet<QuotationSummaryDto>('/quotations/summary'),
-        apiGet<Paginated<Quotation>>('/quotations', { params: { limit: 50 } }),
         apiGet<RfqDto[]>('/workbench/rfqs'),
         apiGet<QuotationExchangeRate | null>('/quotations/exchange-rates'),
       ]);
       setConfig(cfg);
       setSummary(sum);
-      setQuotations(qList.items);
       setRfqs(rList);
       setProjectRate(rate);
+      setListRefreshKey((value) => value + 1);
     } catch (e) {
       toast.error(toErrorMessage(e, '报价工作台加载失败'));
     } finally {
       setLoading(false);
     }
   }, []);
+
+  React.useEffect(() => {
+    setListPage(1);
+  }, [projectId, listQuery, listStatus, listApproval, listLimit]);
+
+  React.useEffect(() => {
+    const controller = new AbortController();
+    setListLoading(true);
+    void apiGet<Paginated<Quotation>>('/quotations', {
+      params: {
+        page: listPage,
+        limit: listLimit,
+        search: listQuery || undefined,
+        status: listStatus !== 'all' ? listStatus : undefined,
+        approvalStatus: listApproval !== 'all' ? listApproval : undefined,
+      },
+      signal: controller.signal,
+    }).then((result) => {
+      if (controller.signal.aborted) return;
+      setQuotations(result.items);
+      setListTotal(result.total);
+      setListTotalPages(Math.max(1, result.totalPages));
+    }).catch((error) => {
+      if (!controller.signal.aborted) {
+        toast.error(toErrorMessage(error, '报价单列表加载失败'));
+      }
+    }).finally(() => {
+      if (!controller.signal.aborted) setListLoading(false);
+    });
+    return () => controller.abort();
+  }, [projectId, listPage, listLimit, listQuery, listStatus, listApproval, listRefreshKey]);
 
   React.useEffect(() => {
     void loadAll();
@@ -420,6 +463,7 @@ export function QuotationsPage(): React.JSX.Element {
       }
       setLockedRate(saved.exchangeRate);
       setEditingVersion(saved.version);
+      setEditingQuotation(saved);
       setRows(previous => previous.map(row => ({ ...row, exchangeRateVersion: undefined })));
       setBuilderSaved(builderSignature);
       if (workspace) setParams({ quotationId: saved.id }, { replace: true });
@@ -436,6 +480,7 @@ export function QuotationsPage(): React.JSX.Element {
     cleanBuilder.current = true;
     setEditingId(q.id);
     setEditingVersion(q.version);
+    setEditingQuotation(q);
     setCustomerId(q.customerId);
     setTitle(q.title);
     setCurrency(q.currency);
@@ -488,7 +533,7 @@ export function QuotationsPage(): React.JSX.Element {
   const submitApproval = async (id: string) => {
     try {
       const saved = await apiPost<Quotation>(`/quotations/${id}/submit-approval`, {}, { headers: quotationWriteHeaders(id, id===editingId?editingVersion:quotations.find(q=>q.id===id)?.version) });
-      if(id===editingId)setEditingVersion(saved.version);
+      if(id===editingId){setEditingVersion(saved.version);setEditingQuotation(saved);}
       toast.success('已提交主管审批');
       await loadAll();
     } catch (e) {
@@ -499,7 +544,7 @@ export function QuotationsPage(): React.JSX.Element {
   const reviewApproval = async (id: string, decision: 'approved' | 'rejected') => {
     try {
       const saved = await apiPost<Quotation>(`/quotations/${id}/review-approval`, { decision }, { headers: quotationWriteHeaders(id, id===editingId?editingVersion:quotations.find(q=>q.id===id)?.version) });
-      if(id===editingId)setEditingVersion(saved.version);
+      if(id===editingId){setEditingVersion(saved.version);setEditingQuotation(saved);}
       toast.success(decision === 'approved' ? '报价单已核准' : '报价单已驳回');
       await loadAll();
     } catch (e) {
@@ -567,7 +612,8 @@ export function QuotationsPage(): React.JSX.Element {
     }
   };
 
-  const activeQuotation = editingId ? quotations.find((q) => q.id === editingId) : null;
+  const activeQuotation = editingId ? (quotations.find((q) => q.id === editingId) ?? (editingQuotation?.id === editingId ? editingQuotation : null)) : null;
+  const hasListFilters = Boolean(listSearch.trim() || listStatus !== 'all' || listApproval !== 'all');
 
   return (
     <div className="workspace-page space-y-4">
@@ -602,7 +648,7 @@ export function QuotationsPage(): React.JSX.Element {
             {([
               ['builder', '创建报价'],
               ['rfq', `非标 RFQ 核价 (${rfqs.length})`],
-              ['list', `全部报价与审批 (${quotations.length})`],
+              ['list', `全部报价与审批 (${summary?.total ?? listTotal})`],
             ] as const).map(([key, label]) => (
               <button
                 key={key}
@@ -1183,13 +1229,66 @@ export function QuotationsPage(): React.JSX.Element {
       {tab === 'list' ? (
         <Card>
           <CardContent className="p-0">
+            <div className="flex flex-wrap items-center gap-2 border-b border-border px-3 py-2.5" data-testid="quotation-list-toolbar">
+              <div className="relative min-w-[200px] flex-1">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                <Input
+                  type="search"
+                  value={listSearch}
+                  onChange={(event) => setListSearch(event.target.value)}
+                  placeholder={t('quotations.listSearchPlaceholder')}
+                  aria-label={t('quotations.listSearchAria')}
+                  maxLength={120}
+                  className="h-8 pl-8 text-xs"
+                />
+              </div>
+              <Select value={listStatus} onValueChange={(value) => setListStatus(value as 'all' | QuotationStatus)}>
+                <SelectTrigger className="h-8 w-[140px] text-xs" aria-label={t('quotations.statusAll')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t('quotations.statusAll')}</SelectItem>
+                  {(Object.keys(QUOTATION_STATUS_LABEL) as QuotationStatus[]).map((code) => (
+                    <SelectItem key={code} value={code}>{QUOTATION_STATUS_LABEL[code]}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={listApproval} onValueChange={(value) => setListApproval(value as 'all' | 'none' | 'pending_approval' | 'approved' | 'rejected')}>
+                <SelectTrigger className="h-8 w-[148px] text-xs" aria-label={t('quotations.approvalAll')}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">{t('quotations.approvalAll')}</SelectItem>
+                  <SelectItem value="pending_approval">{APPROVAL_LABELS.pending_approval.label}</SelectItem>
+                  <SelectItem value="approved">{APPROVAL_LABELS.approved.label}</SelectItem>
+                  <SelectItem value="rejected">{APPROVAL_LABELS.rejected.label}</SelectItem>
+                  <SelectItem value="none">{APPROVAL_LABELS.none.label}</SelectItem>
+                </SelectContent>
+              </Select>
+              {hasListFilters ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  className="h-8 px-2.5 text-xs text-muted-foreground"
+                  onClick={() => {
+                    setListSearch('');
+                    setListStatus('all');
+                    setListApproval('all');
+                    setListPage(1);
+                  }}
+                >
+                  {t('quotations.resetFilters')}
+                </Button>
+              ) : null}
+            </div>
             {!readOnly && pickedQuotes.length > 0 && <div className="border-b px-3 py-2">
               <Button type="button" variant="outline" className="min-h-11" onClick={() => setBulkOpen(true)}>{t('sales.batchSent')} ({pickedQuotes.length})</Button>
             </div>}
-            {loading ? (
+            {loading || listLoading ? (
               <div className="flex items-center justify-center gap-2 py-12 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />加载中…</div>
             ) : quotations.length === 0 ? (
-              <p className="py-12 text-center text-sm text-muted-foreground">暂无报价单</p>
+              <p className="py-12 text-center text-sm text-muted-foreground">{hasListFilters ? t('quotations.emptyFiltered') : '暂无报价单'}</p>
             ) : (
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs">
@@ -1259,6 +1358,19 @@ export function QuotationsPage(): React.JSX.Element {
                 </table>
               </div>
             )}
+            <DataPagination
+              page={listPage}
+              limit={listLimit}
+              total={listTotal}
+              totalPages={listTotalPages}
+              onPageChange={setListPage}
+              onLimitChange={(next) => {
+                setListLimit(next);
+                setListPage(1);
+              }}
+              disabled={loading || listLoading}
+              className="border-t border-border px-3 py-2.5"
+            />
           </CardContent>
         </Card>
       ) : null}

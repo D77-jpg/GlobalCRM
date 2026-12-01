@@ -36,6 +36,7 @@ export const inboxZh = {
   'inbox.loadingPreview': '正在生成邮件预览…',
   'inbox.previewError': '无法生成邮件预览。',
   'inbox.inquiryRecipient': '收件人取自原官网询盘。',
+  'inbox.quotationRecipient': '收件人已随核准报价草稿锁定（来自原询盘或核准报价对应客户）。',
 };
 
 export const inboxEn: Record<keyof typeof inboxZh, string> = {
@@ -76,4 +77,5 @@ export const inboxEn: Record<keyof typeof inboxZh, string> = {
   'inbox.loadingPreview': 'Preparing email preview…',
   'inbox.previewError': 'Could not prepare the email preview.',
   'inbox.inquiryRecipient': 'The recipient comes from the original website inquiry.',
+  'inbox.quotationRecipient': 'The recipient is locked to this approved quotation draft (from the original inquiry or quoted customer).',
 };

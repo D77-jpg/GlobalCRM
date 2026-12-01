@@ -1048,7 +1048,7 @@ export function SendLetterDialog({
                   />
                   <FieldMessage
                     error={errors.recipientEmail?.message}
-                    hint={quotationReply ? t('inbox.inquiryRecipient')
+                    hint={quotationReply ? t('inbox.quotationRecipient')
                       : canEditCopies ? '回复地址取原邮件发件人'
                         : customer?.email ? '默认取客户档案邮箱，可临时修改' : '该客户未填写邮箱，请手动输入收件地址'}
                   />

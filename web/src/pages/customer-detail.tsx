@@ -84,6 +84,7 @@ import { CustomerActivity } from '@/components/customers/customer-activity';
 import { CustomerHandoffDialog } from '@/components/customers/customer-handoff-dialog';
 import { CustomerAttachments } from '@/components/customers/customer-attachments';
 import { CustomerQuotations } from '@/components/customers/customer-quotations';
+import { CustomerActionHint } from '@/components/customers/customer-action-hint';
 import { AccountDeals } from '@/components/customers/account-deals';
 import { CustomerTradePanel } from '@/components/customers/customer-trade-panel';
 import { SendLetterDialog } from '@/components/letters/send-letter-dialog';
@@ -1136,24 +1137,16 @@ export function CustomerDetailPage(): React.JSX.Element {
 
               {copilotTab === 'advisor' ? (
                 <div className="space-y-4 p-4 text-xs">
-                  <div className="callout-sage space-y-1.5">
-                    <p className="font-semibold text-foreground">下一步最佳行动建议</p>
-                    <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
-                      {!customer.email ? (
-                        <li>当前缺少联系邮箱，建议先点击「补查联系人」从企业官网提取决策人地址。</li>
-                      ) : customer.letterCount === 0 ? (
-                        <li>已有联系邮箱但尚未发送开发信，建议生成结合行业背景的首封个性化草稿。</li>
-                      ) : (
-                        <li>已发送 {customer.letterCount} 封邮件，可结合样品进度或阶梯报价推进下一轮跟进。</li>
-                      )}
-                      {getFollowUpState(customer.nextFollowUpAt) === 'overdue' ? (
-                        <li className="text-rose">下次跟进日期已逾期（{formatDate(customer.nextFollowUpAt)}），建议今日优先触达。</li>
-                      ) : null}
-                      {!customer.interestedProducts && !customer.expectedQuantity ? (
-                        <li>采购品类与目标数量尚未登记，沟通中建议引导买家确认规格与打样需求。</li>
-                      ) : null}
-                    </ul>
-                  </div>
+                  <CustomerActionHint
+                    customer={customer}
+                    onOpenRfq={(rfqId) =>
+                      navigate(
+                        rfqId
+                          ? `${ROUTES.quotations}?view=rfq&rfqId=${encodeURIComponent(rfqId)}&customerId=${encodeURIComponent(customer.id)}`
+                          : `${ROUTES.quotations}?view=rfq&customerId=${encodeURIComponent(customer.id)}`,
+                      )
+                    }
+                  />
 
                   <div>
                     <p className="mb-2 text-[11px] font-semibold text-muted-foreground">一键指令调度</p>
