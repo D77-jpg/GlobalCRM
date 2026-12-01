@@ -1,6 +1,16 @@
 # GlobalCRM 升级会话交接
 
-## 当前状态（已恢复开发）：最小隔离环境已起，完成 AI 业务表达整改与 3 项待审界面效果图
+## 当前状态（`/goal` 工程与实测阶段收口）：两批 7 项已批准 UI 全部落地，`ux-approved5` 真浏览器与真 DeepSeek 实测通过，保留人工/外部发布门槛
+
+北京时间 2026 年 12 月 2 日凌晨，按用户授权完成全部两批已批准 UI（第一批 4 项 + 第二批 3 项）、3 个纯缺陷修复、后端 AI 表达防泄漏改造及隔离环境真 DeepSeek 实测；最新应用提交 `8957609714b98d46d585ee19bbde5d9741c15208`，隔离镜像 `globalcrm-rehearsal-server:ux-approved5`（`sha256:7a64b78bf0cb654dfc3368d2c9bcf13e16e5b8c5098ff406202ba7c9aa638a9f`），体验入口 `http://crm-preview.localhost:18138/`。完整八项证据见 [本批交付与真 DeepSeek 实测证据](ux-approved-and-deepseek-evidence.md)。
+
+- **两批已批准 UI 全部落地（`ac8fd9b`、`bade954`、`9fe643c`、`832d95d`、`8957609`）**：① 客户页「下一步最佳行动建议」读取真实 RFQ（方案 B）；② 1280×720 弹窗打开时柯基自动靠右让位（方案 1）；③ 报价列表移除 50 条截断并接入服务端搜索/状态/审批筛选与 `<DataPagination>`（方案 1）；④ 发信弹窗报价草稿误文案修复；⑤ 跨客户相似历史成交独立折叠卡（方案 A）；⑥ 客户侧栏「长期偏好与冲突复核」卡含默认关闭的个人开关与冲突单选提交主管审核（方案 A）；⑦ AI 回答站内业务引用左键直达顶部工作页签（方案 1）；顺带修掉 `/channels` 标签页标题、RFQ 深链切页签竞态与 `/inbox` 外层地址栏同步 3 个纯缺陷。
+- **门禁、真浏览器与演练全过**：根 `typecheck`/`lint`（0 错误，11 旧警告）/`build`、OpenAPI 契约冻结、前端 66/66 单测、后端 302 核心门禁 + 16 组全量非模型回归全部通过；真 Chromium（1280×720 与 390×844 0 溢出）覆盖全部 7 项新 UI 与柯基真 DeepSeek 237 字实答；`ux-approved5` 新→旧→新切换 **0 数据/索引/附件差异**，隔离库 119 集合/11,096 文档/736 索引恢复校验 **0 差异**。
+- **真实 DeepSeek 实测（仅隔离容器按用户批准放开开发额度 `AI_DAILY_TOKEN_LIMIT=2000000`，生产未改）**：已封存语义边界续测 **6/6 通过**（2.09s，原 seal SHA-256 一致）；业务问答、报价 AI、可控对话、10,002 份报价下的跨客户相似历史成交（精准命中 `SIMILAR-LIVE-B1` 且诚实标示 80 行上限 `partial`）及客户记忆抽取（零自动写入）全部通过，真发信增量 0。三套回复策略因预览库未导入已批准知识卡（`knowledgedocuments=0`），通过三方案差异审查后在逐句事实核验处安全拦下（`REPLY_FACTS_NOT_VERIFIED`），待含真实知识卡的三品牌盲测环境完成最终签认。
+- **安全与备份状态**：生产 4 容器（`globalcrm-web-1/server-1/worker-1/mongo-1`）完全未动、`healthy`、0 重启；隔离仅保留最小 3 容器；4 个早期旧分支只读核对完毕未删未并；`docs/design/` 原样未动；已生成并校验最新本地 Git bundle 备份（不公开 `git push`）。
+- **诚实保留的剩余门槛（仍沿用 71 分基线、生产暂缓）**：① 3 品牌导入真实知识卡后的业务员盲测与同单签字（含三策略完整闭环）；② 真实外部渠道沙箱联调（SMTP/IMAP/WhatsApp）；③ 最终定稿版 24 小时连续稳态观察与异机恢复演练；④ 用户最终生产发布审批。
+
+## 历史状态（2026-12-01 晚）：最小隔离环境已起，完成 AI 业务表达整改与 3 项待审界面效果图
 
 北京时间 2026 年 12 月 1 日晚按用户指令恢复开发。生产 4 容器（`globalcrm-web-1/server-1/worker-1/mongo-1`）保持零重启、未改动；仅按最小化原则恢复 `b8aa64f/answer-query-scope1` 对应的 3 个隔离容器（`globalcrm-sales-work-mongo-1`、`globalcrm-unified-preview`、官方 `worker/5100` 健康检查的 `globalcrm-unified-worker`），均 `running/healthy`，其余 42 个历史测试容器维持停止（回执见本机 `tmp/upgrade-rehearsal/minimal-resume-state.json`）。
 
