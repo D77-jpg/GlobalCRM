@@ -521,12 +521,20 @@ export function QuotationsPage(): React.JSX.Element {
     return () => { active = false; };
   }, [requestedQuotation]);
   const requestedRfq = params.get('rfqId');
+  const appliedRfqRef = React.useRef<string | null>(null);
+  const userPickedTabRef = React.useRef(false);
   React.useEffect(() => {
-    if (!requestedRfq || loading || rfqEditingId === requestedRfq) return;
+    appliedRfqRef.current = null;
+    userPickedTabRef.current = false;
+  }, [requestedRfq]);
+  React.useEffect(() => {
+    if (!requestedRfq || loading || appliedRfqRef.current === requestedRfq || rfqEditingId === requestedRfq) return;
     const rfq = rfqs.find(item => item.id === requestedRfq);
     if (!rfq) return;
+    appliedRfqRef.current = requestedRfq;
     cleanRfq.current = true;
-    setTab('rfq');setRfqEditingId(rfq.id);setRfqEditingUpdatedAt(rfq.updatedAt);setRfqCustomerId(rfq.customerId);setRfqTitle(rfq.title);
+    if (!userPickedTabRef.current) setTab('rfq');
+    setRfqEditingId(rfq.id);setRfqEditingUpdatedAt(rfq.updatedAt);setRfqCustomerId(rfq.customerId);setRfqTitle(rfq.title);
     setRfqDestination(rfq.destination);setRfqIncoterm(rfq.incoterm);setRfqNotes(rfq.notes);setRfqLines(rfq.lines);
   }, [requestedRfq, loading, rfqs, rfqEditingId]);
 
@@ -653,7 +661,7 @@ export function QuotationsPage(): React.JSX.Element {
               <button
                 key={key}
                 type="button"
-                onClick={() => setTab(key)}
+                onClick={() => { userPickedTabRef.current = true; setTab(key); }}
                 className={`os-segmented-item text-xs ${tab === key ? 'os-segmented-item-active' : ''}`}
               >
                 {label}
