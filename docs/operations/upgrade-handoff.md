@@ -1,5 +1,17 @@
 # GlobalCRM 升级会话交接
 
+## 最新接续：A已实装，当前候选d2f94cd，三策略模型验收未关项
+
+用户明确回复“A”，批准18136/layout-a.html横排局部方案，不要重复问同图。应用分支feat/globalsite-reply-strategies-ui，功能d2b3e87、窄屏d2f94cd；父f28e402为早会后台。当前18138/globalcrm-unified-preview、globalcrm-unified-worker及共库18132/globalcrm-customer-memory-api都用globalcrm-rehearsal-server:unified2-ui2，ID6145900a6cfd352b40b0c9f0d53b995b51f619f0ea3305b485acd99dc945f466。库仍cdlm_memory_preview_1796063726354，附件仍独立unified-uploads。原生产、R8和无关候选未动。[八项结果、失败及完整剩余](reply-strategies-ui-acceptance.md)。
+
+新MailReplyStrategies仅真实关联收件启用；原K/B/A藏于更多写法但挂载保留、隐藏时不抢快捷键。source/project/user/customer切换重建作用域并中止迟到请求，每方案编辑独立且仅内存。非敏感requestKey按作用域存session，断线只GET，明确拒绝不自动重POST。填稿先原风险检查，再服务端select重验来源/客户/知识/版本，传当前人工编辑到原SendLetterDialog，不发送。新文案集中zh/en，未加入静态示例。无可靠三方向时如实不可用。
+
+根typecheck/build/lint通过，原11警告0错误，前端22、服务器162不同检查通过。首并行回归内存不足的日志保留，已只终止本轮两个失效测试树并逐组同断言重跑。Cua固定响应页实测切换留稿、确认、回调、风险/过期拦截、断线/刷新零重复生成；手机390/page384/正文240px。该页不是模型质量验收，也没有把固定数据注入候选。实际候选来信/新入口/旧写法切换通过。临时26/28技术页及窄屏27已关闭，tab29为1280px候选交付页；原22/23/24/25用户页保留。reply-ui-candidate-final.png为实际最终候选初始状态，不是三种模型结果截图。
+
+升级先排空Worker且退出0，再停两API。迁移前117集合/11083文档/729索引完整恢复及6附件差异0；部署038后与兼容旧业务制品实际互退。最后CSS局部修复未变服务器，新/旧/恢复同库对账118集合/11084文档/735索引（排除迁移锁）完全相同。reply-ui-pre-upgrade-restore.json、reply-ui-upgrade.json、reply-ui-final-pin.json、reply-ui-final-switch.json和unified-worker-ready.json是当前证据；不能重跑旧仅API/无Worker/unified1脚本或直接拿不识038旧镜像回退。早会DEAL_BRIEFING_ENABLED=false，无代选时间/启用或新提醒UI；持久调度业务验收仍待。小合成库恢复不冒称生产规模/零停机或新24小时长稳。
+
+模型当日75次/494529tokens/预留0，余5471，当前未再调用；不提额/清桶/克隆。下一步继续正式三策略生成/差异与事实核验/原审稿整链和原剩余AI、报价、多轮、六类操作、偏好冲突、相似成交；桌宠遮挡等UI先另出图，人工/真实渠道/最终同版联合和长稳/生产规模/用户放行都保留。原71分、生产暂缓及完整目标仍active。docs/design/继续未提交WIP且有reply-design-verified-backup.json保护；只本地提交和私有代码备份，不公开push。下方均为历史批次。
+
 ## 最新接续：报价人工/模拟整链已验，正式模型和UI批准仍待
 
 当前仍feat/globalsite-unified-candidate，应用093f162、此前文档b32f336，无应用源码改动。[本批八项证据](quotation-workflow-acceptance.md)。18138/globalcrm-unified-preview及globalcrm-unified-worker仍同unified1、f30d85cffd158c55e4eeb9deb1d96c2138762fd6772141ee9a21a903a48ab98a；同cdlm_memory_preview_1796063726354，18132共享合成库。健康已确认，原生产/其他入口不变。
