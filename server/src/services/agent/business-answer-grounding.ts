@@ -2,7 +2,7 @@ import { isNonFactualText, type SemanticVerifier } from './fact-verifier';
 import { businessAnswerBlocks, renderBusinessAnswer, type BusinessAnswerBlock } from './business-answer-blocks';
 
 export interface BusinessReadEvidence { sourceId: string; text: string }
-export interface BusinessAnswerIssue { id: string; status: string; reason: string }
+export interface BusinessAnswerIssue { id: string; status: string; reason: string; sourceId?: string; path?: string }
 
 /** Fixed internal codes only. Never persist a provider exception, body, key,
  * model explanation or source text as a diagnostic. */

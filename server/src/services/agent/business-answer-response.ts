@@ -1,6 +1,7 @@
 import { parseVerifierJson, type SemanticVerifier } from './fact-verifier';
 import { verifyBusinessAnswer, type BusinessAnswerIssue, type BusinessReadEvidence } from './business-answer-grounding';
-import { renderBusinessAnswerPlan } from './business-answer-plan';
+import { BusinessAnswerReferenceError, renderBusinessAnswerPlan } from './business-answer-plan';
+import { AgentProviderError } from './provider';
 
 interface Query { name: string; arguments: unknown; sourceId: string; snapshot: string }
 export interface AnswerRepairInput { previousPlan: string; renderedText?: string; issues: BusinessAnswerIssue[] }
@@ -23,10 +24,11 @@ export async function checkedBusinessAnswer(input: {
       issues = [];
     } catch (error) {
       const code = error instanceof Error && /^[A-Z_]{1,80}$/.test(error.message) ? error.message : 'INVALID_BUSINESS_PLAN';
-      issues = [{ id: 'plan', status: 'invalid_format', reason: code }];
+      issues = [{ id: 'plan', status: 'invalid_format', reason: code,
+        ...(error instanceof BusinessAnswerReferenceError ? { sourceId: error.sourceId, path: error.path } : {}) }];
       if (attempt > 0) {
         if (previousChecked) return previousChecked;
-        throw Error('INVALID_BUSINESS_PLAN');
+        throw new AgentProviderError('BUSINESS_ANSWER_PLAN_INVALID');
       }
     }
     if (rendered !== undefined) {
@@ -39,9 +41,9 @@ export async function checkedBusinessAnswer(input: {
     }
     // Unavailable evidence/provider is not fixed by inventing another answer.
     const hasFacts = input.evidence.some(source => !source.sourceId.startsWith('crm-query:') && !source.sourceId.startsWith('crm-operation:'));
-    if (!input.verifier || !hasFacts) throw Error('INVALID_BUSINESS_PLAN');
+    if (!input.verifier || !hasFacts) throw new AgentProviderError('BUSINESS_ANSWER_PLAN_INVALID');
     await input.revalidate();
     raw = await input.repair({ previousPlan: raw, ...(rendered !== undefined ? { renderedText: rendered } : {}), issues });
   }
-  throw Error('INVALID_BUSINESS_PLAN');
+  throw new AgentProviderError('BUSINESS_ANSWER_PLAN_INVALID');
 }

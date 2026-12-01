@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import type { SemanticCheck } from './fact-verifier';
+import { CONTROLLED_CATALOG_TOOL } from './controlled-chat-types';
 
 const verdict = z.object({ checks: z.array(z.object({
   id: z.string(), status: z.enum(['supported', 'unsupported', 'contradicted', 'unverifiable', 'non_claim']),
@@ -46,15 +47,24 @@ export function businessQueryEvidence(queries: { name: string; arguments: unknow
     const data: unknown = JSON.parse(query.snapshot);
     // One quotation's line items are not a collection of quotation records.
     const records = query.name !== 'get_current_quotation' && data && typeof data === 'object' && 'items' in data && Array.isArray(data.items) ? data.items : undefined;
+    const references = query.name === CONTROLLED_CATALOG_TOOL && data && typeof data === 'object' && 'references' in data && Array.isArray(data.references) ? data.references : undefined;
     const queryId = query.sourceId.replace('crm-record:', 'crm-query:');
     evidence.push({ sourceId: queryId, text: JSON.stringify({ tool: query.name, arguments: query.arguments,
-      ...(records ? { returnedRecords: records.length } : {}) }) });
+      ...(records || references ? { returnedRecords: (records ?? references)!.length } : {}) }) });
     const customer = query.name === 'get_current_customer' ? data : data && typeof data === 'object' && 'customer' in data ? data.customer : undefined;
     if (customer && typeof customer === 'object' && 'id' in customer && 'name' in customer) {
       evidence.push({ sourceId: query.sourceId.replace('crm-record:', 'crm-context:'), text: JSON.stringify({ queryId,
         customer: { id: customer.id, name: customer.name, company: 'company' in customer ? customer.company : null } }) });
     }
-    if (records) records.forEach((record, index) => evidence.push({ sourceId: `${query.sourceId}:${index + 1}`, text: JSON.stringify({ queryId, record }) }));
+    if (references) {
+      // The read-only catalogue has several candidate records, not one record
+      // with an object-valued table cell. Retain scope/hasMore separately and
+      // give every candidate its own exact reference, without selecting it.
+      const { references: _references, ...metadata } = data as Record<string, unknown>;
+      evidence.push({ sourceId: query.sourceId, text: JSON.stringify({ queryId, record: metadata }) });
+      references.forEach((record, index) => evidence.push({ sourceId: `${query.sourceId}:reference:${index + 1}`, text: JSON.stringify({ queryId, record }) }));
+    }
+    else if (records) records.forEach((record, index) => evidence.push({ sourceId: `${query.sourceId}:${index + 1}`, text: JSON.stringify({ queryId, record }) }));
     else evidence.push({ sourceId: query.sourceId, text: JSON.stringify({ queryId, record: data }) });
     if (query.name === 'get_current_quotation' && data && typeof data === 'object' && 'items' in data && Array.isArray(data.items)) {
       const quotation = data as Record<string, unknown>;

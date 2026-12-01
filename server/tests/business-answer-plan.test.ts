@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import Ajv from 'ajv';
 import { businessAnswerPlanFor, renderBusinessAnswerPlan } from '../src/services/agent/business-answer-plan';
+import { businessQueryEvidence } from '../src/services/agent/business-answer-verdict';
 
 const customer = { sourceId: 'crm-record:1', text: JSON.stringify({ record: { id: 'fictional-customer', name: 'Different contact name', company: 'Fictional & Co.', quantity: null, zero: 0, enabled: false } }) };
 const quotation = (id: string, currency: string, unitPrice: number) => ({ sourceId: id, text: JSON.stringify({ record: { quotationNo: id + '-quotation', currency, status: 'draft', items: [{ quantity: 73, unitPrice }] } }) });
@@ -25,7 +27,8 @@ test('table row currency and price come from the same selected record without mo
 });
 
 test('a model cannot add its own factual value, extra action, duplicate row or foreign source', () => {
-  assert.throws(() => renderBusinessAnswerPlan({ blocks: [facts([{ ...fact('公司', '/record/company'), value: 'Invented company' }])] }, [customer]));
+  const invented = { ...fact('公司', '/record/company'), value: 'Invented company' };
+  assert.throws(() => renderBusinessAnswerPlan({ blocks: [facts([invented])] }, [customer]));
   assert.throws(() => renderBusinessAnswerPlan({ blocks: [facts([fact('公司', '/record/company')])], sendEmail: true }, [customer]));
   assert.throws(() => renderBusinessAnswerPlan({ blocks: [facts([fact('公司', '/record/company', 'other-project:1')])] }, [customer]));
   assert.throws(() => renderBusinessAnswerPlan({ blocks: [{ kind: 'table', entries: [], columns: [{ label: '公司', path: '/record/company' }], sourceIds: [customer.sourceId, customer.sourceId], text: '' }] }, [customer]));
@@ -50,6 +53,35 @@ test('an absent field is scoped to returned data and is never rendered as zero o
   assert.doesNotMatch(body, /无需|没有需求|：0/);
 });
 
+test('flat lists retain exact values and empty, absent and null remain distinct', () => {
+  const lists = { sourceId: 'crm-record:17', text: JSON.stringify({ record: {
+    labels: ['Packaging', '[not a link](https://example.invalid)\n# Injected | row'],
+    dimensions: [20, 0, 25.5], mixed: [false, null, '0'], empty: [], unknown: null,
+  } }) };
+  const body = renderBusinessAnswerPlan({ blocks: [facts([
+    fact('标签', '/record/labels', lists.sourceId), fact('尺寸', '/record/dimensions', lists.sourceId),
+    fact('混合值', '/record/mixed', lists.sourceId), fact('空列表', '/record/empty', lists.sourceId),
+    fact('未知值', '/record/unknown', lists.sourceId), fact('未填值', '/record/notProvided', lists.sourceId),
+  ])] }, [lists]);
+  assert.match(body, /尺寸：\\\[20,0,25\.5\\\]/);
+  assert.match(body, /混合值：\\\[false,null,"0"\\\]/);
+  assert.match(body, /空列表：\\\[\\\]/);
+  assert.match(body, /未知值：当前返回资料未提供/);
+  assert.match(body, /未填值：当前返回资料未提供/);
+  assert.doesNotMatch(body, /\n#|\]\(https|没有需求/);
+});
+
+test('list display cannot dump records, nested structures or exceed the existing field budget', () => {
+  for (const value of [[{ supplierCost: 17 }], [['nested']], Array(33).fill('value'), ['x'.repeat(3001)]]) {
+    const row = { sourceId: 'crm-record:19', text: JSON.stringify({ record: { value } }) };
+    assert.throws(() => renderBusinessAnswerPlan({ blocks: [facts([fact('字段', '/record/value', row.sourceId)])] }, [row]), error => {
+      assert.ok(error instanceof Error);
+      assert.ok(['NON_SCALAR_BUSINESS_VALUE', 'BUSINESS_VALUE_LIMIT'].includes(error.message));
+      return true;
+    });
+  }
+});
+
 test('an incorrect JSON root cannot disguise existing data as a missing business field', () => {
   assert.throws(() => renderBusinessAnswerPlan({ blocks: [facts([fact('公司', '/company')])] }, [customer]), /INVALID_BUSINESS_POINTER_ROOT/);
   const format = businessAnswerPlanFor([customer]);
@@ -61,6 +93,42 @@ test('an incorrect JSON root cannot disguise existing data as a missing business
   assert.deepEqual((properties.entries.items.properties.sourceId as { enum?: string[] }).enum, [customer.sourceId]);
   const next = businessAnswerPlanFor([{ sourceId: 'crm-context:9', text: '{"customer":{"name":"Fictional"}}' }]);
   assert.notDeepEqual(next, format);
+});
+
+test('the actual generated model schema accepts valid facts and tables while keeping labels, source ids and paths independent', () => {
+  const operation = { sourceId: 'crm-operation:read-only', text: '{"sentOutboundMessages":false}' };
+  const schema = businessAnswerPlanFor([customer, operation]).schema;
+  const validate = new Ajv().compile(schema);
+  const valid = { blocks: [facts([fact('客户名称', '/record/company')]),
+    { kind: 'table', entries: [], columns: [{ label: '公司', path: '/record/company' }], sourceIds: [customer.sourceId], text: '' },
+    { ...prose('本次没有发送消息。'), sourceIds: [operation.sourceId] },
+  ] };
+  assert.equal(validate(valid), true, JSON.stringify(validate.errors));
+  const foreign = structuredClone(valid); foreign.blocks[0]!.entries[0]!.sourceId = 'other-project:1';
+  assert.equal(validate(foreign), false);
+  const wrongRoot = structuredClone(valid); wrongRoot.blocks[0]!.entries[0]!.path = '/company';
+  assert.equal(validate(wrongRoot), false);
+  const next = businessAnswerPlanFor([{ sourceId: 'crm-context:9', text: '{"customer":{"name":"Synthetic"}}' }]);
+  assert.equal(new Ajv().compile(next.schema)(valid), false);
+  assert.equal(validate(valid), true);
+});
+
+test('a partial operation catalogue exposes exact separate candidates and preserves scope without choosing one', () => {
+  const record = { customer: { id: 'synthetic-customer', name: 'Synthetic' }, references: [
+    { sourceId: 'synthetic-rfq-a', sourceKind: 'rfq', title: 'SYNTHETIC-A · Linen pouch', updatedAt: '2026-12-01T01:00:00.000Z' },
+    { sourceId: 'synthetic-rfq-b', sourceKind: 'rfq', title: 'SYNTHETIC-B · Cotton cover', updatedAt: '2026-12-01T01:00:00.000Z' },
+  ], hasMore: true, scope: { selectedSourcesOnly: true, proposalsCreated: 0, businessRecordsWritten: 0 } };
+  const evidence = businessQueryEvidence([{ name: 'get_customer_operation_sources', arguments: { customerId: 'synthetic-customer' }, sourceId: 'crm-record:3', snapshot: JSON.stringify(record) }]);
+  const candidates = evidence.filter(e => e.sourceId.includes(':reference:'));
+  assert.equal(candidates.length, 2);
+  assert.deepEqual(candidates.map(e => JSON.parse(e.text).record), record.references);
+  const parent = JSON.parse(evidence.find(e => e.sourceId === 'crm-record:3')!.text).record;
+  assert.equal(parent.hasMore, true); assert.deepEqual(parent.scope, record.scope); assert.equal(parent.references, undefined);
+  const answer = { blocks: [{ kind: 'table', entries: [], columns: [{ label: '采购需求', path: '/record/title' }, { label: '更新于', path: '/record/updatedAt' }], sourceIds: candidates.map(e => e.sourceId), text: '' }] };
+  assert.equal(new Ajv().compile(businessAnswerPlanFor(evidence).schema)(answer), true);
+  const rendered = renderBusinessAnswerPlan(answer, evidence);
+  assert.match(rendered, /SYNTHETIC-A/); assert.match(rendered, /SYNTHETIC-B/);
+  assert.doesNotMatch(rendered, /已批准|已创建|全部历史/);
 });
 
 test('business values cannot turn into Markdown links, HTML, injected rows or new headings', () => {

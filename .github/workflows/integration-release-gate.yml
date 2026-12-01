@@ -127,6 +127,10 @@ jobs:
         run: |
           npm run test:controlled-chat
           npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/controlled-chat.test.ts
+      - name: Grounded business answers, exact list fields and bounded repair
+        run: |
+          node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/business-answer-plan.test.ts tests/business-answer-response.test.ts tests/business-answer-grounding.test.ts
+          npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/business-answer-plan.test.ts tests/business-answer-response.test.ts tests/agent.test.ts
       - name: Bounded buyer preference mail scans at thirty thousand accounts
         run: |
           node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/customer-memory-capacity.test.ts

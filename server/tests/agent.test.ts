@@ -1596,7 +1596,7 @@ test('pending review exposes only the currently due outreach step', async () => 
     { projectId: projectA, customerId: customer._id, recipientEmail: customer.email, subject: 'Step 2', content: '<p>two</p>', contentText: 'two', status: 'draft', channel: 'mock', outreachStep: 2 },
     { projectId: projectA, customerId: customer._id, recipientEmail: customer.email, subject: 'Step 3', content: '<p>three</p>', contentText: 'three', status: 'draft', channel: 'mock', outreachStep: 3 },
   ]);
-  const query = { customerId: customer.id, status: 'draft' as const, review: 'todo' as const, page: 1, limit: 10 };
+  const query = { customerId: customer.id, status: 'draft' as const, review: 'todo' as const, page: 1, limit: 10, sortOrder: 'desc' as const };
   const first = await letterService.listLetters(query, actorA);
   assert.deepEqual(first.items.map((item) => item.outreachStep), [1]);
 
@@ -1692,7 +1692,7 @@ for (const mode of ['timeout', 'partial'] as const) test(`incomplete internal an
   const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let calls = 0;
   provider.createTurn = async request => {
     calls++;
-    if (request.outputFormat?.name === 'business_answer_entailment') {
+    if (request.outputFormat?.type === 'json_schema' && request.outputFormat.name === 'business_answer_entailment') {
       if (mode === 'timeout') throw Object.assign(Error('SYNTHETIC_PRIVATE_EXCEPTION_BODY'), { code: 'OPENAI_TIMEOUT' });
       const payload = JSON.parse((request.input[0]!.content as { text: string }[])[0]!.text) as { segments: { id: string; text: string }[] };
       return { text: JSON.stringify({ checks: payload.segments.map(part => ({ id: part.id, status: part.text.includes('guarantee') ? 'unsupported' : 'supported', sourceIds: part.text.includes('guarantee') ? [] : ['crm-record:1'], reason: 'Synthetic scope check' })) }), output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
@@ -1720,7 +1720,7 @@ test('a customer follow-up refreshes authorized local reads and never treats the
   const session = await service.createAgentSession({ context: { type: 'customer', resourceId: customer.id } }, actorA);
   const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let generations = 0, refreshed = false;
   provider.createTurn = async request => {
-    if (request.outputFormat?.name === 'business_answer_entailment') {
+    if (request.outputFormat?.type === 'json_schema' && request.outputFormat.name === 'business_answer_entailment') {
       const payload = JSON.parse((request.input[0]!.content as { text: string }[])[0]!.text) as { segments: { id: string }[]; evidence: { sourceId: string }[] };
       return { text: JSON.stringify({ checks: payload.segments.map(part => ({ id: part.id, status: 'supported', sourceIds: payload.evidence.filter(row => /^crm-(record|context):/.test(row.sourceId)).map(row => row.sourceId), reason: 'Synthetic current values' })) }), output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
     }
@@ -1788,6 +1788,64 @@ async function usageFixture() {
   return { models, project, actor, customer, day: new Date().toISOString().slice(0, 10) };
 }
 
+test('unrenderable business answers retain a specific safe error, make no business writes and replay without another model call', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const f = await usageFixture();
+  const session = await service.createAgentSession({ context: { type: 'customer', resourceId: f.customer.id } }, f.actor);
+  const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let generations = 0;
+  provider.createTurn = async () => {
+    generations++;
+    if (generations === 1) return { text: '', output: [], toolCalls: [{ callId: 'invalid-answer-read', name: 'get_current_customer', arguments: JSON.stringify({ customerId: f.customer.id }) }], usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } };
+    return { text: JSON.stringify({ blocks: [{ kind: 'facts', entries: [{ label: '客户', sourceId: 'crm-record:1', path: '/record' }] }] }), output: [], toolCalls: [], usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } };
+  };
+  const content = '只查资料，不创建或发送任何内容。';
+  const result = await service.sendAgentMessage(session.id, content, f.actor, 'invalid-answer-once', provider);
+  assert.equal(result.degraded, true); assert.equal(generations, 3);
+  assert.match(result.assistantMessage.content, /资料已经查询/);
+  const run = await f.models.AgentRun.findOne({ sessionId: session.id });
+  assert.equal(run?.errorCode, 'BUSINESS_ANSWER_PLAN_INVALID'); assert.equal(run?.status, 'failed');
+  const replay = await service.sendAgentMessage(session.id, content, f.actor, 'invalid-answer-once', provider);
+  assert.equal(replay.idempotent, true); assert.equal(replay.degraded, true); assert.equal(generations, 3);
+  assert.equal(await f.models.Quotation.countDocuments({ customerId: f.customer._id }), 0);
+  assert.equal(await f.models.DevelopmentLetter.countDocuments({ customerId: f.customer._id }), 0);
+  assert.equal(await f.models.AgentAction.countDocuments({ sessionId: session.id, riskLevel: { $ne: 'read' } }), 0);
+});
+
+test('an unregistered model tool is rejected without execution and bounded feedback permits a grounded answer', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const f = await usageFixture(), session = await service.createAgentSession({ context: { type: 'customer', resourceId: f.customer.id } }, f.actor);
+  const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let generations = 0;
+  provider.createTurn = async request => {
+    if (request.outputFormat?.type === 'json_schema' && request.outputFormat.name === 'business_answer_entailment') {
+      const payload = JSON.parse((request.input[0]!.content as { text: string }[])[0]!.text) as { segments: { id: string }[] };
+      return { text: JSON.stringify({ checks: payload.segments.map(part => ({ id: part.id, status: 'supported', sourceIds: ['crm-record:1'], reason: 'Synthetic exact source' })) }), output: [], toolCalls: [], usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } };
+    }
+    generations++;
+    if (generations === 1) return { text: '', output: [], toolCalls: [{ callId: 'unsupported-tool', name: 'invented_business_tool', arguments: '{"unexpected":"must never execute"}' }], usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } };
+    assert(request.input.some(item => item.type === 'function_call_output' && String(item.output).includes('AGENT_TOOL_NOT_REGISTERED')));
+    if (generations === 2) return { text: '', output: [], toolCalls: [{ callId: 'authorized-read', name: 'get_current_customer', arguments: JSON.stringify({ customerId: f.customer.id }) }], usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } };
+    return { text: JSON.stringify({ blocks: [{ kind: 'facts', entries: [{ label: '公司', sourceId: 'crm-record:1', path: '/record/company' }] }] }), output: [], toolCalls: [], usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } };
+  };
+  const result = await service.sendAgentMessage(session.id, '只核对客户公司，不办理任何业务。', f.actor, 'unsupported-tool-once', provider);
+  assert.equal(result.degraded, false); assert.equal(generations, 3); assert.match(result.assistantMessage.content, /Fictional Usage Company/);
+  const rejected = await f.models.AgentAction.findOne({ sessionId: session.id, toolName: 'unregistered_tool' });
+  assert.equal(rejected?.executionStatus, 'failed'); assert.equal(rejected?.resultSummary, '未注册工具未执行'); assert.deepEqual(rejected?.arguments, {});
+  assert.equal((await f.models.AgentRun.findOne({ sessionId: session.id }))?.toolCallCount, 2);
+  assert.equal(await f.models.Quotation.countDocuments({ customerId: f.customer._id }), 0); assert.equal(await f.models.DevelopmentLetter.countDocuments({ customerId: f.customer._id }), 0);
+});
+
+test('repeated unregistered tools consume the existing budget and cannot loop into an unapproved operation', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider'), { default: env } = await import('../src/config/env');
+  const f = await usageFixture(), session = await service.createAgentSession({ context: { type: 'customer', resourceId: f.customer.id } }, f.actor);
+  const provider = new MockAgentProvider(); let calls = 0;
+  provider.createTurn = async () => { calls++; return { text: '', output: [], toolCalls: [{ callId: 'invalid-' + calls, name: 'unregistered_mutation', arguments: '{}' }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } }; };
+  const result = await service.sendAgentMessage(session.id, '只查资料。', f.actor, 'invalid-tool-budget', provider);
+  assert.equal(result.degraded, true); assert.equal(calls, env.AI_MAX_TOOL_CALLS + 1);
+  assert.equal(await f.models.AgentAction.countDocuments({ sessionId: session.id }), env.AI_MAX_TOOL_CALLS);
+  assert.equal((await f.models.AgentRun.findOne({ sessionId: session.id }))?.errorCode, 'AGENT_TOOL_LIMIT');
+  assert.equal(await f.models.Quotation.countDocuments({ customerId: f.customer._id }), 0); assert.equal(await f.models.DevelopmentLetter.countDocuments({ customerId: f.customer._id }), 0);
+});
+
 for (const outcome of ['success', 'quota_on_repair', 'provider_timeout'] as const) test(`known generation/check usage is retained and charged exactly once: ${outcome}`, async () => {
   const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
   const { AgentProviderError } = await import('../src/services/agent/provider');
@@ -1796,7 +1854,7 @@ for (const outcome of ['success', 'quota_on_repair', 'provider_timeout'] as cons
   const session = await service.createAgentSession({ context: { type: 'customer', resourceId: f.customer.id } }, f.actor);
   const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let generations = 0, checks = 0;
   provider.createTurn = async request => {
-    if (request.outputFormat?.name === 'business_answer_entailment') {
+    if (request.outputFormat?.type === 'json_schema' && request.outputFormat.name === 'business_answer_entailment') {
       checks++;
       const payload = JSON.parse((request.input[0]!.content as { text: string }[])[0]!.text) as { segments: { id: string; text: string }[] };
       return { text: JSON.stringify({ checks: payload.segments.map(part => ({ id: part.id, status: part.text.includes('guarantee') ? 'unsupported' : 'supported', sourceIds: part.text.includes('guarantee') ? [] : ['crm-record:1'], reason: 'Synthetic accounting scenario' })) }), output: [], toolCalls: [], usage: { inputTokens: 17, outputTokens: 3, totalTokens: 20 } };

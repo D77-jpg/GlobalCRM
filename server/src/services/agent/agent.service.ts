@@ -571,6 +571,19 @@ export async function sendAgentMessage(
       if (preview) progress?.preview('');
       for (const call of turn.toolCalls) {
         progress?.signal.throwIfAborted();
+        if (!agentToolSchemas().some(tool => tool.name === call.name)) {
+          // Compatible models can mistake an answer block for a tool. Reject
+          // it without execution, then return bounded protocol feedback rather
+          // than turning a recoverable model mistake into a business failure.
+          if (toolCallCount >= env.AI_MAX_TOOL_CALLS) throw new AgentProviderError('AGENT_TOOL_LIMIT');
+          toolCallCount++;
+          await AgentAction.create({ ...identifiers, sessionId: session._id, runId: run._id, toolName: 'unregistered_tool',
+            riskLevel: 'read', arguments: {}, requiresApproval: false, approvalStatus: 'not_required', executionStatus: 'failed',
+            resultSummary: '未注册工具未执行', executedAt: new Date() });
+          input.push({ type: 'function_call_output', call_id: call.callId, output: JSON.stringify({ error: 'AGENT_TOOL_NOT_REGISTERED',
+            notice: '该工具不存在，没有执行。只可调用本轮提供的工具；回答结构须作为最终JSON文本返回，不能当成工具。不要重复该调用。' }) });
+          continue;
+        }
         const args = safeToolArguments(call.arguments);
         const callKey = canonicalToolCallKey(call.name, args);
         if (toolResults.has(callKey)) {

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { checkedBusinessAnswer } from '../src/services/agent/business-answer-response';
 import { businessAnswerChecks, businessAnswerVerdictFor } from '../src/services/agent/business-answer-verdict';
 import type { SemanticVerifier } from '../src/services/agent/fact-verifier';
+import { AgentProviderError } from '../src/services/agent/provider';
 
 const source = { sourceId: 'crm-record:1', text: JSON.stringify({ record: { company: 'Fictional Evidence Company' } }) };
 const query = { name: 'get_current_customer', arguments: {}, sourceId: source.sourceId, snapshot: '{"company":"Fictional Evidence Company"}' };
@@ -55,8 +56,22 @@ test('revoked or changed source permission stops before a repair can resend old 
 test('a second malformed plan stops after exactly one repair', async () => {
   let repairs = 0;
   await assert.rejects(() => checkedBusinessAnswer({ rawPlan: '{"blocks":[]}', evidence: [source], queries: [query], verifier,
-    revalidate: async () => {}, repair: async () => { repairs++; return '{"blocks":[]}'; } }), /INVALID_BUSINESS_PLAN/);
+    revalidate: async () => {}, repair: async () => { repairs++; return '{"blocks":[]}'; } }), error => error instanceof AgentProviderError && error.code === 'BUSINESS_ANSWER_PLAN_INVALID');
   assert.equal(repairs, 1);
+});
+
+test('repair identifies the exact invalid field and cannot bypass verification with an object dump', async () => {
+  const row = { sourceId: 'crm-record:8', text: JSON.stringify({ record: { preferences: { material: 'Fictional woven fibre' } } }) };
+  const entry = (path: string) => JSON.stringify({ blocks: [{ kind: 'facts', entries: [{ label: '材料', sourceId: row.sourceId, path }] }] });
+  let repairs = 0, checks = 0;
+  const result = await checkedBusinessAnswer({ rawPlan: entry('/record/preferences'), evidence: [row], queries: [],
+    verifier: { model: 'isolated-repair', check: async input => { checks++; return businessAnswerChecks({ checks: input.segments.map(part => ({
+      id: part.id, status: 'supported', sourceIds: [row.sourceId], reason: 'Exact nested field checked',
+    })) }, [row]); } }, revalidate: async () => {}, repair: async failure => {
+      repairs++; assert.deepEqual(failure.issues, [{ id: 'plan', status: 'invalid_format', reason: 'NON_SCALAR_BUSINESS_VALUE', sourceId: row.sourceId, path: '/record/preferences' }]);
+      return entry('/record/preferences/material');
+    } });
+  assert.equal(repairs, 1); assert.equal(checks, 1); assert.match(result, /Fictional woven fibre/); assert.match(result, /已核对 CRM 资料/);
 });
 
 test('a malformed repair preserves only the earlier verified partial answer with its explicit warning', async () => {
