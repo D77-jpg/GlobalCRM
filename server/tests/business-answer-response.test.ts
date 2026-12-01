@@ -88,3 +88,24 @@ test('the checker format names only current evidence and blocks without mutating
   const ids = (value: typeof first) => value.schema.properties.checks.items.properties.sourceIds.items as { type: string; enum?: string[] };
   assert.deepEqual(ids(first).enum, ['crm-record:1']); assert.deepEqual(ids(next).enum, ['other-current-source']);
 });
+
+test('internal protocol tokens in prose trigger bounded repair and never leak into verified output', async () => {
+  const leaky = JSON.stringify({ blocks: [{ kind: 'text', text: '依据 crm-record:1 的 returned_query_metadata 显示公司名称。' }] });
+  let repairs = 0;
+  const result = await checkedBusinessAnswer({
+    rawPlan: leaky,
+    evidence: [source],
+    queries: [query],
+    verifier,
+    revalidate: async () => {},
+    repair: async failure => {
+      repairs++;
+      assert.equal(failure.issues[0]!.status, 'invalid_format');
+      assert.equal(failure.issues[0]!.reason, 'INTERNAL_PROTOCOL_TEXT');
+      return valid;
+    },
+  });
+  assert.equal(repairs, 1);
+  assert.match(result, /Fictional Evidence Company/);
+  assert.doesNotMatch(result, /crm-record:|returned_query_metadata/);
+});

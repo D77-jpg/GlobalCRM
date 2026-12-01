@@ -281,3 +281,87 @@ test('a bound saved quote scopes every block and foreign quote values visibly id
   assert.match(body, /\| QUOTE-A \| USD \| 4\.61 \|/); assert.match(body, /\| QUOTE-B \| EUR \| 7\.83 \|/);
   assert.throws(() => renderBusinessAnswerPlan({ blocks: [facts([fact('币种', '/record/currency', current.sourceId)])] }, [current], [], undefined, 'quote-a'), /MISSING_CURRENT_QUOTATION/);
 });
+
+test('quotation, customer and line-item business fields present clean zh/en labels without raw internal enums', () => {
+  const queries = [
+    {
+      name: 'get_current_customer',
+      arguments: { customerId: 'fictional-customer' },
+      sourceId: 'crm-record:cust',
+      snapshot: JSON.stringify({ id: 'fictional-customer', name: 'Avery', company: 'Fictional Co', status: 'negotiating', priority: 'high' }),
+    },
+    {
+      name: 'get_current_quotation',
+      arguments: { quotationId: 'quote-1' },
+      sourceId: 'crm-record:quote',
+      snapshot: JSON.stringify({
+        id: 'quote-1', quotationNo: 'QT-FICTIONAL-1', customerId: 'fictional-customer', sourceScope: { kind: 'saved_quotation' },
+        status: 'sent', approvalStatus: 'pending_approval', shippingMethod: 'sea', currency: 'USD', version: 2,
+        items: [{ productName: 'Box', pricingStatus: 'pending', quantity: 500, unitPrice: 3.2 }],
+      }),
+    },
+    {
+      name: 'get_customer_rfq',
+      arguments: { rfqId: 'rfq-1' },
+      sourceId: 'crm-record:rfq',
+      snapshot: JSON.stringify({
+        id: 'rfq-1', rfqNo: 'RFQ-FICTIONAL-1', customerId: 'fictional-customer', status: 'ready_for_costing',
+        lines: [{ product: 'Pouch', qty: '500', pricingStatus: 'approved' }],
+      }),
+    },
+  ];
+  const evidence = businessQueryEvidence(queries);
+  const zhBody = renderBusinessAnswerPlan({
+    blocks: [facts([
+      fact('状态', '/record/status', 'crm-record:cust'),
+      fact('跟进级别', '/record/priority', 'crm-record:cust'),
+      fact('状态', '/record/status', 'crm-record:quote'),
+      fact('审批', '/record/approvalStatus', 'crm-record:quote'),
+      fact('方式', '/record/shippingMethod', 'crm-record:quote'),
+      fact('核价', '/record/pricingStatus', 'crm-record:quote:line:1'),
+      fact('核价', '/record/pricingStatus', 'crm-record:rfq:line:1'),
+    ])],
+  }, evidence);
+  assert.match(zhBody, /客户阶段：谈判中/);
+  assert.match(zhBody, /优先级：高/);
+  assert.match(zhBody, /报价状态：已发送/);
+  assert.match(zhBody, /审批状态：待主管审批/);
+  assert.match(zhBody, /运输方式：海运/);
+  assert.match(zhBody, /核价状态：待核价/);
+  assert.match(zhBody, /核价状态：已核价/);
+  assert.doesNotMatch(zhBody, /pending_approval|negotiating|（sent）|ready_for_costing/);
+
+  const enBody = renderBusinessAnswerPlan({
+    blocks: [facts([
+      fact('Stage', '/record/status', 'crm-record:cust'),
+      fact('Priority', '/record/priority', 'crm-record:cust'),
+      fact('Approval', '/record/approvalStatus', 'crm-record:quote'),
+      fact('Shipping', '/record/shippingMethod', 'crm-record:quote'),
+    ])],
+  }, evidence);
+  assert.match(enBody, /Customer stage：Negotiating/);
+  assert.match(enBody, /Priority：High/);
+  assert.match(enBody, /Approval status：Pending approval/);
+  assert.match(enBody, /Shipping method：Sea/);
+});
+
+test('internal protocol identifiers cannot leak into rendered answer prose or field labels', () => {
+  assert.throws(
+    () => renderBusinessAnswerPlan({ blocks: [prose('根据 crm-record:1 显示客户公司为 Fictional & Co.')] }, [customer]),
+    /INTERNAL_PROTOCOL_TEXT/,
+  );
+  assert.throws(
+    () => renderBusinessAnswerPlan({ blocks: [prose('本次 returned_query_metadata 包含最近联系时间。')] }, [customer]),
+    /INTERNAL_PROTOCOL_TEXT/,
+  );
+  assert.throws(
+    () => renderBusinessAnswerPlan({ blocks: [facts([fact('crm-query:1 公司', '/record/company')])] }, [customer]),
+    /INTERNAL_PROTOCOL_TEXT/,
+  );
+  assert.throws(
+    () => renderBusinessAnswerPlan({
+      blocks: [{ kind: 'table', entries: [], columns: [{ label: 'crm-record:1', path: '/record/company' }], sourceIds: [customer.sourceId], text: '' }],
+    }, [customer]),
+    /INTERNAL_PROTOCOL_TEXT/,
+  );
+});
