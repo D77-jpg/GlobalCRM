@@ -13,7 +13,7 @@ const prose = (text: string) => ({ kind: 'text', entries: [], columns: [], sourc
 test('the server supplies exact record values, preserving distinct company/contact, zero, false and missing data', () => {
   const body = renderBusinessAnswerPlan({ blocks: [facts([fact('公司', '/record/company'), fact('联系人', '/record/name'), fact('数量', '/record/quantity'), fact('零值', '/record/zero'), fact('启用', '/record/enabled')])] }, [customer]);
   assert.match(body, /公司：Fictional & Co\./); assert.match(body, /联系人：Different contact name/);
-  assert.match(body, /数量：当前返回资料未提供/); assert.match(body, /零值：0/); assert.match(body, /启用：否/);
+  assert.match(body, /数量：当前返回记录为空值/); assert.match(body, /零值：0/); assert.match(body, /启用：否/);
 });
 
 test('table row currency and price come from the same selected record without model arithmetic', () => {
@@ -49,8 +49,16 @@ test('lookup cannot traverse prototypes, dump objects, or interpret invalid poin
 
 test('an absent field is scoped to returned data and is never rendered as zero or no customer need', () => {
   const body = renderBusinessAnswerPlan({ blocks: [facts([fact('采购预算', '/record/budget')])] }, [customer]);
-  assert.equal(body, '- 采购预算：当前返回资料未提供');
+  assert.equal(body, '- 采购预算：本次查询未返回该字段');
   assert.doesNotMatch(body, /无需|没有需求|：0/);
+});
+
+test('absent, explicit null, blank, zero, false and empty list remain different in factual tables', () => {
+  const values = [{}, { value: null }, { value: '' }, { value: 0 }, { value: false }, { value: [] }];
+  const evidence = values.map((record, index) => ({ sourceId: 'crm-record:state:' + index, text: JSON.stringify({ record }) }));
+  const answer = renderBusinessAnswerPlan({ blocks: [{ kind: 'table', entries: [], columns: [{ label: '本次字段', path: '/record/value' }], sourceIds: evidence.map(e => e.sourceId), text: '' }] }, evidence);
+  for (const text of ['本次查询未返回该字段', '当前返回记录为空值', '当前返回记录为空白', '| 0 |', '| 否 |', '\\[\\]']) assert.ok(answer.includes(text), text);
+  assert.doesNotMatch(answer, /数据库未填写|没有需求|全部历史/);
 });
 
 test('flat lists retain exact values and empty, absent and null remain distinct', () => {
@@ -66,8 +74,8 @@ test('flat lists retain exact values and empty, absent and null remain distinct'
   assert.match(body, /尺寸：\\\[20,0,25\.5\\\]/);
   assert.match(body, /混合值：\\\[false,null,"0"\\\]/);
   assert.match(body, /空列表：\\\[\\\]/);
-  assert.match(body, /未知值：当前返回资料未提供/);
-  assert.match(body, /未填值：当前返回资料未提供/);
+  assert.match(body, /未知值：当前返回记录为空值/);
+  assert.match(body, /未填值：本次查询未返回该字段/);
   assert.doesNotMatch(body, /\n#|\]\(https|没有需求/);
 });
 
@@ -143,7 +151,7 @@ test('only an already authorized matching customer identity can frame an answer'
   const own = renderBusinessAnswerPlan(parsed, [customer], [query], 'fictional-customer');
   assert.ok(own.startsWith('公司：Fictional & Co.\n\n'));
   const different = renderBusinessAnswerPlan(parsed, [customer], [query], 'another-customer');
-  assert.equal(different, '- 数量：当前返回资料未提供');
+  assert.equal(different, '- 数量：当前返回记录为空值');
 });
 
 test('prose remains separate for entailment, and unrelated state enums do not become customer stages', () => {

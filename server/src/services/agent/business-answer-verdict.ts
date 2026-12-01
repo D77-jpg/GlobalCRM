@@ -50,6 +50,8 @@ export function businessQueryEvidence(queries: { name: string; arguments: unknow
     const references = query.name === CONTROLLED_CATALOG_TOOL && data && typeof data === 'object' && 'references' in data && Array.isArray(data.references) ? data.references : undefined;
     const queryId = query.sourceId.replace('crm-record:', 'crm-query:');
     evidence.push({ sourceId: queryId, text: JSON.stringify({ tool: query.name, arguments: query.arguments,
+      coverage: { records: 'returned_snapshot_only', omittedFields: 'not_returned', nullFields: 'explicit_null_in_snapshot',
+        relatedRecords: 'require_separate_query', completeCustomerHistory: false },
       ...(records || references ? { returnedRecords: (records ?? references)!.length } : {}) }) });
     const customer = query.name === 'get_current_customer' ? data : data && typeof data === 'object' && 'customer' in data ? data.customer : undefined;
     if (customer && typeof customer === 'object' && 'id' in customer && 'name' in customer) {

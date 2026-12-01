@@ -1,6 +1,7 @@
 import { decodeMailAnalysis, mailThreadAnalysisSchema } from './mail-analysis-output';
 import {guardedModelFetch} from './model-transport';
 import env from '../../config/env';
+import { createLogger } from '../../config/logger';
 import { AGENT_CUSTOMER_FIELDS } from '../../models';
 import { OUTREACH_WRITING_VERSION_LEGACY, type ProjectPromptContext } from '../project-profile';
 import { buildOfferAuthorizationPromptRules } from './outreach-quality';
@@ -27,6 +28,10 @@ interface OpenAIResponse {
   usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
   error?: { code?: string; message?: string };
 }
+
+const turnLog = createLogger('ai-model-turn');
+const answerLog = createLogger('ai-business-answer');
+const checkLog = createLogger('ai-business-check');
 
 interface OpenAIChatResponse {
   choices?: Array<{
@@ -531,6 +536,21 @@ export class OpenAIResponsesProvider implements AgentProvider {
   }
 
   async createTurn(request: AgentProviderRequest): Promise<AgentProviderTurn> {
+    const started = Date.now();
+    let usage: AgentProviderTurn['usage'] | undefined;
+    try {
+      const turn = await this.performTurn(request);
+      usage = turn.usage;
+      return turn;
+    } finally {
+      const name = request.outputFormat?.type === 'json_schema' ? request.outputFormat.name : undefined;
+      const log = name === 'business_answer_plan' ? answerLog : name === 'business_answer_entailment' ? checkLog : turnLog;
+      try { log.info('Model call duration', { durationMs: Date.now() - started, inputTokens: usage?.inputTokens, outputTokens: usage?.outputTokens }); }
+      catch { /* Timing telemetry must not replace a model result or failure. */ }
+    }
+  }
+
+  private async performTurn(request: AgentProviderRequest): Promise<AgentProviderTurn> {
     if (!this.config.apiKey) throw new AgentProviderError('OPENAI_NOT_CONFIGURED');
     const { body, status } = await this.postModel({
       model: this.config.model,

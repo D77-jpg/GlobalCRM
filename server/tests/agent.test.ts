@@ -912,6 +912,29 @@ test('OpenAI adapter classifies timeout and unavailable service without changing
   assert.equal(await Customer.countDocuments({ projectId: projectA }), before);
 });
 
+test('model stage timings identify answer/check calls without logging keys, URLs, prompts, output or arbitrary format names', async () => {
+  const { OpenAIResponsesProvider } = await import('../src/services/agent/openai-provider');
+  const originalFetch = globalThis.fetch, originalLog = console.log, captured: string[] = [];
+  const adapter = new OpenAIResponsesProvider({ apiKey: 'SYNTHETIC_PRIVATE_API_KEY', model: 'synthetic-timing-model', baseUrl: 'https://timing-fixture.invalid/v1', timeoutMs: 1000 });
+  const request = { instructions: 'SYNTHETIC_PRIVATE_PROMPT', input: [], tools: [], context: { type: 'global' as const }, userPrompt: 'SYNTHETIC_PRIVATE_PROMPT', safetyIdentifier: 'synthetic-actor' };
+  try {
+    console.log = (...items: unknown[]) => { captured.push(items.map(String).join(' ')); };
+    globalThis.fetch = async () => new Response(JSON.stringify({ output_text: 'SYNTHETIC_PRIVATE_OUTPUT', output: [], usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 } }), { status: 200 });
+    for (const name of ['business_answer_plan', 'business_answer_entailment', 'SYNTHETIC_PRIVATE_FORMAT']) {
+      await adapter.createTurn({ ...request, outputFormat: { type: 'json_schema', name, strict: true, schema: { type: 'object', properties: {} } } });
+    }
+    globalThis.fetch = async () => { throw Error('SYNTHETIC_PRIVATE_EXCEPTION'); };
+    await assert.rejects(() => adapter.createTurn({ ...request, outputFormat: { type: 'json_schema', name: 'business_answer_entailment', strict: true, schema: {} } }));
+    console.log = () => { throw Error('SYNTHETIC_LOG_SINK_FAILURE'); };
+    globalThis.fetch = async () => new Response(JSON.stringify({ output_text: 'SYNTHETIC_PRIVATE_OUTPUT', usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 } }), { status: 200 });
+    assert.equal((await adapter.createTurn(request)).text, 'SYNTHETIC_PRIVATE_OUTPUT');
+  } finally { globalThis.fetch = originalFetch; console.log = originalLog; }
+  const logs = captured.map(line => JSON.parse(line) as { scope: string; durationMs: number });
+  assert.deepEqual(logs.map(line => line.scope), ['ai-business-answer', 'ai-business-check', 'ai-model-turn', 'ai-business-check']);
+  assert.ok(logs.every(line => Number.isFinite(line.durationMs) && line.durationMs >= 0));
+  assert.doesNotMatch(captured.join('\n'), /SYNTHETIC_PRIVATE|timing-fixture|synthetic-actor|Authorization/);
+});
+
 test('long mail threads are bounded, keep recent evidence, and record truncation', async () => {
   const { AgentAction, AgentRun, Customer } = await import('../src/models');
   const { MailMessage } = await import('../src/models/MailMessage');

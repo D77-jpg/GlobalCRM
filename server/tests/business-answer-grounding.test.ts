@@ -188,7 +188,8 @@ test('query limits, separate records and current-request side effects have disti
   const data = { customer: { id: 'synthetic-only', name: 'Fictional Buyer', company: 'Fictional Orchard' }, items: [{ quotationNo: 'ISOLATED-A', currency: 'EUR', status: 'draft' }, { quotationNo: 'ISOLATED-B', currency: 'USD', status: 'draft' }] };
   const queries = [{ name: 'get_customer_quotations', arguments: { customerId: 'synthetic-only', limit: 2 }, sourceId: 'crm-record:7', snapshot: JSON.stringify(data) }];
   const evidence = businessQueryEvidence(queries);
-  assert.deepEqual(JSON.parse(evidence.find(row => row.sourceId === 'crm-query:7')!.text), { tool: 'get_customer_quotations', arguments: { customerId: 'synthetic-only', limit: 2 }, returnedRecords: 2 });
+  assert.deepEqual(JSON.parse(evidence.find(row => row.sourceId === 'crm-query:7')!.text), { tool: 'get_customer_quotations', arguments: { customerId: 'synthetic-only', limit: 2 },
+    coverage: { records: 'returned_snapshot_only', omittedFields: 'not_returned', nullFields: 'explicit_null_in_snapshot', relatedRecords: 'require_separate_query', completeCustomerHistory: false }, returnedRecords: 2 });
   const first = JSON.parse(evidence.find(row => row.sourceId === 'crm-record:7:1')!.text);
   assert.equal(first.queryId, 'crm-query:7'); assert.equal(first.record.quotationNo, 'ISOLATED-A'); assert.equal(first.record.currency, 'EUR');
   assert.doesNotMatch(evidence.find(row => row.sourceId === 'crm-record:7:1')!.text, /ISOLATED-B/);
