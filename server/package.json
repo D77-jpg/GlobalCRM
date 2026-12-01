@@ -5,6 +5,7 @@
   "description": "GlobalCRM - REST API (Express + MongoDB)",
   "main": "dist/index.js",
   "scripts": {
+    "test:deal-briefing": "node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/deal-briefing.test.ts",
     "dev": "node --watch-path=src --require ./scripts/os-user-info.cjs --import tsx src/index.ts",
     "dev:worker": "node --watch-path=src --require ./scripts/os-user-info.cjs --import tsx src/worker.ts",
     "build": "rimraf dist && tsc -p tsconfig.json",

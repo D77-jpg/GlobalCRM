@@ -14,6 +14,7 @@ import { startKnowledgeDocumentWorker, stopKnowledgeDocumentWorker } from '../se
 import { startKnowledgeIndexWorker, stopKnowledgeIndexWorker } from '../services/knowledge/index.service';
 import { startAgentTaskWorker, stopAgentTaskWorker } from '../services/agent/task.service';
 import { startCustomerMemoryAutomationWorker, stopCustomerMemoryAutomationWorker } from '../services/agent/customer-memory-automation-worker';
+import { startDealBriefingWorker, stopDealBriefingWorker } from '../services/deal-briefing-worker';
 import { startProspectingScheduler, stopProspectingScheduler } from '../services/prospecting/scheduler';
 import { startOutreachAutomationWorker, stopOutreachAutomationWorker } from '../services/outreach-automation.service';
 import { startOutreachFollowUpWorker, stopOutreachFollowUpWorker } from '../services/outreach-followup.service';
@@ -81,6 +82,7 @@ export function startBackgroundJobs(): void {
     startOutreachAutomationWorker();
     startAgentTaskWorker();
     startCustomerMemoryAutomationWorker();
+    startDealBriefingWorker();
     startWebsiteResearchWorker();
     startInquiryAttachmentWorker();
     startWebhookWorker();
@@ -100,6 +102,7 @@ export function stopBackgroundJobs(): void {
   stopOutreachAutomationWorker();
   stopAgentTaskWorker();
   stopCustomerMemoryAutomationWorker();
+  stopDealBriefingWorker();
   stopWebsiteResearchWorker();
   stopInquiryAttachmentWorker();
   stopWebhookWorker();

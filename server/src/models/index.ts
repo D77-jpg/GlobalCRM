@@ -1,4 +1,5 @@
 import './tenant-setup';
+export { DealBriefing, DealBriefingSchedule } from './DealBriefing';
 /**
  * 模型统一出口
  * ------------------------------------------------------------------

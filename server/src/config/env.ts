@@ -134,6 +134,7 @@ export const envSchema = z.object({
   AI_PROVIDER: z.enum(['mock', 'openai']).default('mock'),
   AI_MEMORY_EXTRACTION_ENABLED: booleanish.default(false),
   AI_CONTROLLED_CHAT_ENABLED: booleanish.default(false),
+  DEAL_BRIEFING_ENABLED: booleanish.default(false),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().min(1).default('gpt-5.6-luna'),
   OPENAI_BASE_URL: z.string().url().default('https://api.openai.com/v1'),

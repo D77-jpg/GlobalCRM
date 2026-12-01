@@ -143,6 +143,10 @@ jobs:
         run: |
           npm run test:reply-strategies
           npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/reply-strategies.test.ts
+      - name: Opt-in daily deal briefing authority, schedule, leases and live visibility
+        run: |
+          npm run test:deal-briefing
+          npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/deal-briefing.test.ts
       - name: TypeScript typecheck
         run: npm run typecheck
       - name: Production build（服务端）

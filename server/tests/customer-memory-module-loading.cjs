@@ -4,6 +4,8 @@ const { spawnSync } = require('node:child_process');
 
 const root = path.resolve(__dirname, '..');
 const orders = [
+  ['../deal-briefing-worker', '../deal-briefing.service', 'tool-registry'],
+  ['tool-registry', '../deal-briefing.service', '../deal-briefing-worker'],
   ['customer-memory-source', 'controlled-sales-actions', 'customer-memory-extraction'],
   ['controlled-sales-actions', 'customer-memory-extraction', 'customer-memory-source'],
   ['customer-memory-extraction', 'customer-memory-source', 'controlled-sales-actions'],

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "authentication": "CRM Cookie session + CSRF/Origin + explicit project; no integration service credentials",
+  "routes": {
+    "GET /deal-briefings/schedule": 200,
+    "PUT /deal-briefings/schedule": 200,
+    "GET /deal-briefings": 200,
+    "POST /deal-briefings/{id}/read": 200
+  },
+  "scheduleFields": ["available", "enabled", "localTime", "nextCheckAt", "timeZone", "version", "weekdays"],
+  "feedFields": ["available", "items"],
+  "itemFields": ["asOf", "generatedAt", "id", "intent", "localDay", "readAt", "silence", "timeZone"],
+  "readFields": ["id", "readAt"],
+  "defaults": { "enabled": false, "version": 0, "localTime": null, "timeZone": null, "weekdays": [], "nextCheckAt": null },
+  "maximumItems": 20,
+  "maximumReferencesPerBriefing": 20,
+  "delivery": "personal in-app data only; no outbound channel or business mutation"
+}

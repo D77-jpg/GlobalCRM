@@ -1,4 +1,5 @@
 import oauthRoutes from './oauth.routes';
+import dealBriefingRoutes from './deal-briefing.routes';
 import inquiryRoutes from './integration-inquiry.routes';
 /**
  * API 路由汇总
@@ -153,6 +154,7 @@ router.use('/templates', requireAuth, requireProject, templateRoutes);
 router.use('/scratchpad', requireAuth, requireProject, scratchpadRoutes);
 router.use('/workbench', requireAuth, requireProject, workbenchRoutes);
 router.use('/sales-work', requireAuth, requireProject, salesWorkRoutes);
+router.use('/deal-briefings', requireAuth, requireProject, dealBriefingRoutes);
 router.use('/channels', requireAuth, requireProject, channelsRoutes);
 router.use('/agent', requireAuth, requireProject, agentRoutes);
 router.use('/knowledge-index', requireAuth, requireProject, knowledgeIndexRoutes);
