@@ -4,12 +4,17 @@ import { FOLLOW_UP_RESULT } from '../constants';
 export const SOCIAL_PLATFORMS = ['whatsapp', 'instagram', 'linkedin'] as const;
 export type SocialPlatform = (typeof SOCIAL_PLATFORMS)[number];
 
-export const TRANSLATE_TARGET_LANGS = ['zh', 'en', 'de', 'fr', 'es', 'ja', 'it', 'pt', 'nl', 'sv', 'ar'] as const;
+export const TRANSLATE_TARGET_LANGS = [
+  'zh', 'zh-Hant', 'en', 'es', 'pt', 'fr', 'de', 'it', 'nl', 'ru', 'ar', 'ja', 'ko',
+  'vi', 'th', 'id', 'tr', 'pl', 'uk', 'cs', 'ro', 'hu', 'el', 'sv', 'da', 'fi', 'no',
+  'bg', 'hr', 'sk', 'sl', 'lt', 'he', 'hi', 'bn', 'ta', 'te', 'mr', 'kn',
+] as const;
 export type TranslateTargetLang = (typeof TRANSLATE_TARGET_LANGS)[number];
 
 export const socialTranslateSchema = z
   .object({
-    text: z.string().trim().min(1, '待翻译内容不能为空').max(1500, '单条翻译内容不能超过 1500 字'),
+    text: z.string().trim().min(1, '待翻译内容不能为空').max(2000, '单条翻译内容不能超过 2000 字'),
+    sourceLang: z.enum(TRANSLATE_TARGET_LANGS).optional(),
     targetLang: z.enum(TRANSLATE_TARGET_LANGS).default('zh'),
   })
   .strict();

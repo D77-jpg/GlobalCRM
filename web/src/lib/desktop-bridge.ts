@@ -7,18 +7,30 @@ export interface DesktopViewBounds {
   height: number;
 }
 
+export interface DesktopTranslatorSettings {
+  auto: boolean;
+  scope: 'both' | 'incoming';
+  live: boolean;
+  intercept: boolean;
+  /** 'auto' for automatic per-chat detection, or explicit language code (e.g. 'en', 'es', 'zh'). */
+  manualLang: string;
+}
+
 export interface DesktopActiveChatEvent {
   platform: DesktopSocialPlatform;
   title: string;
   phone: string;
   handle: string;
   lastInboundText?: string;
+  chatLang?: string;
+  chatLangSource?: 'manual' | 'detected' | 'default';
 }
 
 export interface DesktopTranslateRequest {
   reqId: string;
   platform: DesktopSocialPlatform;
   text: string;
+  sourceLang?: string;
   targetLang: string;
 }
 
@@ -32,6 +44,8 @@ export interface GlobalCrmDesktopBridge {
   reloadSocialView: (platform: DesktopSocialPlatform) => Promise<void>;
   openSocialExternal: (platform: DesktopSocialPlatform) => Promise<void>;
   setAutoTranslate: (enabled: boolean) => Promise<void>;
+  setTranslatorSettings?: (settings: Partial<DesktopTranslatorSettings>) => Promise<void>;
+  scanTranslations?: (platform: DesktopSocialPlatform) => Promise<void>;
   injectDraftText: (platform: DesktopSocialPlatform, text: string) => Promise<{ ok: boolean; reason?: string }>;
   sendTranslateResult: (reqId: string, translated: string | null, error?: string) => void;
   onActiveChatChanged: (cb: (event: DesktopActiveChatEvent) => void) => () => void;

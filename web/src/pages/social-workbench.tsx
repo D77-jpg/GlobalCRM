@@ -40,6 +40,7 @@ import {
   getDesktopBridge,
   type DesktopActiveChatEvent,
   type DesktopSocialPlatform,
+  type DesktopTranslatorSettings,
 } from '@/lib/desktop-bridge';
 import { formatShortDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
@@ -97,17 +98,68 @@ const PLATFORMS: {
   { id: 'linkedin', label: 'LinkedIn 客户', url: 'https://www.linkedin.com/messaging/', badge: '官方 LinkedIn' },
 ];
 
+const TRANSLATOR_SETTINGS_KEY = 'globalcrm-wa-tr-v4';
+
 const TARGET_LANGS = [
   { code: 'en', label: '英语' },
-  { code: 'de', label: '德语' },
+  { code: 'es', label: '西班牙语' },
+  { code: 'pt', label: '葡萄牙语' },
   { code: 'fr', label: '法语' },
-  { code: 'es', label: '西语' },
+  { code: 'de', label: '德语' },
+  { code: 'it', label: '意大利语' },
+  { code: 'nl', label: '荷兰语' },
+  { code: 'ru', label: '俄语' },
+  { code: 'ar', label: '阿拉伯语' },
   { code: 'ja', label: '日语' },
+  { code: 'ko', label: '韩语' },
+  { code: 'vi', label: '越南语' },
+  { code: 'th', label: '泰语' },
+  { code: 'id', label: '印尼语' },
+  { code: 'tr', label: '土耳其语' },
+  { code: 'pl', label: '波兰语' },
   { code: 'sv', label: '瑞典语' },
-  { code: 'it', label: '意语' },
-  { code: 'pt', label: '葡语' },
-  { code: 'nl', label: '荷语' },
+  { code: 'uk', label: '乌克兰语' },
+  { code: 'cs', label: '捷克语' },
+  { code: 'ro', label: '罗马尼亚语' },
+  { code: 'hu', label: '匈牙利语' },
+  { code: 'el', label: '希腊语' },
+  { code: 'da', label: '丹麦语' },
+  { code: 'fi', label: '芬兰语' },
+  { code: 'no', label: '挪威语' },
+  { code: 'he', label: '希伯来语' },
+  { code: 'hi', label: '印地语' },
+  { code: 'zh-Hant', label: '繁体中文' },
 ] as const;
+
+const LANG_LABEL_MAP: Record<string, string> = {
+  auto: '自动识别',
+  zh: '中文',
+  ...Object.fromEntries(TARGET_LANGS.map((l) => [l.code, l.label])),
+};
+
+function loadTranslatorSettings(): DesktopTranslatorSettings {
+  const defaults: DesktopTranslatorSettings = {
+    auto: true,
+    scope: 'both',
+    live: true,
+    intercept: true,
+    manualLang: 'auto',
+  };
+  try {
+    const raw = localStorage.getItem(TRANSLATOR_SETTINGS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw) as Partial<DesktopTranslatorSettings>;
+    return {
+      auto: typeof parsed.auto === 'boolean' ? parsed.auto : defaults.auto,
+      scope: parsed.scope === 'incoming' || parsed.scope === 'both' ? parsed.scope : defaults.scope,
+      live: typeof parsed.live === 'boolean' ? parsed.live : defaults.live,
+      intercept: typeof parsed.intercept === 'boolean' ? parsed.intercept : defaults.intercept,
+      manualLang: typeof parsed.manualLang === 'string' ? parsed.manualLang : defaults.manualLang,
+    };
+  } catch {
+    return defaults;
+  }
+}
 
 const FOCUS_TAGS = [
   '支持小单试销',
@@ -166,7 +218,19 @@ export function SocialWorkbenchPage(): React.JSX.Element {
   const [platform, setPlatform] = React.useState<DesktopSocialPlatform>(
     initialPlatform && ['whatsapp', 'instagram', 'linkedin'].includes(initialPlatform) ? initialPlatform : 'whatsapp',
   );
-  const [autoTranslate, setAutoTranslate] = React.useState(true);
+  const [trSettings, setTrSettings] = React.useState<DesktopTranslatorSettings>(() => loadTranslatorSettings());
+  const autoTranslate = trSettings.auto;
+  const updateTrSettings = React.useCallback((patch: Partial<DesktopTranslatorSettings>) => {
+    setTrSettings((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        localStorage.setItem(TRANSLATOR_SETTINGS_KEY, JSON.stringify(next));
+      } catch {
+        // Optional storage
+      }
+      return next;
+    });
+  }, []);
   const [assistantOpen, setAssistantOpen] = React.useState(true);
   const [viewStatus, setViewStatus] = React.useState<'loading' | 'ready' | 'error'>('loading');
 
@@ -347,17 +411,24 @@ export function SocialWorkbenchPage(): React.JSX.Element {
     };
   }, [bridge, isVisible, platform, assistantOpen, containerHeight, pushBounds]);
 
-  // Sync autoTranslate toggle to Electron
+  // Sync v4.0 translator settings to Electron
   React.useEffect(() => {
     if (!bridge) return;
-    void bridge.setAutoTranslate(autoTranslate);
-  }, [bridge, autoTranslate]);
+    if (bridge.setTranslatorSettings) {
+      void bridge.setTranslatorSettings(trSettings);
+    } else {
+      void bridge.setAutoTranslate(trSettings.auto);
+    }
+  }, [bridge, trSettings]);
 
   // Subscribe to active chat events & translation requests from Electron
   React.useEffect(() => {
     if (!bridge) return;
     const offChat = bridge.onActiveChatChanged((event) => {
       setActiveChat(event);
+      if (event.chatLang && TARGET_LANGS.some((l) => l.code === event.chatLang)) {
+        setTargetLang(event.chatLang as (typeof TARGET_LANGS)[number]['code']);
+      }
     });
     const offStatus = bridge.onViewStatusChanged((status) => {
       if (status.platform === platform) setViewStatus(status.state);
@@ -369,7 +440,11 @@ export function SocialWorkbenchPage(): React.JSX.Element {
       }
       void apiPost<{ translated: string; skipped?: boolean }>(
         '/social-workbench/translate',
-        { text: req.text, targetLang: req.targetLang || 'zh' },
+        {
+          text: req.text,
+          ...(req.sourceLang ? { sourceLang: req.sourceLang } : {}),
+          targetLang: req.targetLang || 'zh',
+        },
         { headers: { 'x-project-id': projectId } },
       )
         .then((res) => {
@@ -617,17 +692,17 @@ export function SocialWorkbenchPage(): React.JSX.Element {
           <button
             type="button"
             aria-pressed={autoTranslate}
-            onClick={() => setAutoTranslate((v) => !v)}
+            onClick={() => updateTrSettings({ auto: !autoTranslate })}
             data-testid="social-auto-translate-toggle"
             className={cn(
               'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors',
               autoTranslate
-                ? 'border-sky-500/40 bg-sky-500/10 text-sky-700 dark:text-sky-300'
+                ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
                 : 'border-border bg-card text-muted-foreground hover:text-foreground',
             )}
           >
             <Languages className="h-3.5 w-3.5" aria-hidden />
-            <span>自动翻译：{autoTranslate ? '开' : '关'}</span>
+            <span>翻译助手：{autoTranslate ? '开' : '关'}</span>
           </button>
 
           {bridge ? (
@@ -876,6 +951,96 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                   <p>未自动匹配到档案，可在上方搜索客户并一键关联。</p>
                 </div>
               )}
+
+              {/* WhatsApp Translator v4.0 Controls (Synced Live With Embedded WhatsApp) */}
+              <div className="space-y-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.04] p-3" data-testid="social-translator-v4-panel">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
+                    <Languages className="h-3.5 w-3.5" aria-hidden />
+                    <span>翻译助手 v4.0</span>
+                  </span>
+                  <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-800 dark:text-emerald-300">
+                    {activeChat?.chatLang
+                      ? `${LANG_LABEL_MAP[activeChat.chatLang] || activeChat.chatLang}${activeChat.chatLangSource === 'manual' ? '（手动）' : activeChat.chatLangSource === 'detected' ? '（自动识别）' : '（默认）'}`
+                      : '自动识别语言'}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-1.5">
+                  <select
+                    aria-label="客户语言"
+                    value={trSettings.manualLang}
+                    onChange={(e) => updateTrSettings({ manualLang: e.target.value })}
+                    className="h-7 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-foreground"
+                  >
+                    <option value="auto">客户语言：自动识别</option>
+                    <option value="zh">中文客户（不翻译）</option>
+                    {TARGET_LANGS.map((l) => (
+                      <option key={l.code} value={l.code}>
+                        手动：{l.label}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    aria-label="翻译范围"
+                    value={trSettings.scope}
+                    onChange={(e) => updateTrSettings({ scope: e.target.value === 'incoming' ? 'incoming' : 'both' })}
+                    className="h-7 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-foreground"
+                  >
+                    <option value="both">收发消息都翻译</option>
+                    <option value="incoming">仅翻译客户消息</option>
+                  </select>
+                </div>
+
+                <div className="space-y-1 text-[11px] text-foreground/90">
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={trSettings.auto}
+                      onChange={(e) => updateTrSettings({ auto: e.target.checked })}
+                      className="h-3.5 w-3.5 rounded border-border accent-emerald-600"
+                    />
+                    <span>收到外语消息自动识别语言并译成中文</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={trSettings.live}
+                      onChange={(e) => updateTrSettings({ live: e.target.checked })}
+                      className="h-3.5 w-3.5 rounded border-border accent-emerald-600"
+                    />
+                    <span>在 WhatsApp 输入框打中文，实时出译文预览条</span>
+                  </label>
+                  <label className="flex cursor-pointer items-center gap-1.5">
+                    <input
+                      type="checkbox"
+                      checked={trSettings.intercept}
+                      onChange={(e) => updateTrSettings({ intercept: e.target.checked })}
+                      className="h-3.5 w-3.5 rounded border-border accent-emerald-600"
+                    />
+                    <span>按回车前自动把中文替换为外语（再按回车发送）</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-0.5">
+                  <span className="text-[10.5px] text-muted-foreground">快捷键 Alt+Enter 立即替换</span>
+                  {bridge?.scanTranslations ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        void bridge.scanTranslations?.(platform);
+                        toast.success('已触发翻译当前可见消息');
+                      }}
+                      className="h-6 border-emerald-500/40 bg-card px-2 text-[11px] text-emerald-800 hover:bg-emerald-500/10 dark:text-emerald-300"
+                    >
+                      立即翻译当前消息
+                    </Button>
+                  ) : null}
+                </div>
+              </div>
 
               {/* Bilingual Outbound Translator + Direct Fill */}
               <div className="space-y-2 rounded-xl border border-border bg-surface/35 p-3">

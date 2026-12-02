@@ -18,17 +18,45 @@ import type {
 } from '../validators/social-workbench.validator';
 
 const TARGET_LANG_LABEL: Record<TranslateTargetLang, string> = {
-  zh: '简体中文',
+  zh: '自然流畅的简体中文',
+  'zh-Hant': '自然流畅的繁体中文',
   en: '自然地道的外贸商务英语',
-  de: '自然礼貌的商务德语',
-  fr: '自然礼貌的商务法语',
   es: '自然礼貌的商务西班牙语',
-  ja: '自然礼貌的商务日语',
-  it: '自然礼貌的商务意大利语',
   pt: '自然礼貌的商务葡萄牙语',
+  fr: '自然礼貌的商务法语',
+  de: '自然礼貌的商务德语',
+  it: '自然礼貌的商务意大利语',
   nl: '自然礼貌的商务荷兰语',
-  sv: '自然礼貌的商务瑞典语',
+  ru: '自然礼貌的商务俄语',
   ar: '自然礼貌的商务阿拉伯语',
+  ja: '自然礼貌的商务日语',
+  ko: '自然礼貌的商务韩语',
+  vi: '自然礼貌的商务越南语',
+  th: '自然礼貌的商务泰语',
+  id: '自然礼貌的商务印尼语',
+  tr: '自然礼貌的商务土耳其语',
+  pl: '自然礼貌的商务波兰语',
+  uk: '自然礼貌的商务乌克兰语',
+  cs: '自然礼貌的商务捷克语',
+  ro: '自然礼貌的商务罗马尼亚语',
+  hu: '自然礼貌的商务匈牙利语',
+  el: '自然礼貌的商务希腊语',
+  sv: '自然礼貌的商务瑞典语',
+  da: '自然礼貌的商务丹麦语',
+  fi: '自然礼貌的商务芬兰语',
+  no: '自然礼貌的商务挪威语',
+  bg: '自然礼貌的商务保加利亚语',
+  hr: '自然礼貌的商务克罗地亚语',
+  sk: '自然礼貌的商务斯洛伐克语',
+  sl: '自然礼貌的商务斯洛文尼亚语',
+  lt: '自然礼貌的商务立陶宛语',
+  he: '自然礼貌的商务希伯来语',
+  hi: '自然礼貌的商务印地语',
+  bn: '自然礼貌的商务孟加拉语',
+  ta: '自然礼貌的商务泰米尔语',
+  te: '自然礼貌的商务泰卢固语',
+  mr: '自然礼貌的商务马拉地语',
+  kn: '自然礼貌的商务卡纳达语',
 };
 
 const CURATED_FOCUS_TAGS = new Set([
@@ -93,6 +121,14 @@ function extractTranslatedText(raw: string): string {
   return cleaned.replace(/^["“]|["”]$/g, '').trim();
 }
 
+function isBadTranslation(source: string, output: string): boolean {
+  if (!output.trim()) return true;
+  const compact = output.replace(/\s+/g, '');
+  if (/(.)\1{11,}/u.test(compact)) return true;
+  if (/([^\s]{2,24})\1{5,}/u.test(compact)) return true;
+  return output.length > Math.max(600, source.length * 8);
+}
+
 export async function translateSocialMessage(input: SocialTranslateInput): Promise<{
   translated: string;
   targetLang: TranslateTargetLang;
@@ -101,22 +137,27 @@ export async function translateSocialMessage(input: SocialTranslateInput): Promi
 }> {
   const text = input.text.trim();
   const targetLang = input.targetLang;
+  const sourceLang = input.sourceLang;
 
   // Skip redundant API calls for numbers/emojis or already-Chinese bubbles when translating to zh
   if (targetLang === 'zh' && isPredominantlyChinese(text)) {
     return { translated: text, targetLang, cached: true, skipped: true };
   }
+  if (sourceLang && sourceLang === targetLang) {
+    return { translated: text, targetLang, cached: true, skipped: true };
+  }
 
   const key = createHash('sha256')
-    .update(JSON.stringify({ provider: env.TRANSLATE_PROVIDER, model: env.TRANSLATE_MODEL, targetLang, text }))
+    .update(JSON.stringify({ provider: env.TRANSLATE_PROVIDER, model: env.TRANSLATE_MODEL, sourceLang: sourceLang ?? '', targetLang, text }))
     .digest('hex');
 
   const hit = getCachedTranslation(key);
   if (hit) return { translated: hit, targetLang, cached: true };
 
+  const srcHint = sourceLang ? `原文语言为${TARGET_LANG_LABEL[sourceLang]}，` : '';
   const instructions = [
-    `你是外贸即时聊天（WhatsApp / Instagram / LinkedIn）翻译助手。把用户输入翻译成${TARGET_LANG_LABEL[targetLang]}。`,
-    '口吻自然简短，像真人外贸业务聊天，保留人名、公司名、型号、数字、货币、网址和专有名词。',
+    `你是外贸即时聊天（WhatsApp / Instagram / LinkedIn）翻译助手。${srcHint}把用户输入翻译成${TARGET_LANG_LABEL[targetLang]}。`,
+    '口吻自然简短，像真人外贸业务聊天，保留人名、公司名、型号、数字、货币、FOB/DDP/MOQ 等外贸条款与网址。',
     '只返回 JSON：{"translated":"译文"}，不要添加解释或多余前缀。',
   ].join('\n');
 
@@ -183,8 +224,8 @@ export async function translateSocialMessage(input: SocialTranslateInput): Promi
     translated = extractTranslatedText(turn.text);
   }
 
-  if (!translated) {
-    throw new ApiError(502, '翻译结果为空，请稍后重试', 'INTERNAL_ERROR');
+  if (!translated || isBadTranslation(text, translated)) {
+    throw new ApiError(502, '翻译结果异常，请稍后重试', 'INTERNAL_ERROR');
   }
 
   setCachedTranslation(key, translated);

@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 const bridge = Object.freeze({
   isDesktop: true,
-  version: '1.0.0',
+  version: '2.0.0',
   platformOs: process.platform,
 
   mountSocialView(platform, bounds) {
@@ -23,6 +23,12 @@ const bridge = Object.freeze({
   },
   setAutoTranslate(enabled) {
     return ipcRenderer.invoke('social:set-translate', { enabled: Boolean(enabled) });
+  },
+  setTranslatorSettings(settings) {
+    return ipcRenderer.invoke('social:set-translator-settings', settings || {});
+  },
+  scanTranslations(platform) {
+    return ipcRenderer.invoke('social:scan-translations', { platform });
   },
   injectDraftText(platform, text) {
     return ipcRenderer.invoke('social:inject-text', { platform, text: String(text ?? '') });

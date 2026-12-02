@@ -74,7 +74,13 @@ function isSafeHttpUrl(raw) {
 let mainWindow = null;
 const socialViews = new Map();
 let activeSocialPlatform = null;
-let autoTranslateEnabled = true;
+let translatorSettings = {
+  auto: true,
+  scope: 'both',
+  live: true,
+  intercept: true,
+  manualLang: 'auto',
+};
 
 const pendingTranslates = new Map();
 const pendingInjects = new Map();
@@ -111,7 +117,7 @@ function ensureSocialView(platform) {
   });
 
   wc.on('did-finish-load', () => {
-    wc.send('social:set-translate', { enabled: autoTranslateEnabled });
+    wc.send('social:translator-settings', translatorSettings);
     mainWindow?.webContents.send('social:view-status', { platform, state: 'ready' });
   });
 
@@ -180,7 +186,7 @@ function mountSocialView(platform, bounds) {
   }
   view.setBounds(clampBoundsToWindow(bounds));
   activeSocialPlatform = platform;
-  view.webContents.send('social:set-translate', { enabled: autoTranslateEnabled });
+  view.webContents.send('social:translator-settings', translatorSettings);
   if (!view.webContents.isLoading()) {
     mainWindow.webContents.send('social:view-status', { platform, state: 'ready' });
   }
@@ -339,10 +345,30 @@ ipcMain.handle('social:open-external', (_event, { platform }) => {
 });
 
 ipcMain.handle('social:set-translate', (_event, { enabled }) => {
-  autoTranslateEnabled = Boolean(enabled);
+  translatorSettings = { ...translatorSettings, auto: Boolean(enabled) };
   for (const view of socialViews.values()) {
-    view.webContents.send('social:set-translate', { enabled: autoTranslateEnabled });
+    view.webContents.send('social:translator-settings', translatorSettings);
   }
+});
+
+ipcMain.handle('social:set-translator-settings', (_event, patch) => {
+  if (patch && typeof patch === 'object') {
+    translatorSettings = {
+      auto: typeof patch.auto === 'boolean' ? patch.auto : translatorSettings.auto,
+      scope: patch.scope === 'incoming' || patch.scope === 'both' ? patch.scope : translatorSettings.scope,
+      live: typeof patch.live === 'boolean' ? patch.live : translatorSettings.live,
+      intercept: typeof patch.intercept === 'boolean' ? patch.intercept : translatorSettings.intercept,
+      manualLang: typeof patch.manualLang === 'string' && patch.manualLang ? patch.manualLang : translatorSettings.manualLang,
+    };
+  }
+  for (const view of socialViews.values()) {
+    view.webContents.send('social:translator-settings', translatorSettings);
+  }
+});
+
+ipcMain.handle('social:scan-translations', (_event, { platform }) => {
+  const view = socialViews.get(platform);
+  if (view) view.webContents.send('social:scan-now');
 });
 
 ipcMain.handle('social:inject-text', (_event, { platform, text }) => {
@@ -378,7 +404,7 @@ ipcMain.on('social:chat-changed', (_event, payload) => {
   mainWindow?.webContents.send('social:chat-changed', payload);
 });
 
-ipcMain.handle('social:translate-req', (_event, { platform, text, targetLang }) => {
+ipcMain.handle('social:translate-req', (_event, { platform, text, sourceLang, targetLang }) => {
   if (!mainWindow || mainWindow.isDestroyed()) {
     return { translated: null };
   }
@@ -395,7 +421,8 @@ ipcMain.handle('social:translate-req', (_event, { platform, text, targetLang }) 
     mainWindow.webContents.send('social:translate-req', {
       reqId,
       platform,
-      text: String(text ?? '').slice(0, 1500),
+      text: String(text ?? '').slice(0, 2000),
+      ...(sourceLang ? { sourceLang: String(sourceLang) } : {}),
       targetLang: targetLang || 'zh',
     });
   });
