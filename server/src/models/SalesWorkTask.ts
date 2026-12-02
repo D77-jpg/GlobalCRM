@@ -10,7 +10,7 @@ export interface SalesWorkEvent {
 }
 export interface ISalesWorkTask {
   organizationId?: Types.ObjectId; projectId: Types.ObjectId; customerId: Types.ObjectId; assignedTo: Types.ObjectId;
-  sourceKey: string; sourceKind: 'automation' | 'next_step'; campaignId?: Types.ObjectId; sourceTaskId?: Types.ObjectId;
+  sourceKey: string; sourceKind: 'automation' | 'next_step' | 'precision'; campaignId?: Types.ObjectId; sourceTaskId?: Types.ObjectId;
   title: string; reason: string; originDay: string; plannedDay: string; timezone: string;
   status: SalesWorkStatus; version: number; checks: SalesWorkCheck[]; note: string; nextAction: string;
   nextDay?: string; analysisId?: Types.ObjectId; completedDay?: string; completedAt?: Date;
@@ -19,7 +19,7 @@ export interface ISalesWorkTask {
 const schema = new Schema<ISalesWorkTask>({
   projectId: {type: Schema.Types.ObjectId, required: true}, customerId: {type: Schema.Types.ObjectId, required: true},
   assignedTo: {type: Schema.Types.ObjectId, required: true}, sourceKey: {type: String, required: true, maxlength: 180},
-  sourceKind: {type: String, enum: ['automation','next_step'], required: true}, campaignId: Schema.Types.ObjectId, sourceTaskId: Schema.Types.ObjectId,
+  sourceKind: {type: String, enum: ['automation','next_step','precision'], required: true}, campaignId: Schema.Types.ObjectId, sourceTaskId: Schema.Types.ObjectId,
   title: {type: String, required: true, maxlength: 300}, reason: {type: String, required: true, maxlength: 1000},
   originDay: {type: String, required: true}, plannedDay: {type: String, required: true}, timezone: {type: String, required: true},
   status: {type: String, enum: ['pending','in_progress','completed'], default: 'pending'}, version: {type: Number, default: 0},

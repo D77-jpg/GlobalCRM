@@ -1,16 +1,100 @@
-export type SalesWorkCheck = 'profile'|'signals'|'fit'|'approach';
-export type SalesWorkStatus = 'pending'|'in_progress'|'completed';
+export type SalesWorkCheck = 'profile' | 'signals' | 'fit' | 'approach';
+export type SalesWorkStatus = 'pending' | 'in_progress' | 'completed';
+
 export interface SalesWorkTask {
-  id:string;customerId:string;assignedTo:string;sourceKind:'automation'|'next_step';title:string;reason:string;
-  originDay:string;plannedDay:string;timezone:string;status:SalesWorkStatus;version:number;checks:SalesWorkCheck[];note:string;nextAction:string;
-  nextDay:string|null;analysisId:string|null;completedAt:string|null;createdAt:string;updatedAt:string;reviewRequired?:boolean;
-  history?:{at:string;by:string;action:'arranged'|'start'|'save'|'complete'|'defer';day:string;note:string;checks:SalesWorkCheck[];nextAction:string;nextDay:string|null}[];
+  id: string;
+  customerId: string;
+  assignedTo: string;
+  sourceKind: 'automation' | 'next_step' | 'precision';
+  title: string;
+  reason: string;
+  originDay: string;
+  plannedDay: string;
+  timezone: string;
+  status: SalesWorkStatus;
+  version: number;
+  checks: SalesWorkCheck[];
+  note: string;
+  nextAction: string;
+  nextDay: string | null;
+  analysisId: string | null;
+  completedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  reviewRequired?: boolean;
+  history?: {
+    at: string;
+    by: string;
+    action: 'arranged' | 'start' | 'save' | 'complete' | 'defer';
+    day: string;
+    note: string;
+    checks: SalesWorkCheck[];
+    nextAction: string;
+    nextDay: string | null;
+  }[];
 }
+
+export interface SalesWorkListCustomer {
+  name: string;
+  company: string;
+  country?: string;
+  industry?: string;
+  grade?: string;
+  status?: string;
+  hasEmail?: boolean;
+  timezone?: string;
+}
+
 export interface SalesWorkList {
-  day:string;timezone:string;target:number|null;items:(SalesWorkTask&{customer:{name:string;company:string}})[];
-  total:number;page:number;limit:number;stats:{total:number;pending:number;inProgress:number;completed:number;overdue:number};
+  day: string;
+  timezone: string;
+  target: number | null;
+  items: (SalesWorkTask & { customer: SalesWorkListCustomer })[];
+  total: number;
+  page: number;
+  limit: number;
+  stats: { total: number; pending: number; inProgress: number; completed: number; overdue: number };
 }
+
+export interface SalesWorkAnalysisSnapshot {
+  id: string;
+  createdAt?: string;
+  outreachStep?: number | null;
+  facts: { text: string }[];
+  gaps: { text: string }[];
+  recommendations: { text: string }[];
+  emailDraft?: { subject: string; bodyText: string } | null;
+}
+
 export interface SalesWorkDetail {
-  task:SalesWorkTask;customer:{id:string;name:string;company:string;website:string;industry:string;country:string;interestedProducts:string;lastContactAt:string|null;status:string};
-  automation:{id:string;status:string;at:string;step:number|null;channel:'mock'|'smtp'}[];
+  task: SalesWorkTask;
+  customer: {
+    id: string;
+    name: string;
+    company: string;
+    email?: string;
+    phone?: string;
+    title?: string;
+    website: string;
+    industry: string;
+    country: string;
+    timezone?: string;
+    grade?: string;
+    whatsapp?: string;
+    linkedin?: string;
+    interestedProducts: string;
+    expectedQuantity?: string;
+    targetPrice?: string;
+    moq?: string;
+    requirementNotes?: string;
+    notes?: string;
+    alternateContacts?: { name: string; email: string; title: string; roleCategory: string }[];
+    lastContactAt: string | null;
+    status: string;
+    quotations?: { id: string; quotationNo: string; status: string; totalAmount: number; currency: string; createdAt: string }[];
+    recentLetters?: { id: string; subject: string; status: string; at: string; step: number | null; channel: 'mock' | 'smtp'; isAutomation: boolean }[];
+    recentFollowUps?: { id: string; method: string; result: string; content: string; followUpAt: string; nextFollowUpAt: string | null }[];
+    latestAnalysis?: SalesWorkAnalysisSnapshot | null;
+  };
+  automation: { id: string; status: string; at: string; step: number | null; channel: 'mock' | 'smtp' }[];
 }

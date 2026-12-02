@@ -56,13 +56,19 @@ test('next-batch approved UI wiring preserves similar deals option A, memory rev
   assert.ok(agentPanel.includes('onNavigateInternal='), 'AgentPanel routes internal business citations into top workspace tabs');
 });
 
-test('home dashboard option 1 mounts anchored Trade OS shell, shared AI rail and unified split workbench', () => {
+test('home dashboard option 1 mounts anchored Trade OS shell, shared AI rail and C1 15-card precision battle deck', () => {
   const dailyWork = fs.readFileSync(path.join(webRoot, 'src/pages/daily-work.tsx'), 'utf8');
   assert.ok(dailyWork.includes('<HomeViewSwitcher active="daily"'), 'daily-work mounts anchored HomeViewSwitcher');
   assert.ok(dailyWork.includes('className="dashboard-telemetry"'), 'daily-work uses unified Trade OS hairline telemetry ribbon');
-  assert.ok(dailyWork.includes('data-testid="daily-split-workbench"'), 'daily-work uses single unified master-detail panel');
+  assert.ok(dailyWork.includes('data-testid="daily-battle-deck"'), 'daily-work mounts C1 15-card precision battle deck');
+  assert.ok(dailyWork.includes('data-testid="daily-slot-rail"'), 'daily-work mounts 1-15 interactive sprint slot rail');
+  assert.ok(dailyWork.includes('<SendLetterDialog'), 'daily-work mounts direct SendLetterDialog for precision outreach');
   assert.ok(dailyWork.includes('<EmbeddedAiDock'), 'daily-work shares anchored EmbeddedAiDock right rail');
   assert.ok(!dailyWork.includes('xl:h-[calc(100dvh-23rem)]'), 'daily-work removed forced blank-void height clamp');
+
+  const battleCard = fs.readFileSync(path.join(webRoot, 'src/components/dashboard/daily-battle-card.tsx'), 'utf8');
+  assert.ok(battleCard.includes('battle-card-complete-next'), 'DailyBattleCard provides complete-and-next flow');
+  assert.ok(battleCard.includes('battle-card-draft-email'), 'DailyBattleCard provides direct email drafting');
 
   const dashboard = fs.readFileSync(path.join(webRoot, 'src/pages/dashboard.tsx'), 'utf8');
   assert.ok(dashboard.includes('<HomeViewSwitcher'), 'overview dashboard mounts symmetric HomeViewSwitcher for user role');

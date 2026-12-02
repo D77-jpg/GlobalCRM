@@ -136,3 +136,44 @@ test('simultaneous retries of one completion create exactly one next task and re
   assert.equal(await f.asA(()=>Work.countDocuments({sourceTaskId:task.id})),1);
   assert.equal((await ok('GET','/'+task.id)).task.history.filter((h:any)=>h.action==='complete').length,1);
 });
+
+test('rule 1 precision backfill tops up daily roster to 15 owned high-potential cards and returns rich buyer dossier',async()=>{
+  await f.asA(()=>f.m.Customer.create(Array.from({length:18},(_,i)=>({
+    projectId:f.project._id,
+    ownerId:bob._id,
+    name:`Fictional bob buyer ${i}`,
+    company:`Fictional Bob Co ${i}`,
+    email:i<10?`buyer${i}@fictional-bob.example`:undefined,
+    grade:i<4?'A':i<10?'B':'C',
+    country:i%2===0?'Sweden':'Germany',
+    timezone:i%2===0?'Europe/Stockholm':'Europe/Berlin',
+    industry:'Eco Packaging',
+    interestedProducts:'Organic cotton tote bags',
+    expectedQuantity:'3,000 pcs',
+    moq:'1,000 pcs',
+    targetPrice:'USD 1.80 FOB',
+    source:'manual',
+    status:i===17?'lost':'pending',
+  }))));
+  const prepRuns=await Promise.all(Array.from({length:3},()=>ok('POST','/prepare',{},bob)));
+  assert.equal(prepRuns.reduce((n,r)=>n+r.prepared,0),15);
+  const bobList=await ok('GET','?view=today',undefined,bob);
+  assert.equal(bobList.total,15);
+  assert.equal(bobList.target,15);
+  assert.equal(bobList.items.filter((t:any)=>t.sourceKind==='precision').length,15);
+  assert.equal(bobList.items.every((t:any)=>t.customer.status!=='lost'),true);
+  // First 4 should be high-priority A-grade customers with emails
+  assert.equal(bobList.items[0].customer.grade,'A');
+  assert.equal(bobList.items[0].customer.hasEmail,true);
+  // Rich buyer dossier preserves frozen top-level keys while exposing real commercial intel
+  const detail=await ok('GET','/'+bobList.items[0].id,undefined,bob);
+  const snapshot=JSON.parse(readFileSync(new URL('./snapshots/sales-work-v1.json',import.meta.url),'utf8'));
+  assert.deepEqual(Object.keys(detail).sort(),snapshot.detail);
+  assert.equal(detail.customer.grade,'A');
+  assert.equal(detail.customer.expectedQuantity,'3,000 pcs');
+  assert.equal(detail.customer.moq,'1,000 pcs');
+  assert.equal(detail.customer.timezone,'Europe/Stockholm');
+  assert.ok(Array.isArray(detail.customer.quotations));
+  assert.ok(Array.isArray(detail.customer.recentLetters));
+  assert.ok(Array.isArray(detail.customer.recentFollowUps));
+});
