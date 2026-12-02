@@ -141,6 +141,23 @@ function hideAllSocialViews() {
   activeSocialPlatform = null;
 }
 
+function clampBoundsToWindow(bounds) {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return {
+      x: Math.max(0, Math.round(bounds.x)),
+      y: Math.max(0, Math.round(bounds.y)),
+      width: Math.max(100, Math.round(bounds.width)),
+      height: Math.max(100, Math.round(bounds.height)),
+    };
+  }
+  const [contentW, contentH] = mainWindow.getContentSize();
+  const x = Math.max(0, Math.min(contentW - 100, Math.round(bounds.x)));
+  const y = Math.max(0, Math.min(contentH - 100, Math.round(bounds.y)));
+  const width = Math.max(100, Math.min(contentW - x, Math.round(bounds.width)));
+  const height = Math.max(100, Math.min(contentH - y, Math.round(bounds.height)));
+  return { x, y, width, height };
+}
+
 function mountSocialView(platform, bounds) {
   if (!mainWindow || mainWindow.isDestroyed()) return;
   const view = ensureSocialView(platform);
@@ -161,14 +178,12 @@ function mountSocialView(platform, bounds) {
   } catch {
     // Already attached
   }
-  view.setBounds({
-    x: Math.max(0, Math.round(bounds.x)),
-    y: Math.max(0, Math.round(bounds.y)),
-    width: Math.max(100, Math.round(bounds.width)),
-    height: Math.max(100, Math.round(bounds.height)),
-  });
+  view.setBounds(clampBoundsToWindow(bounds));
   activeSocialPlatform = platform;
   view.webContents.send('social:set-translate', { enabled: autoTranslateEnabled });
+  if (!view.webContents.isLoading()) {
+    mainWindow.webContents.send('social:view-status', { platform, state: 'ready' });
+  }
 }
 
 function buildAppMenu(crmUrl) {
@@ -298,12 +313,7 @@ ipcMain.handle('social:bounds', (_event, { bounds }) => {
   if (!activeSocialPlatform) return;
   const view = socialViews.get(activeSocialPlatform);
   if (!view || !bounds) return;
-  view.setBounds({
-    x: Math.max(0, Math.round(bounds.x)),
-    y: Math.max(0, Math.round(bounds.y)),
-    width: Math.max(100, Math.round(bounds.width)),
-    height: Math.max(100, Math.round(bounds.height)),
-  });
+  view.setBounds(clampBoundsToWindow(bounds));
 });
 
 ipcMain.handle('social:hide', () => {

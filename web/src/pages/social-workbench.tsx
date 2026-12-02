@@ -193,68 +193,117 @@ export function SocialWorkbenchPage(): React.JSX.Element {
   const [selectedTags, setSelectedTags] = React.useState<string[]>([]);
   const [syncingFollowUp, setSyncingFollowUp] = React.useState(false);
 
+  const containerRef = React.useRef<HTMLDivElement>(null);
   const viewportRef = React.useRef<HTMLDivElement>(null);
+  const [containerHeight, setContainerHeight] = React.useState<number | null>(null);
+  const viewHiddenByOverlayRef = React.useRef(false);
+  const mountedOnceRef = React.useRef(false);
   const headers = React.useMemo(() => (projectId ? { 'x-project-id': projectId } : undefined), [projectId]);
   const isVisible = workspace ? workspace.visible : true;
 
-  // Sync Electron WebContentsView bounds with the center viewport slot
-  const pushBounds = React.useCallback(async (mountPlatform?: DesktopSocialPlatform) => {
-    if (!bridge || !isVisible) return;
-    const el = viewportRef.current;
+  // Measure exact available viewport height so there is ZERO outer scroll and bottom is never clipped
+  const measureContainerHeight = React.useCallback(() => {
+    const el = containerRef.current;
     if (!el) return;
-    // If a Radix dialog or popover menu is currently open on top, temporarily hide native view so it never overlaps menus
-    const hasOverlay = Boolean(
-      document.querySelector('[role="dialog"], [data-radix-popper-content-wrapper], [data-radix-menu-content]'),
+    const top = el.getBoundingClientRect().top;
+    const available = Math.max(460, Math.floor(window.innerHeight - top - 14));
+    setContainerHeight(available);
+  }, []);
+
+  React.useLayoutEffect(() => {
+    measureContainerHeight();
+    window.addEventListener('resize', measureContainerHeight);
+    return () => window.removeEventListener('resize', measureContainerHeight);
+  }, [measureContainerHeight, isVisible]);
+
+  // Only yield native Chromium view for real blocking modals or open dropdown menus — NEVER hover tooltips!
+  const hasBlockingOverlay = React.useCallback((): boolean => {
+    return Boolean(
+      document.querySelector(
+        '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [data-radix-menu-content][data-state="open"]',
+      ),
     );
-    if (hasOverlay) {
-      await bridge.hideSocialView();
-      return;
-    }
-    const rect = el.getBoundingClientRect();
-    if (rect.width < 80 || rect.height < 80) {
-      await bridge.hideSocialView();
-      return;
-    }
-    const bounds = {
-      x: Math.round(rect.left),
-      y: Math.round(rect.top),
-      width: Math.round(rect.width),
-      height: Math.round(rect.height),
-    };
-    if (mountPlatform) {
-      await bridge.mountSocialView(mountPlatform, bounds);
-    } else {
-      await bridge.updateSocialBounds(bounds);
-    }
-  }, [bridge, isVisible]);
+  }, []);
+
+  // Sync Electron WebContentsView bounds with the center viewport slot, clamped strictly inside window
+  const pushBounds = React.useCallback(
+    async (forceMountPlatform?: DesktopSocialPlatform) => {
+      if (!bridge || !isVisible) return;
+      const el = viewportRef.current;
+      if (!el) return;
+
+      if (hasBlockingOverlay()) {
+        if (!viewHiddenByOverlayRef.current) {
+          viewHiddenByOverlayRef.current = true;
+          await bridge.hideSocialView();
+        }
+        return;
+      }
+
+      const rect = el.getBoundingClientRect();
+      const left = Math.max(0, Math.round(rect.left));
+      const top = Math.max(0, Math.round(rect.top));
+      const right = Math.min(window.innerWidth, Math.round(rect.right));
+      const bottom = Math.min(window.innerHeight, Math.round(rect.bottom));
+      const width = right - left;
+      const height = bottom - top;
+
+      if (width < 80 || height < 80) {
+        await bridge.hideSocialView();
+        return;
+      }
+
+      const bounds = { x: left, y: top, width, height };
+      const needMount = Boolean(forceMountPlatform) || viewHiddenByOverlayRef.current || !mountedOnceRef.current;
+      viewHiddenByOverlayRef.current = false;
+      mountedOnceRef.current = true;
+
+      if (needMount) {
+        await bridge.mountSocialView(forceMountPlatform ?? platform, bounds);
+      } else {
+        await bridge.updateSocialBounds(bounds);
+      }
+    },
+    [bridge, isVisible, hasBlockingOverlay, platform],
+  );
 
   React.useEffect(() => {
     if (!bridge) return;
     if (!isVisible) {
+      mountedOnceRef.current = false;
       void bridge.hideSocialView();
       return;
     }
-    setViewStatus('loading');
-    void pushBounds(platform);
+    measureContainerHeight();
+    const raf = requestAnimationFrame(() => {
+      void pushBounds(platform);
+    });
 
     const el = viewportRef.current;
     const ro = el ? new ResizeObserver(() => void pushBounds()) : null;
     if (el && ro) ro.observe(el);
 
-    const onResize = () => void pushBounds();
-    window.addEventListener('resize', onResize);
+    const onResizeOrScroll = () => {
+      measureContainerHeight();
+      void pushBounds();
+    };
+    window.addEventListener('resize', onResizeOrScroll);
+    window.addEventListener('scroll', onResizeOrScroll, true);
 
-    // Watch body for Radix portals (dropdowns/modals) so native WebContentsView yields cleanly
+    // Watch body for Radix modals/menus so native WebContentsView hides while menu is open and re-mounts cleanly when closed
     const mo = new MutationObserver(() => void pushBounds());
-    mo.observe(document.body, { childList: true });
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-state'] });
 
     return () => {
+      cancelAnimationFrame(raf);
       ro?.disconnect();
       mo.disconnect();
-      window.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', onResizeOrScroll);
+      window.removeEventListener('scroll', onResizeOrScroll, true);
+      mountedOnceRef.current = false;
       void bridge.hideSocialView();
     };
-  }, [bridge, isVisible, platform, assistantOpen, pushBounds]);
+  }, [bridge, isVisible, platform, assistantOpen, pushBounds, measureContainerHeight]);
 
   // Sync autoTranslate toggle to Electron
   React.useEffect(() => {
@@ -478,7 +527,12 @@ export function SocialWorkbenchPage(): React.JSX.Element {
   const currentContactValue = activeChat?.phone || activeChat?.handle || '';
 
   return (
-    <div className="flex h-[calc(100vh-5.75rem)] min-h-[560px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm" data-testid="social-workbench-page">
+    <div
+      ref={containerRef}
+      style={containerHeight ? { height: `${containerHeight}px` } : undefined}
+      className="flex h-[calc(100vh-8.25rem)] min-h-[460px] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-sm"
+      data-testid="social-workbench-page"
+    >
       {/* Top Compact Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface/60 px-3 py-2">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -576,10 +630,21 @@ export function SocialWorkbenchPage(): React.JSX.Element {
           className="relative flex min-w-0 flex-1 flex-col items-center justify-center bg-surface/35"
         >
           {isDesktop ? (
-            <div className="flex flex-col items-center gap-2 text-center text-xs text-muted-foreground">
-              <Loader2 className="h-5 w-5 animate-spin text-muted-foreground/70" aria-hidden />
-              <p>正在连接 {currentPlatformMeta.label}（本地独立隔离会话）…</p>
-              <p className="text-[11px] opacity-80">首次使用请使用手机扫码登录，登录态将自动安全保存在本机</p>
+            <div className="flex flex-col items-center gap-2.5 text-center text-xs text-muted-foreground">
+              {viewStatus === 'ready' ? (
+                <>
+                  <p>{currentPlatformMeta.label} 会话已在后台保持登录</p>
+                  <Button type="button" variant="outline" size="sm" onClick={() => void pushBounds(platform)}>
+                    立即显示窗口
+                  </Button>
+                </>
+              ) : (
+                <>
+                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground/70" aria-hidden />
+                  <p>正在连接 {currentPlatformMeta.label}（本地独立隔离会话）…</p>
+                  <p className="text-[11px] opacity-80">首次使用请使用手机扫码登录，登录态将自动安全保存在本机</p>
+                </>
+              )}
             </div>
           ) : (
             <div className="mx-auto max-w-md space-y-4 rounded-2xl border border-border bg-card p-6 text-center shadow-sm">
