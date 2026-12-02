@@ -184,7 +184,7 @@ export async function generateInboundReplyStrategies(kind: InboundSpecificationK
         generationUncertain = true;
         const turn = await provider!.createTurn({ instructions: prompt, input: [{ role: 'user', content: serialized }],
           context: { type: 'customer', resourceId: current.customer.id }, tools: [], userPrompt: '准备供业务员选择的三种业务回复，不执行或发送',
-          safetyIdentifier: agentSafetyIdentifier(current.actor), reasoningEffort: 'low', stream: { signal },
+          safetyIdentifier: agentSafetyIdentifier(current.actor), stream: { signal },
           outputFormat: { type: 'json_schema', name, strict: true, schema: z.toJSONSchema(schema, { target: 'draft-7' }) } });
         generationUncertain = false;
         addUsage(turn.usage);
