@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
+  Ban,
   BarChart3,
   Bot,
   Box,
@@ -25,10 +26,12 @@ import {
   PlayCircle,
   ReceiptText,
   Search,
+  ShieldCheck,
   Sparkles,
   Tag,
   Target,
   UserCheck,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
@@ -212,20 +215,151 @@ function nextMonday(baseDay: string): string {
   return new Date(baseMs + delta * 86_400_000).toISOString().slice(0, 10);
 }
 
+const FOCUS_TAG_OPTIONS = [
+  '支持小单试销',
+  '环保与品质认证',
+  '快速打样',
+  '定制印字与工艺',
+  '稳定交期',
+  '价格敏感/阶梯价',
+] as const;
+
+type ScriptRole = 'buyer' | 'boss';
+type ScriptLang = 'en' | 'local';
+
+interface LocalLangInfo {
+  code: 'de' | 'fr' | 'es' | 'jp' | 'it' | 'pt' | 'nl' | 'sv' | 'ar';
+  label: string;
+}
+
+function detectLocalLanguage(country?: string): LocalLangInfo | null {
+  const code = countryInfo(country)?.code?.toUpperCase();
+  if (!code) return null;
+  if (['DE', 'AT', 'CH'].includes(code)) return { code: 'de', label: '德语' };
+  if (['FR', 'BE'].includes(code)) return { code: 'fr', label: '法语' };
+  if (['ES', 'MX', 'CL', 'CO', 'AR', 'PE'].includes(code)) return { code: 'es', label: '西语' };
+  if (code === 'JP') return { code: 'jp', label: '日语' };
+  if (code === 'IT') return { code: 'it', label: '意语' };
+  if (['BR', 'PT'].includes(code)) return { code: 'pt', label: '葡语' };
+  if (code === 'NL') return { code: 'nl', label: '荷语' };
+  if (code === 'SE') return { code: 'sv', label: '瑞语' };
+  if (['AE', 'SA', 'QA', 'KW'].includes(code)) return { code: 'ar', label: '阿语问候' };
+  return null;
+}
+
+function buildLinkedInSearchUrl(company: string): string {
+  const cleanCompany = company.replace(/"/g, '').trim();
+  const q = cleanCompany
+    ? `site:linkedin.com/in "${cleanCompany}" (buyer OR purchasing OR sourcing OR procurement OR founder)`
+    : 'site:linkedin.com/in (buyer OR purchasing OR sourcing)';
+  return `https://www.google.com/search?q=${encodeURIComponent(q)}`;
+}
+
+function extractPhoneDigits(raw?: string): string {
+  if (!raw) return '';
+  if (/wa\.me\/(\d{7,15})/i.test(raw)) {
+    return raw.match(/wa\.me\/(\d{7,15})/i)?.[1] ?? '';
+  }
+  const digits = raw.replace(/\D/g, '');
+  return digits.length >= 7 && digits.length <= 15 ? digits : '';
+}
+
 function buildRescueScripts(params: {
   contactName: string;
   companyName: string;
   products: string;
   projectName: string;
+  role: ScriptRole;
+  lang: ScriptLang;
+  localLang: LocalLangInfo | null;
 }): { wa: string; li: string; phone: string } {
   const firstName = params.contactName.split(/\s+/)[0] || 'there';
   const company = params.companyName || 'your team';
-  const topic = params.products ? `${params.products} options` : 'custom product options';
+  const prod = params.products || 'custom product options';
   const brand = params.projectName || 'our factory';
+  const isBoss = params.role === 'boss';
+
+  if (params.lang === 'local' && params.localLang) {
+    switch (params.localLang.code) {
+      case 'de':
+        return {
+          wa: isBoss
+            ? `Guten Tag ${firstName}, kurze Nachricht von ${brand}: Wir fertigen maßgeschneiderte Lösungen für ${prod} mit flexibler Mindestbestellmenge. Ich habe Ihnen kurz per E-Mail geschrieben — darf ich Ihnen ein Muster zusenden?`
+            : `Guten Tag ${firstName}, ich habe Ihnen eine kurze E-Mail mit Spezifikationen und Preisen zu ${prod} für ${company} gesendet. Sind Sie die richtige Ansprechperson für den Einkauf?`,
+          li: isBoss
+            ? `Guten Tag ${firstName}, ich verfolge ${company} sehr interessiert. Wir unterstützen Marken bei ${prod} mit kurzen Musterlaufzeiten — freue mich auf eine Vernetzung!`
+            : `Guten Tag ${firstName}, ich habe Ihnen kurz zu ${prod} für ${company} geschrieben. Falls LinkedIn bequemer ist, tausche ich mich gern hier mit Ihnen aus.`,
+          phone: `Guten Tag ${firstName}, hier spricht [Ihr Name] von ${brand}. Ich habe Ihnen kurz zu ${prod} für ${company} geschrieben — ich wollte nur kurz prüfen, ob der Einkauf über Sie läuft?`,
+        };
+      case 'fr':
+        return {
+          wa: isBoss
+            ? `Bonjour ${firstName}, petit message de ${brand} : nous accompagnons les marques sur ${prod} avec de petites séries test et des échantillons rapides. Je viens de vous envoyer un e-mail rapide.`
+            : `Bonjour ${firstName}, je viens de vous envoyer un court e-mail concernant ${prod} pour ${company}. Êtes-vous bien la bonne personne pour les achats ?`,
+          li: `Bonjour ${firstName}, j'ai remarqué l'approche de ${company} sur ${prod}. Je vous ai envoyé une courte note par e-mail — ravi d'échanger ici si c'est plus simple.`,
+          phone: `Bonjour ${firstName}, ici [Votre Nom] de ${brand}. Je vous ai envoyé un e-mail rapide au sujet de ${prod} pour ${company} — je voulais simplement confirmer si vous gérez ce sourcing ?`,
+        };
+      case 'es':
+        return {
+          wa: isBoss
+            ? `Hola ${firstName}, te escribo brevemente desde ${brand}. Fabricamos ${prod} con pedidos iniciales flexibles y muestras rápidas para marcas como ${company}. Te envié un correo con ideas.`
+            : `Hola ${firstName}, te envié un correo breve con opciones y precios de ${prod} para ${company}. ¿Eres la persona encargada de compras o debería contactar a alguien más en tu equipo?`,
+          li: `Hola ${firstName}, vi el trabajo de ${company} en ${prod}. Te dejé un correo breve; encantado de conectar por aquí si te resulta más práctico.`,
+          phone: `Hola ${firstName}, te saluda [Tu Nombre] de ${brand}. Te envié un breve correo sobre ${prod} para ${company}; llamaba solo para confirmar si llevas tú este tema de compras.`,
+        };
+      case 'jp':
+        return {
+          wa: isBoss
+            ? `${firstName}様、突然のご連絡失礼いたします。${brand}の担当です。${company}様向けに${prod}の小ロット試作・サンプル対応のご案内をメールいたしました。ご確認いただけますと幸いです。`
+            : `${firstName}様、お世話になっております。${brand}です。${company}様向けに${prod}の仕様・お見積り案内をメールでお送りいたしました。ご担当窓口でお間違いないでしょうか。`,
+          li: `${firstName}様、${company}様の${prod}の展開を拝見いたしました。メールでも簡単にご案内をお送りしております。よろしければこちらでも繋がらせていただけますでしょうか。`,
+          phone: `お忙しいところ恐れ入ります。${brand}の[お名前]と申します。先ほど${prod}の件でメールをお送りしたのですが、仕入れご担当者様はお手すきの際にご確認いただけますでしょうか。`,
+        };
+      case 'it':
+        return {
+          wa: `Buongiorno ${firstName}, breve messaggio da ${brand}: le ho inviato una mail su ${prod} per ${company}. Posso confermare se è lei il referente acquisti?`,
+          li: `Buongiorno ${firstName}, apprezzo molto il lavoro di ${company} su ${prod}. Le ho scritto via mail, felice di restare in contatto anche qui su LinkedIn.`,
+          phone: `Buongiorno ${firstName}, sono [Il Suo Nome] di ${brand}. Le ho inviato una breve email riguardo ${prod} per ${company} — chiamavo solo per sapere se se ne occupa lei.`,
+        };
+      case 'pt':
+        return {
+          wa: `Olá ${firstName}, mensagem rápida da ${brand}: enviei um e-mail com opções de ${prod} para a ${company}. Você é a pessoa responsável por compras ou devo falar com outro colega?`,
+          li: `Olá ${firstName}, acompanho o trabalho da ${company} em ${prod}. Enviei uma nota rápida por e-mail; será um prazer conectar por aqui também.`,
+          phone: `Olá ${firstName}, aqui é [Seu Nome] da ${brand}. Enviei um e-mail curto sobre ${prod} para a ${company} e liguei rapidamente para confirmar quem cuida das compras.`,
+        };
+      case 'nl':
+        return {
+          wa: `Hoi ${firstName}, kort bericht van ${brand} — ik heb een korte mail gestuurd over ${prod} voor ${company}. Ben jij de juiste persoon voor inkoop?`,
+          li: `Hoi ${firstName}, mooi om te zien wat ${company} doet met ${prod}. Ik stuurde een korte e-mail; leuk om ook hier te linken.`,
+          phone: `Goedendag ${firstName}, u spreekt met [Uw Naam] van ${brand}. Ik heb een korte mail gestuurd over ${prod} voor ${company} en wilde even checken of inkoop via u loopt.`,
+        };
+      case 'sv':
+        return {
+          wa: `Hej ${firstName}, kort meddelande från ${brand} — jag skickade ett mejl med alternativ för ${prod} till ${company}. Är du rätt person för inköp eller bör jag kontakta någon kollega?`,
+          li: `Hej ${firstName}, gillar verkligen ${company}s fokus på ${prod}. Skickade ett kort mejl; kopplar gärna upp mig här också!`,
+          phone: `Hej ${firstName}, det här är [Ditt Namn] från ${brand}. Jag skickade ett kort mejl om ${prod} för ${company} och ville bara stämma av om inköp går via dig.`,
+        };
+      case 'ar':
+        return {
+          wa: `As-salamu alaykum ${firstName}, quick note from ${brand} — I sent a brief email with ${prod} options for ${company}. Are you the right person for sourcing or should I reach a colleague on your team?`,
+          li: `As-salamu alaykum ${firstName} — noticed ${company}'s focus on ${prod}. Sent a short note to your inbox; happy to connect here if LinkedIn is easier!`,
+          phone: `As-salamu alaykum ${firstName}, this is [Your Name] from ${brand}. I sent a short email regarding ${prod} for ${company} — just calling briefly to confirm the right sourcing contact.`,
+        };
+    }
+  }
+
+  if (isBoss) {
+    return {
+      wa: `Hi ${firstName}, quick note from ${brand} — we help brands like ${company} upgrade ${prod} with flexible trial MOQs and fast custom samples. Sent a short idea to your inbox; would it make sense to share a sample photo?`,
+      li: `Hi ${firstName} — really like ${company}'s brand positioning around ${prod}. We work directly with founders/brand teams on custom runs and fast sampling. Happy to connect here!`,
+      phone: `Hi ${firstName}, this is [Your Name] from ${brand}. I sent a brief note with custom ${prod} ideas for ${company} — just checking if you review new supplier options directly or prefer I coordinate with your buyer?`,
+    };
+  }
+
   return {
-    wa: `Hi ${firstName}, quick note from ${brand} — I sent a brief email with ${topic} for ${company}. Just wanted to check if you are the right person for sourcing or if I should reach someone else on your team?`,
-    li: `Hi ${firstName} — noticed ${company}'s focus on ${params.products || 'your category'}. Sent a short note to your inbox; happy to connect here if LinkedIn is easier!`,
-    phone: `Hi ${firstName}, this is [Your Name] from ${brand}. I sent a short email regarding ${topic} for ${company} — just calling briefly to confirm whether sourcing goes through you or your purchasing colleague?`,
+    wa: `Hi ${firstName}, quick note from ${brand} — I sent a brief email with ${prod} specs and tiered pricing for ${company}. Just wanted to check if you are the right person for sourcing or if I should reach someone else on your team?`,
+    li: `Hi ${firstName} — noticed ${company}'s focus on ${prod}. Sent a short note to your inbox; happy to connect here if LinkedIn is easier!`,
+    phone: `Hi ${firstName}, this is [Your Name] from ${brand}. I sent a short email regarding ${prod} for ${company} — just calling briefly to confirm whether sourcing goes through you or your purchasing colleague?`,
   };
 }
 
@@ -286,6 +420,7 @@ export interface DailyBattleCardProps {
   onOpenLetterDialog: (useAiDraft: boolean) => void;
   onOpenFollowUpDialog: () => void;
   onCustomerUpdated: () => Promise<void>;
+  onDisqualifyDone?: () => Promise<void>;
 }
 
 export function DailyBattleCard({
@@ -313,10 +448,14 @@ export function DailyBattleCard({
   onOpenLetterDialog,
   onOpenFollowUpDialog,
   onCustomerUpdated,
+  onDisqualifyDone,
 }: DailyBattleCardProps): React.JSX.Element {
   const { t } = useI18n();
   const [rightTab, setRightTab] = React.useState<'toolkit' | 'intel' | 'draft'>('toolkit');
   const [scriptCh, setScriptCh] = React.useState<'wa' | 'li' | 'phone'>('wa');
+  const [scriptRole, setScriptRole] = React.useState<ScriptRole>('buyer');
+  const [scriptLang, setScriptLang] = React.useState<ScriptLang>('en');
+  const [contactMode, setContactMode] = React.useState<'primary' | 'secondary'>('primary');
   const [showAltContacts, setShowAltContacts] = React.useState(false);
   const [enrichName, setEnrichName] = React.useState('');
   const [enrichTitle, setEnrichTitle] = React.useState('');
@@ -324,18 +463,25 @@ export function DailyBattleCard({
   const [enrichSocial, setEnrichSocial] = React.useState('');
   const [savingContact, setSavingContact] = React.useState(false);
   const [lookingUpContact, setLookingUpContact] = React.useState(false);
+  const [savingFocus, setSavingFocus] = React.useState(false);
+  const [disqualifying, setDisqualifying] = React.useState(false);
+  const [localFocusTags, setLocalFocusTags] = React.useState<string[]>(info.customer.focusTags ?? []);
   const [backdropFailed, setBackdropFailed] = React.useState(false);
 
   React.useEffect(() => {
     setRightTab('toolkit');
     setScriptCh('wa');
+    setScriptRole('buyer');
+    setScriptLang('en');
+    setContactMode(info.customer.email && !info.customer.isGenericEmail ? 'secondary' : 'primary');
     setShowAltContacts(false);
     setEnrichName('');
     setEnrichTitle('');
     setEnrichEmail('');
     setEnrichSocial('');
+    setLocalFocusTags(info.customer.focusTags ?? []);
     setBackdropFailed(false);
-  }, [info.task.id]);
+  }, [info.task.id, info.customer.email, info.customer.isGenericEmail, info.customer.focusTags]);
 
   const customer = info.customer;
   const mission: SalesWorkCoopMission = customer.mission ?? 'bespoke';
@@ -345,6 +491,11 @@ export function DailyBattleCard({
   const linkedinHref = safeExternalUrl(customer.linkedin);
   const localClock = buyerLocalClock(customer.timezone, customer.country);
   const countryEntry = countryInfo(customer.country);
+  const localLang = React.useMemo(() => detectLocalLanguage(customer.country), [customer.country]);
+  const linkedInSearchHref = React.useMemo(
+    () => buildLinkedInSearchUrl(customer.company || customer.name),
+    [customer.company, customer.name],
+  );
   const isCompleted = info.task.status === 'completed';
   const scripts = React.useMemo(
     () =>
@@ -353,8 +504,11 @@ export function DailyBattleCard({
         companyName: customer.company || customer.name,
         products: customer.interestedProducts,
         projectName: projectName || '',
+        role: scriptRole,
+        lang: localLang ? scriptLang : 'en',
+        localLang,
       }),
-    [customer.name, customer.company, customer.interestedProducts, projectName],
+    [customer.name, customer.company, customer.interestedProducts, projectName, scriptRole, scriptLang, localLang],
   );
 
   const copyText = (text: string, label?: string) => {
@@ -362,6 +516,22 @@ export function DailyBattleCard({
       () => toast.success(label ? `${t('battleCard.copied')}：${label}` : t('battleCard.copied')),
       () => toast.error('复制失败'),
     );
+  };
+
+  const handleOpenWhatsApp = () => {
+    const text = scripts.wa;
+    const digits = extractPhoneDigits(customer.whatsapp) || extractPhoneDigits(customer.phone);
+    void navigator.clipboard?.writeText(text).catch(() => {});
+    if (!draft.checks.includes('signals')) {
+      onEdit({ checks: [...draft.checks, 'signals'] });
+    }
+    if (digits) {
+      window.open(`https://wa.me/${digits}?text=${encodeURIComponent(text)}`, '_blank', 'noopener,noreferrer');
+      toast.success('已打开 WhatsApp 并带入话术');
+    } else {
+      window.open('https://web.whatsapp.com', '_blank', 'noopener,noreferrer');
+      toast.info('当前客户未填手机号，已复制话术，请在 WhatsApp 中粘贴发送');
+    }
   };
 
   const timelineItems = React.useMemo(() => {
@@ -409,13 +579,57 @@ export function DailyBattleCard({
 
   async function handleSaveDecisionMaker(event: React.FormEvent) {
     event.preventDefault();
+    const trimmedEmail = enrichEmail.trim();
+    const trimmedName = enrichName.trim();
+    const trimmedTitle = enrichTitle.trim();
+    const trimmedSocial = enrichSocial.trim();
+    const isLinkedIn = /linkedin\.com/i.test(trimmedSocial);
+
+    if (contactMode === 'secondary') {
+      if (!trimmedEmail) {
+        toast.info('添加第 2 位关键人时请填写对方工作邮箱');
+        return;
+      }
+      setSavingContact(true);
+      try {
+        await apiPost(
+          `/sales-work/${info.task.id}/synergy`,
+          {
+            action: 'add_contact',
+            mode: 'secondary',
+            ...(trimmedName ? { name: trimmedName } : {}),
+            email: trimmedEmail,
+            ...(trimmedTitle ? { title: trimmedTitle } : {}),
+            roleCategory: /(founder|ceo|owner|director|brand|head)/i.test(trimmedTitle) ? 'brand' : 'procurement',
+            ...(trimmedSocial ? (isLinkedIn ? { linkedin: trimmedSocial } : { whatsapp: trimmedSocial }) : {}),
+          },
+          { headers: projectId ? { 'x-project-id': projectId } : undefined },
+        );
+        toast.success('已添加第 2 位关键联系人（原主联系人已保留）');
+        if (!draft.checks.includes('profile')) {
+          onEdit({ checks: [...draft.checks, 'profile'] });
+        }
+        setEnrichName('');
+        setEnrichTitle('');
+        setEnrichEmail('');
+        setEnrichSocial('');
+        setShowAltContacts(true);
+        await onCustomerUpdated();
+      } catch (error) {
+        toast.error(toErrorMessage(error, t('daily.error')));
+      } finally {
+        setSavingContact(false);
+      }
+      return;
+    }
+
     const payload: Record<string, string> = {};
-    if (enrichName.trim()) payload.name = enrichName.trim();
-    if (enrichTitle.trim()) payload.title = enrichTitle.trim();
-    if (enrichEmail.trim()) payload.email = enrichEmail.trim();
-    if (enrichSocial.trim()) {
-      if (/linkedin\.com/i.test(enrichSocial.trim())) payload.linkedin = enrichSocial.trim();
-      else payload.whatsapp = enrichSocial.trim();
+    if (trimmedName) payload.name = trimmedName;
+    if (trimmedTitle) payload.title = trimmedTitle;
+    if (trimmedEmail) payload.email = trimmedEmail;
+    if (trimmedSocial) {
+      if (isLinkedIn) payload.linkedin = trimmedSocial;
+      else payload.whatsapp = trimmedSocial;
     }
     if (!Object.keys(payload).length) {
       toast.info(t('coop.gateNeedField'));
@@ -439,6 +653,51 @@ export function DailyBattleCard({
       toast.error(toErrorMessage(error, t('daily.error')));
     } finally {
       setSavingContact(false);
+    }
+  }
+
+  async function handleToggleFocusTag(tag: string) {
+    if (savingFocus || isCompleted) return;
+    const active = localFocusTags.includes(tag);
+    const nextTags = active ? localFocusTags.filter((item) => item !== tag) : [...localFocusTags, tag];
+    const curatedOnly = nextTags.filter((item) =>
+      (FOCUS_TAG_OPTIONS as readonly string[]).includes(item),
+    );
+    setLocalFocusTags(nextTags);
+    setSavingFocus(true);
+    try {
+      await apiPost(
+        `/sales-work/${info.task.id}/synergy`,
+        { action: 'save_focus', tags: curatedOnly },
+        { headers: projectId ? { 'x-project-id': projectId } : undefined },
+      );
+      toast.success(t('coop.focusSaved'));
+      await onCustomerUpdated();
+    } catch (error) {
+      setLocalFocusTags(customer.focusTags ?? []);
+      toast.error(toErrorMessage(error, t('daily.error')));
+    } finally {
+      setSavingFocus(false);
+    }
+  }
+
+  async function handleDisqualify() {
+    if (disqualifying || busy || isCompleted) return;
+    setDisqualifying(true);
+    try {
+      const reason = draft.note.trim() || '人工核实不对口，已停止自动开发';
+      await apiPost(
+        `/sales-work/${info.task.id}/synergy`,
+        { action: 'disqualify', reason },
+        { headers: projectId ? { 'x-project-id': projectId } : undefined },
+      );
+      toast.success(t('coop.disqualifyDone'));
+      if (onDisqualifyDone) await onDisqualifyDone();
+      else await onCustomerUpdated();
+    } catch (error) {
+      toast.error(toErrorMessage(error, t('daily.error')));
+    } finally {
+      setDisqualifying(false);
     }
   }
 
@@ -752,7 +1011,7 @@ export function DailyBattleCard({
                 >
                   <Mail className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" aria-hidden />
                   <span className="max-w-52 truncate">{customer.email}</span>
-                  {customer.isGenericEmail ? <span className="text-[10px] font-semibold">(泛邮箱)</span> : null}
+                  {customer.isGenericEmail ? <span className="text-[10px] font-semibold">(公共邮箱)</span> : null}
                   <Copy className="h-3 w-3 text-muted-foreground" aria-hidden />
                 </button>
               ) : (
@@ -946,16 +1205,42 @@ export function DailyBattleCard({
 
         {/* RIGHT LUXURY WHITE CARD: Synergy Strip -> Tailored Mission Toolkit -> Milestones -> Closeout */}
         <div className="daily-luxury-card flex min-w-0 flex-col gap-3.5 p-4 sm:p-5" data-testid="daily-detail-body">
-          {/* Compact Theme-Matched Auto x Human Synergy Strip */}
+          {/* Compact Theme-Matched Auto x Human Synergy Strip + 3-Step Rhythm Indicator */}
           <div
             className="daily-synergy-strip grid gap-2.5 rounded-xl border px-3 py-2.5 text-xs sm:grid-cols-2"
             data-testid="battle-card-coop-banner"
           >
             <div className="flex items-start gap-2 min-w-0">
               <Bot className="daily-synergy-accent mt-0.5 h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden />
-              <div className="min-w-0">
-                <p className="daily-synergy-accent text-[10.5px] font-semibold opacity-80">{t('coop.autoLabel')}</p>
-                <p className="mt-0.5 leading-5 text-foreground/90">{customer.coop?.autoSummary || t('daily.autoWaiting')}</p>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <p className="daily-synergy-accent text-[10.5px] font-semibold opacity-85">{t('coop.autoLabel')}</p>
+                  {customer.autoProgress ? (
+                    <div className="flex items-center gap-1" aria-label="自动开发进度">
+                      {[1, 2, 3].map((step) => {
+                        const reached = step <= (customer.autoProgress?.currentStep ?? 0);
+                        return (
+                          <span
+                            key={step}
+                            className={cn(
+                              'inline-flex h-4 items-center rounded-full px-1.5 text-[9.5px] font-semibold tabular-nums',
+                              customer.autoProgress?.paused
+                                ? 'bg-muted text-muted-foreground'
+                                : reached
+                                  ? 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-300'
+                                  : 'bg-border/60 text-muted-foreground/80',
+                            )}
+                          >
+                            第{step}封
+                          </span>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+                </div>
+                <p className="mt-0.5 leading-5 text-foreground/90">
+                  {customer.autoProgress?.timingHint || customer.coop?.autoSummary || t('daily.autoWaiting')}
+                </p>
               </div>
             </div>
             <div className="flex items-start gap-2 min-w-0 border-t border-border/60 pt-2 sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0">
@@ -1036,83 +1321,213 @@ export function DailyBattleCard({
               </Button>
             </div>
 
-            <div className="pt-3" data-testid="battle-card-mission-toolkit">
+            <div className="pt-3 space-y-2.5" data-testid="battle-card-mission-toolkit">
               {rightTab === 'toolkit' ? (
-                mission === 'cross_channel' ? (
+                <>
+                {mission === 'cross_channel' ? (
                   <div className={cn('rounded-lg border p-3', mStyle.box)}>
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <p className={cn('text-xs font-semibold', mStyle.accent)}>{t('coop.crossTitle')}</p>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-7 px-2 text-xs"
-                        onClick={() => {
-                          copyText(scripts[scriptCh], t(scriptCh === 'wa' ? 'coop.chWa' : scriptCh === 'li' ? 'coop.chLi' : 'coop.chPhone'));
-                          if (!draft.checks.includes('signals')) onEdit({ checks: [...draft.checks, 'signals'] });
-                        }}
-                      >
-                        <Copy className="h-3 w-3" aria-hidden />
-                        {t('coop.copyScript')}
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <a
+                          href={linkedInSearchHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-foreground/90 transition-colors hover:border-[#0A66C2]/60 hover:text-[#0A66C2]"
+                        >
+                          <LinkedInIcon className="h-3 w-3" />
+                          <span>{t('coop.searchLinkedIn')}</span>
+                        </a>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => {
+                            copyText(scripts[scriptCh], t(scriptCh === 'wa' ? 'coop.chWa' : scriptCh === 'li' ? 'coop.chLi' : 'coop.chPhone'));
+                            if (!draft.checks.includes('signals')) onEdit({ checks: [...draft.checks, 'signals'] });
+                          }}
+                        >
+                          <Copy className="h-3 w-3" aria-hidden />
+                          {t('coop.copyScript')}
+                        </Button>
+                      </div>
                     </div>
-                    <div className="mb-2 flex flex-wrap gap-1.5">
-                      {(
-                        [
-                          ['wa', 'coop.chWa'],
-                          ['li', 'coop.chLi'],
-                          ['phone', 'coop.chPhone'],
-                        ] as const
-                      ).map(([ch, labelKey]) => {
-                        const active = scriptCh === ch;
-                        const activeCls =
-                          ch === 'wa'
-                            ? 'border-[#16a34a] bg-[#16a34a] text-white'
-                            : ch === 'li'
-                              ? 'border-[#0A66C2] bg-[#0A66C2] text-white'
-                              : 'border-foreground bg-foreground text-background';
-                        return (
-                          <button
-                            key={ch}
-                            type="button"
-                            onClick={() => setScriptCh(ch)}
-                            className={cn(
-                              'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors',
-                              active
-                                ? activeCls
-                                : 'border-border bg-card text-foreground/85 hover:border-foreground/40 hover:text-foreground',
-                            )}
-                          >
-                            {ch === 'wa' ? (
-                              <WhatsAppIcon monochrome={active} className="h-3.5 w-3.5" />
-                            ) : ch === 'li' ? (
-                              <LinkedInIcon monochrome={active} className="h-3.5 w-3.5" />
-                            ) : (
-                              <Phone className="h-3 w-3 shrink-0" aria-hidden />
-                            )}
-                            <span>{t(labelKey)}</span>
-                          </button>
-                        );
-                      })}
+
+                    {/* Channel + Role + Country-Adapted Language Switchers */}
+                    <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap gap-1.5">
+                        {(
+                          [
+                            ['wa', 'coop.chWa'],
+                            ['li', 'coop.chLi'],
+                            ['phone', 'coop.chPhone'],
+                          ] as const
+                        ).map(([ch, labelKey]) => {
+                          const active = scriptCh === ch;
+                          const activeCls =
+                            ch === 'wa'
+                              ? 'border-[#16a34a] bg-[#16a34a] text-white'
+                              : ch === 'li'
+                                ? 'border-[#0A66C2] bg-[#0A66C2] text-white'
+                                : 'border-foreground bg-foreground text-background';
+                          return (
+                            <button
+                              key={ch}
+                              type="button"
+                              onClick={() => setScriptCh(ch)}
+                              className={cn(
+                                'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors',
+                                active
+                                  ? activeCls
+                                  : 'border-border bg-card text-foreground/85 hover:border-foreground/40 hover:text-foreground',
+                              )}
+                            >
+                              {ch === 'wa' ? (
+                                <WhatsAppIcon monochrome={active} className="h-3.5 w-3.5" />
+                              ) : ch === 'li' ? (
+                                <LinkedInIcon monochrome={active} className="h-3.5 w-3.5" />
+                              ) : (
+                                <Phone className="h-3 w-3 shrink-0" aria-hidden />
+                              )}
+                              <span>{t(labelKey)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1">
+                        <div className="inline-flex rounded-md border border-border bg-card p-0.5 text-[10.5px]">
+                          {(
+                            [
+                              ['buyer', 'coop.roleBuyer'],
+                              ['boss', 'coop.roleBoss'],
+                            ] as const
+                          ).map(([roleKey, labelKey]) => (
+                            <button
+                              key={roleKey}
+                              type="button"
+                              onClick={() => setScriptRole(roleKey)}
+                              className={cn(
+                                'rounded px-1.5 py-0.5 font-medium transition-colors',
+                                scriptRole === roleKey
+                                  ? 'bg-foreground text-background'
+                                  : 'text-muted-foreground hover:text-foreground',
+                              )}
+                            >
+                              {t(labelKey)}
+                            </button>
+                          ))}
+                        </div>
+                        {localLang ? (
+                          <div className="inline-flex rounded-md border border-border bg-card p-0.5 text-[10.5px]">
+                            <button
+                              type="button"
+                              onClick={() => setScriptLang('en')}
+                              className={cn(
+                                'rounded px-1.5 py-0.5 font-medium transition-colors',
+                                scriptLang === 'en'
+                                  ? 'bg-foreground text-background'
+                                  : 'text-muted-foreground hover:text-foreground',
+                              )}
+                            >
+                              {t('coop.langEn')}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setScriptLang('local')}
+                              className={cn(
+                                'rounded px-1.5 py-0.5 font-medium transition-colors',
+                                scriptLang === 'local'
+                                  ? 'bg-foreground text-background'
+                                  : 'text-muted-foreground hover:text-foreground',
+                              )}
+                            >
+                              {localLang.label}
+                            </button>
+                          </div>
+                        ) : null}
+                      </div>
                     </div>
+
                     <div className="rounded-md border border-border/80 bg-card px-3 py-2 text-xs leading-6 text-foreground">
                       {scripts[scriptCh]}
                     </div>
+
+                    {scriptCh === 'wa' ? (
+                      <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] text-muted-foreground">
+                          {extractPhoneDigits(customer.whatsapp) || extractPhoneDigits(customer.phone)
+                            ? '点击直接唤起 WhatsApp 并自动填入上方话术'
+                            : '点击复制话术并打开 WhatsApp 网页版'}
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-7 bg-[#16a34a] px-2.5 text-xs text-white hover:bg-[#15803d]"
+                          data-testid="battle-card-open-whatsapp"
+                          onClick={handleOpenWhatsApp}
+                        >
+                          <WhatsAppIcon monochrome className="h-3.5 w-3.5" />
+                          {t('coop.openWhatsApp')}
+                        </Button>
+                      </div>
+                    ) : null}
                   </div>
                 ) : mission === 'gatekeeper' ? (
                   <form onSubmit={(e) => void handleSaveDecisionMaker(e)} className={cn('rounded-lg border p-3', mStyle.box)}>
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                      <p className={cn('text-xs font-semibold', mStyle.accent)}>{t('coop.gateTitle')}</p>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        className="h-7 px-2 text-xs"
-                        loading={lookingUpContact}
-                        onClick={() => void handleAutoLookupContacts()}
-                      >
-                        {!lookingUpContact ? <Search className="h-3 w-3" aria-hidden /> : null}
-                        {t('coop.gateAutoLookup')}
-                      </Button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className={cn('text-xs font-semibold', mStyle.accent)}>{t('coop.gateTitle')}</p>
+                        <div className="inline-flex rounded-md border border-border bg-card p-0.5 text-[10.5px]">
+                          <button
+                            type="button"
+                            onClick={() => setContactMode('primary')}
+                            className={cn(
+                              'rounded px-2 py-0.5 font-medium transition-colors',
+                              contactMode === 'primary'
+                                ? 'bg-foreground text-background'
+                                : 'text-muted-foreground hover:text-foreground',
+                            )}
+                          >
+                            {t('coop.contactModePrimary')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setContactMode('secondary')}
+                            className={cn(
+                              'inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium transition-colors',
+                              contactMode === 'secondary'
+                                ? 'bg-foreground text-background'
+                                : 'text-muted-foreground hover:text-foreground',
+                            )}
+                          >
+                            <UserPlus className="h-3 w-3" aria-hidden />
+                            {t('coop.contactModeSecondary')}
+                          </button>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <a
+                          href={linkedInSearchHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-7 items-center gap-1 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-foreground/90 transition-colors hover:border-[#0A66C2]/60 hover:text-[#0A66C2]"
+                        >
+                          <LinkedInIcon className="h-3 w-3" />
+                          <span>{t('coop.searchLinkedIn')}</span>
+                        </a>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          loading={lookingUpContact}
+                          onClick={() => void handleAutoLookupContacts()}
+                        >
+                          {!lookingUpContact ? <Search className="h-3 w-3" aria-hidden /> : null}
+                          {t('coop.gateAutoLookup')}
+                        </Button>
+                      </div>
                     </div>
                     <div className="grid gap-2 sm:grid-cols-2">
                       <Input
@@ -1130,7 +1545,7 @@ export function DailyBattleCard({
                       <Input
                         type="email"
                         className="h-8 bg-card text-xs"
-                        placeholder={t('coop.gateEmailPh')}
+                        placeholder={contactMode === 'secondary' ? '第 2 位关键人工作邮箱（必填）' : t('coop.gateEmailPh')}
                         value={enrichEmail}
                         onChange={(e) => setEnrichEmail(e.target.value)}
                       />
@@ -1142,7 +1557,11 @@ export function DailyBattleCard({
                       />
                     </div>
                     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] text-muted-foreground">保存后将同步更新客户档案</span>
+                      <span className="text-[11px] text-muted-foreground">
+                        {contactMode === 'secondary'
+                          ? '将作为第 2 位关键人存入备选联系人，不覆盖原采购邮箱'
+                          : '保存后将直接更新主联系人，后续自动开发信将发给新邮箱'}
+                      </span>
                       <Button type="submit" size="sm" className="h-7 text-xs" loading={savingContact} data-testid="coop-gate-save">
                         {t('coop.gateSave')}
                       </Button>
@@ -1169,11 +1588,32 @@ export function DailyBattleCard({
                         <Mail className="h-3.5 w-3.5" aria-hidden />
                         {t('coop.closeBespokeMail')}
                       </Button>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-8 bg-card text-xs"
+                        onClick={handleOpenWhatsApp}
+                      >
+                        <WhatsAppIcon className="h-3.5 w-3.5" />
+                        {t('coop.openWhatsApp')}
+                      </Button>
                     </div>
                   </div>
                 ) : (
                   <div className={cn('rounded-lg border p-3', mStyle.box)}>
-                    <p className={cn('mb-1 text-xs font-semibold', mStyle.accent)}>{t('coop.bespokeTitle')}</p>
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                      <p className={cn('text-xs font-semibold', mStyle.accent)}>{t('coop.bespokeTitle')}</p>
+                      <a
+                        href={linkedInSearchHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-foreground/90 transition-colors hover:border-[#0A66C2]/60 hover:text-[#0A66C2]"
+                      >
+                        <LinkedInIcon className="h-3 w-3" />
+                        <span>{t('coop.searchLinkedIn')}</span>
+                      </a>
+                    </div>
                     <p className="mb-2.5 text-xs leading-5 text-muted-foreground">
                       {customer.coop?.humanGuidance}
                     </p>
@@ -1214,7 +1654,63 @@ export function DailyBattleCard({
                       </Button>
                     </div>
                   </div>
-                )
+                )}
+
+                {/* Buying Focus Chips (Feeds Verified Selling Points Back Into Automated Follow-Ups) */}
+                <div className="rounded-lg border border-border/75 bg-surface/35 px-3 py-2" data-testid="battle-card-focus-chips">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-muted-foreground">{t('coop.focusTitle')}</span>
+                    {savingFocus ? <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" aria-hidden /> : null}
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {FOCUS_TAG_OPTIONS.map((tag) => {
+                      const selected = localFocusTags.includes(tag);
+                      return (
+                        <button
+                          key={tag}
+                          type="button"
+                          disabled={savingFocus || isCompleted}
+                          aria-pressed={selected}
+                          onClick={() => void handleToggleFocusTag(tag)}
+                          className={cn(
+                            'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50',
+                            selected
+                              ? 'border-foreground bg-foreground text-background'
+                              : 'border-border bg-card text-foreground/80 hover:border-foreground/45 hover:text-foreground',
+                          )}
+                        >
+                          <span>{selected ? '✓' : '+'}</span>
+                          <span>{tag}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                {/* Approved Project Trust Assets Quick-Copy Strip (Scoped Strictly to Active Project) */}
+                {customer.trustAssets && customer.trustAssets.length > 0 ? (
+                  <div className="rounded-lg border border-border/70 bg-surface/25 px-3 py-2" data-testid="battle-card-trust-assets">
+                    <p className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
+                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
+                      <span>{t('coop.trustTitle')}</span>
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {customer.trustAssets.map((asset) => (
+                        <button
+                          key={asset.id}
+                          type="button"
+                          title={asset.text}
+                          onClick={() => copyText(asset.text, asset.label)}
+                          className="inline-flex max-w-[230px] items-center gap-1 rounded-md border border-border/80 bg-card px-2 py-0.5 text-[11px] text-foreground/85 transition-colors hover:border-foreground/45 hover:text-foreground"
+                        >
+                          <Copy className="h-2.5 w-2.5 shrink-0 text-muted-foreground" aria-hidden />
+                          <span className="truncate">{asset.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+                </>
               ) : aiState?.loading ? (
                 <p role="status" className="flex items-center gap-2 rounded-lg border border-border bg-surface p-3 text-xs text-muted-foreground">
                   <Loader2 className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" aria-hidden />
@@ -1472,9 +1968,24 @@ export function DailyBattleCard({
           <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border/80 pt-3">
             <div className="flex flex-wrap items-center gap-2">
               {!isCompleted ? (
-                <Button variant="outline" size="sm" disabled={busy} onClick={() => void onSave('save')}>
-                  {t('daily.save')}
-                </Button>
+                <>
+                  <Button variant="outline" size="sm" disabled={busy || disqualifying} onClick={() => void onSave('save')}>
+                    {t('daily.save')}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy}
+                    loading={disqualifying}
+                    data-testid="battle-card-disqualify"
+                    onClick={() => void handleDisqualify()}
+                    className="border-rose-500/30 text-rose-700 hover:border-rose-500/50 hover:bg-rose-500/10 hover:text-rose-800 dark:text-rose-300"
+                  >
+                    {!disqualifying ? <Ban className="h-3.5 w-3.5" aria-hidden /> : null}
+                    {t('coop.disqualifyBtn')}
+                  </Button>
+                </>
               ) : null}
               <span className="text-[11px] text-muted-foreground">
                 {hasUnsavedDraft ? t('daily.unsaved') : t('daily.savedAt', { time: formatShortDateTime(info.task.updatedAt) })}
@@ -1485,6 +1996,7 @@ export function DailyBattleCard({
               <Button
                 size="sm"
                 loading={busy}
+                disabled={disqualifying}
                 data-testid="battle-card-complete-next"
                 onClick={() => void onSave('complete', { advanceNext: true })}
               >

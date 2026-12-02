@@ -9,5 +9,27 @@ export const updateSalesWorkSchema = z.object({expectedVersion:z.number().int().
   note:z.string().trim().max(5000).optional(),checks:z.array(z.enum(SALES_WORK_CHECKS)).max(4).refine(v=>new Set(v).size===v.length).optional(),
   nextAction:z.string().trim().max(1000).optional(),nextDay:day.nullable().optional(),analysisId:id.optional()}).strict();
 export const salesWorkIdSchema = z.object({id});
+export const salesWorkSynergyActionSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('disqualify'),
+    reason: z.string().trim().max(300).optional(),
+  }).strict(),
+  z.object({
+    action: z.literal('save_focus'),
+    tags: z.array(z.string().trim().min(1).max(40)).max(12),
+    note: z.string().trim().max(500).optional(),
+  }).strict(),
+  z.object({
+    action: z.literal('add_contact'),
+    mode: z.enum(['primary', 'secondary']).default('secondary'),
+    name: z.string().trim().max(120).optional(),
+    email: z.string().trim().email('邮箱格式不正确').max(200),
+    title: z.string().trim().max(120).optional(),
+    roleCategory: z.enum(['brand', 'procurement', 'other']).default('procurement'),
+    whatsapp: z.string().trim().max(200).optional(),
+    linkedin: z.string().trim().max(300).optional(),
+  }).strict(),
+]);
 export type SalesWorkList = z.infer<typeof salesWorkListSchema>;
 export type UpdateSalesWork = z.infer<typeof updateSalesWorkSchema>;
+export type SalesWorkSynergyAction = z.infer<typeof salesWorkSynergyActionSchema>;

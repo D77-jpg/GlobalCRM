@@ -44,6 +44,34 @@ export interface SalesWorkTask {
   }[];
 }
 
+export interface SalesWorkAutoProgress {
+  currentStep: number;
+  totalSteps: number;
+  latestStatus: string;
+  daysSinceLast: number | null;
+  nextRunAt: string | null;
+  paused: boolean;
+  pausedReason: string;
+  timingHint: string;
+}
+
+export interface SalesWorkTrustAsset {
+  id: string;
+  kind: 'proof' | 'offer' | 'product';
+  label: string;
+  text: string;
+}
+
+export interface SalesWorkSynergySummary {
+  windowDays: number;
+  completedThisWeek: number;
+  contactsEnriched: number;
+  crossChannelDone: number;
+  quotesAdvanced: number;
+  disqualifiedSaved: number;
+  focusTagged: number;
+}
+
 export interface SalesWorkListCustomer {
   name: string;
   company: string;
@@ -55,6 +83,12 @@ export interface SalesWorkListCustomer {
   isGenericEmail?: boolean;
   mission?: SalesWorkCoopMission;
   timezone?: string;
+  localTime?: string;
+  isWorkingNow?: boolean;
+  autoStep?: number;
+  daysSinceLastLetter?: number | null;
+  quoteStaleDays?: number | null;
+  focusTags?: string[];
 }
 
 export interface SalesWorkList {
@@ -88,6 +122,12 @@ export interface SalesWorkDetail {
     isGenericEmail?: boolean;
     mission?: SalesWorkCoopMission;
     coop?: { autoSummary: string; humanGuidance: string };
+    autoProgress?: SalesWorkAutoProgress;
+    trustAssets?: SalesWorkTrustAsset[];
+    focusTags?: string[];
+    isWorkingNow?: boolean;
+    localTime?: string;
+    quoteStaleDays?: number | null;
     visualBackdrop?: SalesWorkVisualBackdrop;
     phone?: string;
     title?: string;

@@ -9,11 +9,20 @@ import { customerScope, requireProjectId } from '../utils/access';
 import { ApiError } from '../utils/ApiError';
 import { escapeRegExp } from '../utils/text';
 import type { AuthUser } from '../types/express';
-import type { SalesWorkList, UpdateSalesWork } from '../validators/sales-work.validator';
+import type { SalesWorkList, SalesWorkSynergyAction, UpdateSalesWork } from '../validators/sales-work.validator';
 
 const LIMIT = 20;
 const DAILY_PRECISION_TARGET = 15;
 const PRECISION_COOLDOWN_DAYS = 7;
+const AUTO_COOLING_OFF_DAYS = 45;
+const CURATED_FOCUS_TAGS = new Set([
+  '支持小单试销',
+  '环保与品质认证',
+  '快速打样',
+  '定制印字与工艺',
+  '稳定交期',
+  '价格敏感/阶梯价',
+]);
 const active = { $in: ['pending', 'in_progress'] };
 const taskScope = (actor: AuthUser) => ({ projectId: requireProjectId(actor), assignedTo: new Types.ObjectId(actor.id) });
 const ownedCustomerScope = (actor: AuthUser) => ({ ...customerScope(actor), ownerId: new Types.ObjectId(actor.id), archivedAt: { $exists: false } });
@@ -185,6 +194,247 @@ export function classifyCoopMission(params: {
   return 'bespoke';
 }
 
+const COUNTRY_TIMEZONE_FALLBACK: Record<string, string> = {
+  us: 'America/New_York',
+  usa: 'America/New_York',
+  'united states': 'America/New_York',
+  '美国': 'America/New_York',
+  ca: 'America/Toronto',
+  canada: 'America/Toronto',
+  '加拿大': 'America/Toronto',
+  uk: 'Europe/London',
+  gb: 'Europe/London',
+  'united kingdom': 'Europe/London',
+  '英国': 'Europe/London',
+  de: 'Europe/Berlin',
+  germany: 'Europe/Berlin',
+  '德国': 'Europe/Berlin',
+  fr: 'Europe/Paris',
+  france: 'Europe/Paris',
+  '法国': 'Europe/Paris',
+  es: 'Europe/Madrid',
+  spain: 'Europe/Madrid',
+  '西班牙': 'Europe/Madrid',
+  it: 'Europe/Rome',
+  italy: 'Europe/Rome',
+  '意大利': 'Europe/Rome',
+  nl: 'Europe/Amsterdam',
+  netherlands: 'Europe/Amsterdam',
+  '荷兰': 'Europe/Amsterdam',
+  se: 'Europe/Stockholm',
+  sweden: 'Europe/Stockholm',
+  '瑞典': 'Europe/Stockholm',
+  ch: 'Europe/Zurich',
+  switzerland: 'Europe/Zurich',
+  '瑞士': 'Europe/Zurich',
+  be: 'Europe/Brussels',
+  belgium: 'Europe/Brussels',
+  '比利时': 'Europe/Brussels',
+  at: 'Europe/Vienna',
+  austria: 'Europe/Vienna',
+  '奥地利': 'Europe/Vienna',
+  pl: 'Europe/Warsaw',
+  poland: 'Europe/Warsaw',
+  '波兰': 'Europe/Warsaw',
+  dk: 'Europe/Copenhagen',
+  denmark: 'Europe/Copenhagen',
+  '丹麦': 'Europe/Copenhagen',
+  no: 'Europe/Oslo',
+  norway: 'Europe/Oslo',
+  '挪威': 'Europe/Oslo',
+  jp: 'Asia/Tokyo',
+  japan: 'Asia/Tokyo',
+  '日本': 'Asia/Tokyo',
+  kr: 'Asia/Seoul',
+  'south korea': 'Asia/Seoul',
+  '韩国': 'Asia/Seoul',
+  au: 'Australia/Sydney',
+  australia: 'Australia/Sydney',
+  '澳大利亚': 'Australia/Sydney',
+  nz: 'Pacific/Auckland',
+  'new zealand': 'Pacific/Auckland',
+  '新西兰': 'Pacific/Auckland',
+  sg: 'Asia/Singapore',
+  singapore: 'Asia/Singapore',
+  '新加坡': 'Asia/Singapore',
+  ae: 'Asia/Dubai',
+  uae: 'Asia/Dubai',
+  '阿联酋': 'Asia/Dubai',
+  sa: 'Asia/Riyadh',
+  'saudi arabia': 'Asia/Riyadh',
+  '沙特': 'Asia/Riyadh',
+  br: 'America/Sao_Paulo',
+  brazil: 'America/Sao_Paulo',
+  '巴西': 'America/Sao_Paulo',
+  mx: 'America/Mexico_City',
+  mexico: 'America/Mexico_City',
+  '墨西哥': 'America/Mexico_City',
+  cl: 'America/Santiago',
+  chile: 'America/Santiago',
+  '智利': 'America/Santiago',
+  cn: 'Asia/Shanghai',
+  china: 'Asia/Shanghai',
+  '中国': 'Asia/Shanghai',
+};
+
+export function buyerLocalClockServer(timezone?: string, country?: string): {
+  timezone: string;
+  localTime: string;
+  isWorkingNow: boolean;
+} {
+  const direct = (timezone ?? '').trim();
+  const byCountry = COUNTRY_TIMEZONE_FALLBACK[(country ?? '').trim().toLowerCase()] ?? '';
+  const tz = direct || byCountry;
+  if (!tz) return { timezone: '', localTime: '', isWorkingNow: false };
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: tz,
+      weekday: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false,
+    }).formatToParts(new Date());
+    const weekday = parts.find((p) => p.type === 'weekday')?.value ?? '';
+    const hourRaw = Number(parts.find((p) => p.type === 'hour')?.value ?? 'NaN');
+    const minute = parts.find((p) => p.type === 'minute')?.value ?? '00';
+    if (Number.isNaN(hourRaw)) return { timezone: tz, localTime: '', isWorkingNow: false };
+    const hour = hourRaw === 24 ? 0 : hourRaw;
+    const isWeekday = weekday !== 'Sat' && weekday !== 'Sun';
+    return {
+      timezone: tz,
+      localTime: `${String(hour).padStart(2, '0')}:${minute}`,
+      isWorkingNow: isWeekday && hour >= 9 && hour < 18,
+    };
+  } catch {
+    return { timezone: tz, localTime: '', isWorkingNow: false };
+  }
+}
+
+export interface SalesWorkAutoProgress {
+  currentStep: number;
+  totalSteps: number;
+  latestStatus: string;
+  daysSinceLast: number | null;
+  nextRunAt: Date | null;
+  paused: boolean;
+  pausedReason: string;
+  timingHint: string;
+}
+
+export interface SalesWorkTrustAsset {
+  id: string;
+  kind: 'proof' | 'offer' | 'product';
+  label: string;
+  text: string;
+}
+
+function buildAutoProgress(params: {
+  outreachStep?: number;
+  outreachLastAt?: Date | null;
+  lastContactAt?: Date | null;
+  automationLetters: { status: string; step: number | null; at?: Date | null }[];
+  enrollment?: {
+    status: string;
+    currentStep?: number;
+    nextRunAt?: Date | null;
+    lastSentAt?: Date | null;
+    pausedReason?: string;
+  } | null;
+}): SalesWorkAutoProgress {
+  const latestAuto = params.automationLetters[0];
+  const stepFromLetters = params.automationLetters.reduce((max, l) => Math.max(max, l.step ?? 0), 0);
+  const currentStep = Math.min(
+    3,
+    Math.max(stepFromLetters, params.outreachStep ?? 0, params.enrollment?.currentStep ?? 0),
+  );
+  const lastAt =
+    latestAuto?.at ?? params.enrollment?.lastSentAt ?? params.outreachLastAt ?? params.lastContactAt ?? null;
+  const daysSinceLast = lastAt
+    ? Math.max(0, Math.floor((Date.now() - new Date(lastAt).getTime()) / 86_400_000))
+    : null;
+  const paused = params.enrollment?.status === 'paused';
+  const pausedReason = params.enrollment?.pausedReason ?? '';
+  const latestStatus = paused
+    ? 'paused'
+    : latestAuto?.status ?? params.enrollment?.status ?? (currentStep > 0 ? 'sent' : 'not_started');
+
+  let timingHint = '尚未发出自动开发信，可以先核对联系人或结合卖点人工跟进。';
+  if (paused) {
+    timingHint = pausedReason
+      ? `自动开发已暂停（${pausedReason}）。`
+      : '自动开发已暂停，目前由人工直接跟进。';
+  } else if (latestAuto?.status === 'draft') {
+    timingHint = `第 ${Math.max(1, currentStep)} 封草稿待审核，确认后即可发送。`;
+  } else if (currentStep >= 3) {
+    timingHint = '3 封自动开发信均已发出，建议通过社媒或电话确认意向，不对口可直接停止跟进。';
+  } else if (currentStep > 0) {
+    if (daysSinceLast !== null && daysSinceLast >= 1) {
+      timingHint = `第 ${currentStep} 封发出已 ${daysSinceLast} 天暂未回复，现在发 WhatsApp 或 LinkedIn 提醒最合适。`;
+    } else {
+      timingHint = `第 ${currentStep} 封刚发出，可先在 LinkedIn 浏览对方资料，明天再轻提醒查收。`;
+    }
+  }
+
+  return {
+    currentStep,
+    totalSteps: 3,
+    latestStatus,
+    daysSinceLast,
+    nextRunAt: params.enrollment?.nextRunAt ?? null,
+    paused,
+    pausedReason,
+    timingHint,
+  };
+}
+
+function buildTrustAssets(params: {
+  project?: {
+    moq?: string;
+    brandProfile?: {
+      approvedProofBlocks?: { id: string; slot?: string; label: string; text: string; enabled?: boolean }[];
+      approvedOffers?: { id: string; label: string; actionText: string; enabled?: boolean }[];
+    };
+  } | null;
+  products: { _id: Types.ObjectId; name: string; category?: string; moq?: string; leadTime?: string }[];
+}): SalesWorkTrustAsset[] {
+  const assets: SalesWorkTrustAsset[] = [];
+  for (const block of params.project?.brandProfile?.approvedProofBlocks ?? []) {
+    if (block.enabled === false) continue;
+    if (!block.text?.trim()) continue;
+    assets.push({
+      id: `proof:${block.id}`,
+      kind: 'proof',
+      label: block.label?.trim() || '实力证明',
+      text: block.text.trim(),
+    });
+    if (assets.length >= 3) break;
+  }
+  for (const offer of params.project?.brandProfile?.approvedOffers ?? []) {
+    if (offer.enabled === false) continue;
+    if (!offer.actionText?.trim()) continue;
+    assets.push({
+      id: `offer:${offer.id}`,
+      kind: 'offer',
+      label: offer.label?.trim() || '可提供支持',
+      text: offer.actionText.trim(),
+    });
+    if (assets.length >= 5) break;
+  }
+  for (const p of params.products) {
+    const meta = [p.moq ? `MOQ ${p.moq}` : '', p.leadTime ? `交期 ${p.leadTime}` : '']
+      .filter(Boolean)
+      .join(' · ');
+    assets.push({
+      id: `product:${String(p._id)}`,
+      kind: 'product',
+      label: p.name,
+      text: meta ? `${p.name}（${meta}）` : p.name,
+    });
+    if (assets.length >= 6) break;
+  }
+  return assets;
+}
+
 function buildCoopGuidance(params: {
   mission: SalesWorkCoopMission;
   isGenericEmail: boolean;
@@ -192,7 +442,9 @@ function buildCoopGuidance(params: {
   automationLetters: { status: string; step: number | null }[];
   totalLetters: number;
   quotationsCount: number;
+  quoteStaleDays?: number | null;
   reviewRequired: boolean;
+  autoPaused?: boolean;
 }): { autoSummary: string; humanGuidance: string } {
   const latestAuto = params.automationLetters[0];
   const latestStatusLabel = latestAuto
@@ -202,44 +454,48 @@ function buildCoopGuidance(params: {
         ? '草稿待审'
         : latestAuto.status
     : '';
-  const autoSummary = params.reviewRequired
-    ? '自动开发触发复核提醒，已暂缓自动发送，等待人工确认。'
-    : latestAuto
-      ? `自动开发已推进至第 ${latestAuto.step ?? 1} 封（${latestStatusLabel}），按计划跟进中。`
-      : params.totalLetters > 0
-        ? `已有 ${params.totalLetters} 封往来邮件记录。`
-        : !params.email?.trim()
-          ? '缺少联系邮箱，暂无法发送自动开发邮件。'
-          : params.isGenericEmail
-            ? '当前为通用邮箱，建议补充采购负责人直连邮箱。'
-            : '尚未进入自动开发序列。';
+  const autoSummary = params.autoPaused
+    ? '自动开发已暂停，避免与人工跟进撞车。'
+    : params.reviewRequired
+      ? '自动开发触发复核提醒，已暂缓自动发送，等待人工确认。'
+      : latestAuto
+        ? `自动开发已推进至第 ${latestAuto.step ?? 1} 封（${latestStatusLabel}），按计划跟进中。`
+        : params.totalLetters > 0
+          ? `已有 ${params.totalLetters} 封往来邮件记录。`
+          : !params.email?.trim()
+            ? '缺少联系邮箱，暂无法发送自动开发邮件。'
+            : params.isGenericEmail
+              ? '当前为公共邮箱，建议先找到采购负责人直连邮箱。'
+              : '尚未进入自动开发队列。';
 
   if (params.mission === 'closing') {
     return {
       autoSummary,
       humanGuidance:
         params.quotationsCount > 0
-          ? `已有 ${params.quotationsCount} 份关联报价，建议直接推进报价确认、打样与交期沟通。`
-          : '客户处于高意向阶段，建议直接推进核价、打样或商务确认。',
+          ? params.quoteStaleDays && params.quoteStaleDays >= 3
+            ? `报价已发出 ${params.quoteStaleDays} 天未更新，建议今天发消息确认预算与打样安排。`
+            : `已有 ${params.quotationsCount} 份关联报价，建议直接推进报价确认、打样与交期沟通。`
+          : '客户意向较高，建议直接推进核价、打样或具体规格确认。',
     };
   }
   if (params.mission === 'gatekeeper') {
     return {
       autoSummary,
       humanGuidance: !params.email?.trim()
-        ? '建议通过官网或 LinkedIn 查找采购负责人，并在下方补录联系方式。'
-        : '当前为通用邮箱，建议查找具体采购负责人并补录直连联系方式。',
+        ? '建议去官网或 LinkedIn 找到采购负责人，并在下方补录直连联系方式。'
+        : '当前为 info/sales 公共邮箱，建议找到采购负责人直连邮箱或再加一位老板/品牌负责人。',
     };
   }
   if (params.mission === 'cross_channel') {
     return {
       autoSummary,
-      humanGuidance: '开发邮件已触达，建议通过 WhatsApp、LinkedIn 或简短电话提醒客户查收。',
+      humanGuidance: '开发邮件已触达，建议趁客户上班时间通过 WhatsApp、LinkedIn 或简短电话提醒查收。',
     };
   }
   return {
     autoSummary,
-    humanGuidance: '重点潜在客户，建议结合产品实拍、小单试销或样品方案切入沟通。',
+    humanGuidance: '重点潜在客户，建议结合产品实拍、小单试销或免费寄样切入沟通。',
   };
 }
 
@@ -261,9 +517,9 @@ function statusRank(status?: string): number {
 
 function precisionTitle(customer: { email?: string; status?: string }): string {
   if (HIGH_INTENT_STATUSES.has(customer.status ?? '')) return '高意向客户 · 推进报价与成单';
-  if (!customer.email?.trim() || isGenericMailbox(customer.email)) return '补全采购决策人联系方式';
-  if (customer.status === 'contacted') return '跨渠道跟进 · 社媒与电话触达';
-  return '重点潜在客户 · 定制跟进';
+  if (!customer.email?.trim() || isGenericMailbox(customer.email)) return '找采购负责人并补录联系方式';
+  if (customer.status === 'contacted') return '社媒与电话跟进 · 提醒查看邮件';
+  return '重点客户跟进 · 结合卖点切入';
 }
 
 function precisionReason(customer: { email?: string; grade?: string; status?: string; industry?: string }): string {
@@ -272,9 +528,9 @@ function precisionReason(customer: { email?: string; grade?: string; status?: st
   if (HIGH_INTENT_STATUSES.has(customer.status ?? '')) {
     parts.push('高意向阶段，优先推进报价与寄样');
   } else if (!customer.email?.trim()) {
-    parts.push('缺少主邮箱，需补全联系人');
+    parts.push('缺少主邮箱，需找到采购联系人');
   } else if (isGenericMailbox(customer.email)) {
-    parts.push('当前为通用邮箱，建议补充采购负责人');
+    parts.push('当前为公共邮箱，建议找采购负责人直连邮箱');
   } else if (customer.status === 'contacted') {
     parts.push('已有邮件触达，适合社媒或电话跟进');
   } else {
@@ -472,13 +728,27 @@ export async function prepareSalesWork(actor: AuthUser, requestedDay?: string) {
   ]);
   const recentPrecisionIds = new Set(recentPrecisionTasks.map((t) => String(t.customerId)));
 
-  const candidates = await Customer.find({
+  const candidatesRaw = await Customer.find({
     ...ownedCustomerScope(actor),
     _id: { $nin: [...excludedIds].map((id) => new Types.ObjectId(id)) },
     status: { $nin: TERMINAL_STATUSES },
   })
-    .select('_id name company email grade status lastContactAt createdAt industry country interestedProducts')
+    .select('_id name company email grade status lastContactAt createdAt industry country interestedProducts outreachStep outreachLastAt outreachRepliedAt outreachAbandonedAt letterCount')
     .lean();
+
+  const coolingCutoff = Date.now() - AUTO_COOLING_OFF_DAYS * 86_400_000;
+  const candidates = candidatesRaw.filter((c) => {
+    if (HIGH_INTENT_STATUSES.has(c.status ?? '')) return true;
+    if (c.outreachAbandonedAt && new Date(c.outreachAbandonedAt).getTime() >= coolingCutoff) {
+      return false;
+    }
+    const touches = Math.max(c.outreachStep ?? 0, c.letterCount ?? 0);
+    const lastTouch = c.outreachLastAt ?? c.lastContactAt;
+    if (touches >= 3 && !c.outreachRepliedAt && lastTouch && new Date(lastTouch).getTime() >= coolingCutoff) {
+      return false;
+    }
+    return true;
+  });
 
   candidates.sort((a, b) => {
     const aRecent = recentPrecisionIds.has(String(a._id)) ? 1 : 0;
@@ -601,38 +871,56 @@ export async function listSalesWork(actor: AuthUser, input: SalesWorkList) {
   ]);
   const rowCustomerIds = rows.map((r) => r.customerId);
   const projectId = requireProjectId(actor);
-  const [people, held, letterCustomerIds, quoteCustomerIds] = await Promise.all([
+  const [people, held, letterCustomerIds, quoteRows] = await Promise.all([
     Customer.find({ ...ownedCustomerScope(actor), _id: { $in: rowCustomerIds } })
-      .select('name company country industry grade status email timezone')
+      .select('name company country industry grade status email timezone outreachStep outreachLastAt lastContactAt tags')
       .lean(),
     rows.length ? reviewCustomers(actor, rows) : Promise.resolve(new Set<string>()),
     rowCustomerIds.length
       ? DevelopmentLetter.distinct('customerId', { projectId, customerId: { $in: rowCustomerIds } })
       : Promise.resolve([]),
     rowCustomerIds.length
-      ? Quotation.distinct('customerId', { projectId, customerId: { $in: rowCustomerIds } })
+      ? Quotation.find({ projectId, customerId: { $in: rowCustomerIds } })
+          .sort({ createdAt: -1 })
+          .select('customerId status createdAt')
+          .lean()
       : Promise.resolve([]),
   ]);
   const names = new Map(people.map((c) => [String(c._id), c]));
   const hasLettersSet = new Set(letterCustomerIds.map((id) => String(id)));
-  const hasQuotesSet = new Set(quoteCustomerIds.map((id) => String(id)));
-  return {
-    day: context.day,
-    timezone: context.timezone,
-    target: context.target,
-    items: rows.map((r) => {
-      const c = names.get(String(r.customerId));
-      const rev = needsReview(held, r);
-      const cid = String(r.customerId);
-      const mission = classifyCoopMission({
-        status: c?.status,
-        email: c?.email,
-        hasLetters: hasLettersSet.has(cid),
-        quotationsCount: hasQuotesSet.has(cid) ? 1 : 0,
-        sourceKind: r.sourceKind,
-        reviewRequired: rev,
-      });
-      return {
+  const latestQuoteByCustomer = new Map<string, { status: string; createdAt: Date }>();
+  for (const q of quoteRows) {
+    const cid = String(q.customerId);
+    if (!latestQuoteByCustomer.has(cid)) {
+      latestQuoteByCustomer.set(cid, { status: q.status, createdAt: q.createdAt });
+    }
+  }
+
+  const mappedItems = rows.map((r, idx) => {
+    const c = names.get(String(r.customerId));
+    const rev = needsReview(held, r);
+    const cid = String(r.customerId);
+    const latestQuote = latestQuoteByCustomer.get(cid);
+    const quoteStaleDays =
+      latestQuote && ['sent', 'draft'].includes(latestQuote.status)
+        ? Math.max(0, Math.floor((Date.now() - new Date(latestQuote.createdAt).getTime()) / 86_400_000))
+        : null;
+    const mission = classifyCoopMission({
+      status: c?.status,
+      email: c?.email,
+      hasLetters: hasLettersSet.has(cid),
+      quotationsCount: latestQuote ? 1 : 0,
+      sourceKind: r.sourceKind,
+      reviewRequired: rev,
+    });
+    const clock = buyerLocalClockServer(c?.timezone, c?.country);
+    const lastTouchAt = c?.outreachLastAt ?? c?.lastContactAt ?? null;
+    const daysSinceLastLetter = lastTouchAt
+      ? Math.max(0, Math.floor((Date.now() - new Date(lastTouchAt).getTime()) / 86_400_000))
+      : null;
+    return {
+      idx,
+      item: {
         ...taskDto(r),
         reviewRequired: rev,
         customer: {
@@ -645,10 +933,46 @@ export async function listSalesWork(actor: AuthUser, input: SalesWorkList) {
           hasEmail: Boolean(c?.email?.trim()),
           isGenericEmail: isGenericMailbox(c?.email),
           mission,
-          timezone: c?.timezone ?? '',
+          timezone: clock.timezone || c?.timezone || '',
+          localTime: clock.localTime,
+          isWorkingNow: clock.isWorkingNow,
+          autoStep: c?.outreachStep ?? 0,
+          daysSinceLastLetter,
+          quoteStaleDays,
+          focusTags: (c?.tags ?? []).slice(0, 6),
         },
-      };
-    }),
+      },
+    };
+  });
+
+  if (input.view === 'today' && !input.search && input.page === 1) {
+    const priorityTier = (entry: (typeof mappedItems)[number]) => {
+      const cust = entry.item.customer;
+      const isHotBuyer = HIGH_INTENT_STATUSES.has(cust.status) || cust.quoteStaleDays !== null;
+      if (isHotBuyer) return 1;
+      if (cust.mission === 'cross_channel' && cust.isWorkingNow) return 2;
+      if (cust.mission === 'cross_channel' || (cust.mission === 'bespoke' && gradeRank(cust.grade) >= 2)) return 3;
+      if (cust.mission === 'gatekeeper' || cust.mission === 'closing') return 4;
+      return 5;
+    };
+    mappedItems.sort((a, b) => {
+      const tierDiff = priorityTier(a) - priorityTier(b);
+      if (tierDiff !== 0) return tierDiff;
+      const workDiff = Number(b.item.customer.isWorkingNow) - Number(a.item.customer.isWorkingNow);
+      if (workDiff !== 0) return workDiff;
+      const gDiff = gradeRank(b.item.customer.grade) - gradeRank(a.item.customer.grade);
+      if (gDiff !== 0) return gDiff;
+      const emailDiff = Number(b.item.customer.hasEmail) - Number(a.item.customer.hasEmail);
+      if (emailDiff !== 0) return emailDiff;
+      return a.idx - b.idx;
+    });
+  }
+
+  return {
+    day: context.day,
+    timezone: context.timezone,
+    target: context.target,
+    items: mappedItems.map((m) => m.item),
     total,
     page: input.page,
     limit: LIMIT,
@@ -658,7 +982,7 @@ export async function listSalesWork(actor: AuthUser, input: SalesWorkList) {
 
 export async function getSalesWork(id: string, actor: AuthUser) {
   const { task, customer } = await taskOrThrow(id, actor);
-  const [held, letters, recentFollowUps, quotations, latestAnalysis, projectDoc, productsWithImages] = await Promise.all([
+  const [held, letters, recentFollowUps, quotations, latestAnalysis, projectDoc, activeProducts, enrollment] = await Promise.all([
     reviewCustomers(actor, [task]),
     DevelopmentLetter.find({ projectId: task.projectId, customerId: task.customerId })
       .sort({ createdAt: -1 })
@@ -689,15 +1013,23 @@ export async function getSalesWork(id: string, actor: AuthUser) {
         })
           .sort({ createdAt: -1 })
           .lean(),
-    Project.findById(task.projectId).select('name industry coverImage brandProfile.brandKey').lean(),
+    Project.findById(task.projectId)
+      .select('name industry moq coverImage brandProfile.brandKey brandProfile.approvedProofBlocks brandProfile.approvedOffers')
+      .lean(),
     Product.find({
       projectId: task.projectId,
       status: 'active',
-      imageUrl: { $exists: true, $nin: ['', null] },
     })
       .sort({ updatedAt: -1 })
       .limit(30)
-      .select('name category imageUrl')
+      .select('name category imageUrl moq leadTime')
+      .lean(),
+    OutreachAutomationEnrollment.findOne({
+      projectId: task.projectId,
+      customerId: task.customerId,
+    })
+      .sort({ updatedAt: -1 })
+      .select('status currentStep nextRunAt lastSentAt pausedReason')
       .lean(),
   ]);
 
@@ -715,6 +1047,22 @@ export async function getSalesWork(id: string, actor: AuthUser) {
     sourceKind: task.sourceKind,
     reviewRequired,
   });
+  const latestQuote = quotations[0];
+  const quoteStaleDays =
+    latestQuote && ['sent', 'draft'].includes(latestQuote.status)
+      ? Math.max(0, Math.floor((Date.now() - new Date(latestQuote.createdAt).getTime()) / 86_400_000))
+      : null;
+  const autoProgress = buildAutoProgress({
+    outreachStep: customer.outreachStep,
+    outreachLastAt: customer.outreachLastAt,
+    lastContactAt: customer.lastContactAt,
+    automationLetters: automationLetters.map((l) => ({
+      status: l.status,
+      step: l.outreachStep ?? null,
+      at: l.sentAt ?? l.scheduledAt ?? l.createdAt,
+    })),
+    enrollment,
+  });
   const coop = buildCoopGuidance({
     mission,
     isGenericEmail,
@@ -722,8 +1070,12 @@ export async function getSalesWork(id: string, actor: AuthUser) {
     automationLetters: automationLetters.map((l) => ({ status: l.status, step: l.outreachStep ?? null })),
     totalLetters: letters.length,
     quotationsCount: quotations.length,
+    quoteStaleDays,
     reviewRequired,
+    autoPaused: autoProgress.paused,
   });
+  const clock = buyerLocalClockServer(customer.timezone, customer.country);
+  const productsWithImages = activeProducts.filter((p) => typeof p.imageUrl === 'string' && p.imageUrl.trim().length > 0);
   const visualBackdrop = resolveVisualBackdrop({
     project: projectDoc,
     customer: { id: customer.id, industry: customer.industry, interestedProducts: customer.interestedProducts },
@@ -731,6 +1083,16 @@ export async function getSalesWork(id: string, actor: AuthUser) {
       name: p.name,
       category: p.category,
       imageUrl: p.imageUrl,
+    })),
+  });
+  const trustAssets = buildTrustAssets({
+    project: projectDoc,
+    products: activeProducts.map((p) => ({
+      _id: p._id,
+      name: p.name,
+      category: p.category,
+      moq: p.moq,
+      leadTime: p.leadTime,
     })),
   });
 
@@ -744,6 +1106,12 @@ export async function getSalesWork(id: string, actor: AuthUser) {
       isGenericEmail,
       mission,
       coop,
+      autoProgress,
+      trustAssets,
+      focusTags: customer.tags ?? [],
+      isWorkingNow: clock.isWorkingNow,
+      localTime: clock.localTime,
+      quoteStaleDays,
       visualBackdrop,
       phone: customer.phone ?? '',
       title: customer.title ?? '',
@@ -760,7 +1128,7 @@ export async function getSalesWork(id: string, actor: AuthUser) {
       moq: customer.moq ?? '',
       requirementNotes: customer.requirementNotes ?? '',
       notes: customer.notes ?? '',
-      alternateContacts: (customer.alternateContacts ?? []).slice(0, 5).map((c) => ({
+      alternateContacts: (customer.alternateContacts ?? []).slice(0, 8).map((c) => ({
         name: c.name ?? '',
         email: c.email,
         title: c.title ?? '',
@@ -908,4 +1276,218 @@ export async function updateSalesWork(id: string, input: UpdateSalesWork, actor:
     result = task;
   });
   return { task: taskDto(result!, true), idempotent };
+}
+
+/**
+ * Synergy actions linking human precision work back into automated outreach:
+ * - disqualify: pause active auto-outreach enrollments and complete the card so daily quota isn't wasted.
+ * - save_focus: persist verified buying focus points onto Customer.tags & requirementNotes so AI follow-ups tailor around them.
+ * - add_contact: either update the primary contact or append a 2nd key decision-maker into alternateContacts.
+ */
+export async function runSalesWorkSynergyAction(
+  id: string,
+  input: SalesWorkSynergyAction,
+  actor: AuthUser,
+) {
+  const { task, customer } = await taskOrThrow(id, actor);
+  const now = new Date();
+
+  if (input.action === 'disqualify') {
+    const reason = input.reason?.trim() || '人工核实不对口，已停止自动开发';
+    const pauseResult = await OutreachAutomationEnrollment.updateMany(
+      {
+        projectId: task.projectId,
+        customerId: task.customerId,
+        status: { $in: ['active', 'blocked'] },
+      },
+      {
+        $set: {
+          status: 'paused',
+          pauseOrigin: 'manual',
+          pausedAt: now,
+          pausedReason: reason,
+        },
+      },
+    );
+
+    if (task.status !== 'completed') {
+      const today = dayIn(task.timezone);
+      task.note = task.note?.trim() ? `${task.note.trim()}\n${reason}` : reason;
+      task.status = 'completed';
+      task.completedAt = now;
+      task.completedDay = today;
+      task.version += 1;
+      task.history.push({
+        ...event(actor, 'complete', task.plannedDay, reason),
+        checks: [...task.checks],
+      });
+      await task.save();
+    }
+
+    return {
+      action: 'disqualify' as const,
+      pausedEnrollments: pauseResult.modifiedCount ?? 0,
+      task: taskDto(task, true),
+    };
+  }
+
+  if (input.action === 'save_focus') {
+    const selected = [...new Set(input.tags.map((t) => t.trim()).filter(Boolean))];
+    const existingOtherTags = (customer.tags ?? []).filter((t) => !CURATED_FOCUS_TAGS.has(t));
+    const mergedTags = [...new Set([...existingOtherTags, ...selected])].slice(0, 30);
+    customer.tags = mergedTags;
+
+    const focusLine = selected.length > 0 ? `【重点卖点】${selected.join('、')}` : '';
+    const extraLine = input.note?.trim() ? `【人工补充】${input.note.trim()}` : '';
+    const cleanedExisting = (customer.requirementNotes ?? '')
+      .split(/\r?\n/)
+      .filter((line) => !line.startsWith('【重点卖点】') && (!extraLine || !line.startsWith('【人工补充】')))
+      .join('\n')
+      .trim();
+    const nextNotes = [focusLine, extraLine, cleanedExisting].filter(Boolean).join('\n').slice(0, 5000);
+    customer.requirementNotes = nextNotes;
+    await customer.save();
+
+    return {
+      action: 'save_focus' as const,
+      focusTags: customer.tags,
+      requirementNotes: customer.requirementNotes ?? '',
+    };
+  }
+
+  // add_contact (primary replacement OR secondary decision-maker)
+  const emailLower = input.email.trim().toLowerCase();
+  if (input.mode === 'primary') {
+    const conflict = await Customer.findOne({
+      projectId: task.projectId,
+      email: emailLower,
+      _id: { $ne: customer._id },
+      archivedAt: { $exists: false },
+    })
+      .select('_id name company')
+      .lean();
+    if (conflict) {
+      throw ApiError.conflict(`该邮箱已归属客户「${conflict.company || conflict.name}」，请勿重复绑定`);
+    }
+    customer.email = emailLower;
+    if (input.name?.trim()) customer.name = input.name.trim();
+    if (input.title?.trim()) customer.title = input.title.trim();
+    if (input.whatsapp?.trim()) customer.whatsapp = input.whatsapp.trim();
+    if (input.linkedin?.trim()) customer.linkedin = input.linkedin.trim();
+    await customer.save();
+    return {
+      action: 'add_contact' as const,
+      mode: 'primary' as const,
+      email: customer.email,
+      name: customer.name,
+      title: customer.title ?? '',
+      alternateContacts: (customer.alternateContacts ?? []).slice(0, 8).map((c) => ({
+        name: c.name ?? '',
+        email: c.email,
+        title: c.title ?? '',
+        roleCategory: c.roleCategory ?? 'other',
+      })),
+    };
+  }
+
+  // mode === 'secondary': add or update in alternateContacts without overwriting primary email
+  const currentAlts = [...(customer.alternateContacts ?? [])];
+  const existingIdx = currentAlts.findIndex((c) => c.email.toLowerCase() === emailLower);
+  const entry = {
+    name: input.name?.trim() || undefined,
+    email: emailLower,
+    title: input.title?.trim() || undefined,
+    roleCategory: input.roleCategory,
+    source: 'manual_workbench',
+    confidence: 100,
+    discoveredAt: now,
+  };
+  if (existingIdx >= 0) {
+    currentAlts[existingIdx] = { ...currentAlts[existingIdx], ...entry };
+  } else {
+    currentAlts.unshift(entry);
+  }
+  customer.alternateContacts = currentAlts.slice(0, 10);
+  if (input.whatsapp?.trim() && !customer.whatsapp?.trim()) customer.whatsapp = input.whatsapp.trim();
+  if (input.linkedin?.trim() && !customer.linkedin?.trim()) customer.linkedin = input.linkedin.trim();
+  await customer.save();
+
+  return {
+    action: 'add_contact' as const,
+    mode: 'secondary' as const,
+    email: emailLower,
+    name: entry.name ?? '',
+    title: entry.title ?? '',
+    alternateContacts: customer.alternateContacts.slice(0, 8).map((c) => ({
+      name: c.name ?? '',
+      email: c.email,
+      title: c.title ?? '',
+      roleCategory: c.roleCategory ?? 'other',
+    })),
+  };
+}
+
+/**
+ * Weekly rolling summary of how human precision work helped automated outreach convert buyers.
+ */
+export async function getSalesWorkSynergySummary(actor: AuthUser) {
+  const projectId = requireProjectId(actor);
+  const actorObjectId = new Types.ObjectId(actor.id);
+  const since = new Date(Date.now() - 7 * 86_400_000);
+  const visibleIds = await Customer.distinct('_id', ownedCustomerScope(actor));
+
+  const [completedThisWeek, contactsChecked, quotesChecked, crossChannelDone, recentQuotes, pausedManual, focusTagged] =
+    await Promise.all([
+      SalesWorkTask.countDocuments({
+        ...taskScope(actor),
+        customerId: { $in: visibleIds },
+        status: 'completed',
+        completedAt: { $gte: since },
+      }),
+      SalesWorkTask.countDocuments({
+        ...taskScope(actor),
+        customerId: { $in: visibleIds },
+        updatedAt: { $gte: since },
+        checks: 'contact',
+      }),
+      SalesWorkTask.countDocuments({
+        ...taskScope(actor),
+        customerId: { $in: visibleIds },
+        updatedAt: { $gte: since },
+        checks: 'proposal',
+      }),
+      FollowUp.countDocuments({
+        projectId,
+        createdBy: actorObjectId,
+        followUpAt: { $gte: since },
+        method: { $in: ['whatsapp', 'phone', 'wechat', 'other'] },
+      }),
+      Quotation.countDocuments({
+        projectId,
+        customerId: { $in: visibleIds },
+        createdAt: { $gte: since },
+      }),
+      OutreachAutomationEnrollment.countDocuments({
+        projectId,
+        customerId: { $in: visibleIds },
+        status: 'paused',
+        pauseOrigin: 'manual',
+        pausedAt: { $gte: since },
+      }),
+      Customer.countDocuments({
+        ...ownedCustomerScope(actor),
+        updatedAt: { $gte: since },
+        tags: { $in: [...CURATED_FOCUS_TAGS] },
+      }),
+    ]);
+
+  return {
+    windowDays: 7,
+    completedThisWeek,
+    contactsEnriched: contactsChecked,
+    crossChannelDone,
+    quotesAdvanced: Math.max(quotesChecked, recentQuotes),
+    disqualifiedSaved: pausedManual,
+    focusTagged,
+  };
 }

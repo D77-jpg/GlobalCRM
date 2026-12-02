@@ -208,4 +208,76 @@ test('rule 1 precision backfill tops up daily roster to 15 owned high-potential 
   assert.equal(tier2.kind, 'project');
   assert.equal(tier2.theme, 'industrial');
   assert.equal(detail.customer.visualBackdrop?.theme, 'packaging');
+  assert.ok(detail.customer.autoProgress && detail.customer.autoProgress.totalSteps === 3);
+  assert.ok(Array.isArray(detail.customer.trustAssets));
+  assert.ok(Array.isArray(detail.customer.focusTags));
+});
+
+test('synergy actions (save_focus, add_contact secondary, disqualify) and weekly synergy-summary work with strict RBAC', async () => {
+  const { OutreachAutomationEnrollment: Enrollment } = await import('../src/models/OutreachAutomation');
+  const bobList = await ok('GET', '?view=today', undefined, bob);
+  const target = bobList.items[0];
+  assert.ok(target);
+
+  // RBAC: Alice cannot call synergy action on Bob's task
+  assert.equal((await request('POST', `/${target.id}/synergy`, { action: 'save_focus', tags: ['支持小单试销'] }, alice)).status, 404);
+
+  // 1. save_focus persists buying focus tags + requirementNotes
+  const focusRes = await ok('POST', `/${target.id}/synergy`, {
+    action: 'save_focus',
+    tags: ['支持小单试销', '环保与品质认证'],
+    note: '客户强调 500 个起订与 FSC 证书',
+  }, bob);
+  assert.equal(focusRes.action, 'save_focus');
+  assert.ok(focusRes.focusTags.includes('支持小单试销'));
+  assert.ok(focusRes.requirementNotes.includes('【重点卖点】支持小单试销、环保与品质认证'));
+
+  // 2. add_contact (secondary) appends 2nd decision-maker without overwriting primary email
+  const beforeDetail = await ok('GET', `/${target.id}`, undefined, bob);
+  const origEmail = beforeDetail.customer.email;
+  const contactRes = await ok('POST', `/${target.id}/synergy`, {
+    action: 'add_contact',
+    mode: 'secondary',
+    name: 'Henrik Brand',
+    email: 'henrik.brand@fictional-bob.example',
+    title: 'Brand Director',
+    roleCategory: 'brand',
+  }, bob);
+  assert.equal(contactRes.action, 'add_contact');
+  assert.equal(contactRes.mode, 'secondary');
+  assert.ok(contactRes.alternateContacts.some((c: any) => c.email === 'henrik.brand@fictional-bob.example'));
+  const afterContactDetail = await ok('GET', `/${target.id}`, undefined, bob);
+  assert.equal(afterContactDetail.customer.email, origEmail);
+  assert.ok(afterContactDetail.customer.alternateContacts.some((c: any) => c.email === 'henrik.brand@fictional-bob.example'));
+
+  // 3. disqualify pauses active enrollment and completes the task
+  await f.asA(() =>
+    Enrollment.create({
+      projectId: f.project._id,
+      campaignId: config._id,
+      userId: bob._id,
+      customerId: target.customerId,
+      status: 'active',
+      nextRunAt: new Date(),
+    }),
+  );
+  const disqRes = await ok('POST', `/${target.id}/synergy`, {
+    action: 'disqualify',
+    reason: '仅做本土服务，无包装采购需求',
+  }, bob);
+  assert.equal(disqRes.action, 'disqualify');
+  assert.equal(disqRes.pausedEnrollments, 1);
+  assert.equal(disqRes.task.status, 'completed');
+  const enrollmentAfter = await f.asA(() =>
+    Enrollment.findOne({ projectId: f.project._id, customerId: target.customerId }).lean(),
+  );
+  assert.equal(enrollmentAfter!.status, 'paused');
+  assert.equal(enrollmentAfter!.pauseOrigin, 'manual');
+
+  // 4. weekly synergy-summary returns real rolling counts
+  const summary = await ok('GET', '/synergy-summary', undefined, bob);
+  assert.equal(summary.windowDays, 7);
+  assert.ok(summary.completedThisWeek >= 1);
+  assert.ok(summary.disqualifiedSaved >= 1);
+  assert.ok(summary.focusTagged >= 1);
 });

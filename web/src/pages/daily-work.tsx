@@ -44,6 +44,7 @@ import type {
   SalesWorkAnalysisSnapshot,
   SalesWorkDetail,
   SalesWorkList,
+  SalesWorkSynergySummary,
   SalesWorkTask,
   SalesWorkVisualTheme,
 } from '@/types/sales-work';
@@ -93,6 +94,7 @@ export function DailyWorkPage(): React.JSX.Element {
   }).format(new Date());
 
   const [view, setView] = React.useState<'today' | 'overdue' | 'completed' | 'history'>('today');
+  const [workingOnly, setWorkingOnly] = React.useState(false);
   const [search, setSearch] = React.useState('');
   const [page, setPage] = React.useState(1);
   const [day, setDay] = React.useState('');
@@ -134,11 +136,29 @@ export function DailyWorkPage(): React.JSX.Element {
     setSelected('');
     setNotice('');
     setActionError('');
+    setWorkingOnly(false);
     setPage(1);
     setDay('');
   }, [projectId]);
 
   const headers = { 'x-project-id': projectId ?? '' };
+  const synergySummary = useAsync(
+    async () => {
+      if (!projectId) return null;
+      try {
+        return {
+          ...(await apiGet<SalesWorkSynergySummary>('/sales-work/synergy-summary', { headers })),
+          projectId,
+        };
+      } catch {
+        return null;
+      }
+    },
+    [projectId],
+    { fallbackMessage: '' },
+  );
+  const summaryData = synergySummary.data?.projectId === projectId ? synergySummary.data : null;
+
   const list = useAsync(
     async () => {
       const requestedProject = projectId;
@@ -259,8 +279,23 @@ export function DailyWorkPage(): React.JSX.Element {
   };
 
   const today = data?.day ?? '';
-  const items = data?.items ?? [];
+  const allItems = React.useMemo(() => data?.items ?? [], [data?.items]);
+  const workingNowCount = React.useMemo(
+    () => allItems.filter((item) => Boolean(item.customer.isWorkingNow)).length,
+    [allItems],
+  );
+  const items = React.useMemo(
+    () => (workingOnly ? allItems.filter((item) => Boolean(item.customer.isWorkingNow)) : allItems),
+    [allItems, workingOnly],
+  );
   const selectedIndex = items.findIndex((item) => item.id === selected);
+
+  React.useEffect(() => {
+    if (workingOnly && items.length > 0 && !items.some((row) => row.id === selected)) {
+      const firstOpen = items.find((row) => row.status !== 'completed') ?? items[0];
+      if (firstOpen) setSelected(firstOpen.id);
+    }
+  }, [workingOnly, items, selected]);
 
   const selectCardAt = (idx: number) => {
     if (!items.length) return;
@@ -320,7 +355,7 @@ export function DailyWorkPage(): React.JSX.Element {
       if (nextCandidate) {
         pendingSelectRef.current = nextCandidate.id;
       }
-      await Promise.all([list.run(), detail.run()]);
+      await Promise.all([list.run(), detail.run(), synergySummary.run()]);
     } catch (error) {
       if (scope.current === originalProject) setActionError(toErrorMessage(error, t('daily.error')));
     } finally {
@@ -528,6 +563,24 @@ export function DailyWorkPage(): React.JSX.Element {
                 onClick={() => navigate('/?view=overview')}
               />
             </div>
+
+            {summaryData ? (
+              <div
+                className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-[#e8dfd4]/80 bg-white/45 px-5 py-1.5 text-[11.5px] text-muted-foreground dark:border-border/70 dark:bg-surface/35"
+                data-testid="daily-weekly-synergy-bar"
+              >
+                <span className="font-medium text-foreground/85">{t('coop.weeklyBarTitle')}</span>
+                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-0.5 tabular-nums">
+                  <span>已完成 <strong className="font-semibold text-foreground">{summaryData.completedThisWeek}</strong> 张</span>
+                  <span>社媒/电话跟进 <strong className="font-semibold text-foreground">{summaryData.crossChannelDone}</strong> 次</span>
+                  <span>核实联系人 <strong className="font-semibold text-foreground">{summaryData.contactsEnriched}</strong> 位</span>
+                  <span>推进报价 <strong className="font-semibold text-foreground">{summaryData.quotesAdvanced}</strong> 单</span>
+                  {summaryData.disqualifiedSaved > 0 ? (
+                    <span>停止不对口 <strong className="font-semibold text-emerald-700 dark:text-emerald-300">{summaryData.disqualifiedSaved}</strong> 位</span>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
           </section>
 
           {list.error ? <ErrorState description={list.error} onRetry={() => void list.run()} /> : null}
@@ -545,6 +598,7 @@ export function DailyWorkPage(): React.JSX.Element {
                       aria-pressed={view === item}
                       onClick={() => {
                         setView(item);
+                        setWorkingOnly(false);
                         setPage(1);
                       }}
                       className={cn(
@@ -560,6 +614,30 @@ export function DailyWorkPage(): React.JSX.Element {
                       {item === 'overdue' && data ? <span className="tabular-nums opacity-85">({data.stats.overdue})</span> : null}
                     </button>
                   ))}
+
+                  <button
+                    type="button"
+                    aria-pressed={workingOnly}
+                    disabled={workingNowCount === 0 && !workingOnly}
+                    data-testid="daily-working-now-filter"
+                    onClick={() => setWorkingOnly((v) => !v)}
+                    className={cn(
+                      'inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-xs font-medium transition-colors disabled:opacity-45',
+                      workingOnly
+                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                        : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/15 dark:text-emerald-300',
+                    )}
+                  >
+                    <span
+                      className={cn(
+                        'h-1.5 w-1.5 rounded-full',
+                        workingOnly ? 'bg-white' : workingNowCount > 0 ? 'bg-emerald-500' : 'bg-muted-foreground/50',
+                      )}
+                      aria-hidden
+                    />
+                    <span>{t('coop.workingNowFilter')}</span>
+                    <span className="tabular-nums opacity-90">({workingNowCount})</span>
+                  </button>
 
                   <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
                     {t('battleCard.sprintProgress', { completed: todayCompleted, total: todayTotal || (data?.target ?? 15) })}
@@ -701,7 +779,14 @@ export function DailyWorkPage(): React.JSX.Element {
                 onOpenLetterDialog={(useAiDraft) => void openDirectLetterDialog(useAiDraft)}
                 onOpenFollowUpDialog={() => setFollowUpOpen(true)}
                 onCustomerUpdated={async () => {
-                  await Promise.all([list.run(), detail.run(), overview.run()]);
+                  await Promise.all([list.run(), detail.run(), overview.run(), synergySummary.run()]);
+                }}
+                onDisqualifyDone={async () => {
+                  const nextOpen =
+                    items.slice(selectedIndex + 1).find((row) => row.status !== 'completed') ??
+                    items.find((row) => row.id !== info.task.id && row.status !== 'completed');
+                  if (nextOpen) pendingSelectRef.current = nextOpen.id;
+                  await Promise.all([list.run(), detail.run(), overview.run(), synergySummary.run()]);
                 }}
               />
             ) : (
@@ -730,6 +815,7 @@ export function DailyWorkPage(): React.JSX.Element {
         onSent={() => {
           void detail.run();
           void overview.run();
+          void synergySummary.run();
         }}
       />
 
@@ -743,6 +829,7 @@ export function DailyWorkPage(): React.JSX.Element {
           onSaved={() => {
             void detail.run();
             void overview.run();
+            void synergySummary.run();
           }}
         />
       ) : null}

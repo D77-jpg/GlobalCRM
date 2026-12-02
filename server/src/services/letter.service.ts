@@ -12,6 +12,7 @@ import { newMessageId, processMailJob } from './mail-queue.service';
 import { safeMailHtml } from './mail-security';
 import { prepareTrackedHtml, trackingSummary, type TrackingSummary } from './mail-tracking.service';
 import { MailMessage } from '../models/MailMessage';
+import { OutreachAutomationEnrollment } from '../models/OutreachAutomation';
 import { resolveSenderIdentity } from './mail-account.service';
 import { hasOutreachReplySince } from './outreach-followup.service';
 import type { QuotationLetterAttachment } from '../models/DevelopmentLetter';
@@ -958,6 +959,29 @@ async function persistAndSend(options: {
   // picks the task up if this HTTP request disconnects or the process restarts.
   if (!options.scheduledAt) await processMailJob(String(letter._id));
   letter = (await DevelopmentLetter.findOne({ _id: letter._id, projectId: customer.projectId }).select('+bcc'))!;
+  // Anti-collision safeguard: when a salesperson sends a manual email (not triggered by automation),
+  // push any active automatic outreach enrollment's nextRunAt forward by at least 4 days so the buyer
+  // does not receive an automated email right after a human touch.
+  if (
+    !options.automationCampaignId &&
+    !options.saveAsDraft &&
+    ['queued', 'scheduled', 'sent', 'opened'].includes(letter.status)
+  ) {
+    try {
+      const deferUntil = new Date(Date.now() + 4 * 86_400_000);
+      await OutreachAutomationEnrollment.updateMany(
+        {
+          projectId: customer.projectId,
+          customerId: customer._id,
+          status: 'active',
+          nextRunAt: { $lt: deferUntil },
+        },
+        { $set: { nextRunAt: deferUntil } },
+      );
+    } catch {
+      // Non-fatal: never block a manual email send if enrollment deferral fails.
+    }
+  }
   const refreshed = await Customer.findOne({ _id: customer._id, projectId: customer.projectId });
   return {
     letter: toLetterDto(letter.toObject() as unknown as Record<string, unknown>, userId),
