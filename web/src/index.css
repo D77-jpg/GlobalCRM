@@ -604,7 +604,7 @@
 .work-page-mount > div { height: 100%; }
 .work-page-layer { transform: translateZ(0); }
 .work-page-layer > * { pointer-events: auto; }
-.work-page-layer [data-ui="dialog"] { max-width: calc(100% - 2rem); width: calc(100% - 2rem); max-height: calc(100% - 2rem); }
+.work-page-layer [data-ui="dialog"] { width: calc(100% - 2rem); max-height: calc(100% - 2rem); }
 .work-pane { container-type: inline-size; }
 @container (max-width: 760px) {
   .work-page-scroll { padding: 1rem; }

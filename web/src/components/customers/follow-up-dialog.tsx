@@ -10,7 +10,7 @@ import * as React from 'react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
-import { NotebookPen, TriangleAlert } from 'lucide-react';
+import { Mail, MessageSquare, MoreHorizontal, NotebookPen, Phone, TriangleAlert } from 'lucide-react';
 import {
   Dialog,
   DialogContent,
@@ -23,10 +23,11 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label, FieldMessage, RequiredMark } from '@/components/ui/label';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Alert, AlertDescription } from '@/components/ui/alert';
+import { WhatsAppIcon } from '@/components/common/brand-icons';
 import { ApiClientError } from '@/lib/api';
 import { toInputDate } from '@/lib/format';
+import { cn } from '@/lib/utils';
 import {
   defaultFollowUpFormValues,
   followUpFormSchema,
@@ -194,15 +195,24 @@ export function FollowUpDialog({
 
   const fieldError = (name: keyof FollowUpFormValues): string | undefined => errors[name]?.message;
 
+  const setQuickNextDate = (offsetDays: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() + offsetDays);
+    const iso = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    setValue('nextFollowUpAt', iso, { shouldValidate: true, shouldDirty: true });
+  };
+
   return (
     <Dialog open={open} onOpenChange={(next) => !submitting && onOpenChange(next)}>
-      <DialogContent className="max-w-xl" data-no-translate>
-        <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
-            <NotebookPen className="h-4 w-4 text-primary" aria-hidden />
-            {t(isEdit ? 'followup.edit' : 'followup.new')}
+      <DialogContent className="max-w-[540px] gap-0 rounded-2xl p-0" data-no-translate>
+        <DialogHeader className="border-b border-border/80 bg-surface/50 px-5 py-4">
+          <DialogTitle className="flex items-center gap-2 text-base">
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg border border-border bg-card text-foreground shadow-xs">
+              <NotebookPen className="h-3.5 w-3.5" aria-hidden />
+            </span>
+            <span>{t(isEdit ? 'followup.edit' : 'followup.new')}</span>
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="text-xs">
             {customerName ? t('account.boardFollowUpCustomer', { name: customerName })
               : t(isEdit ? 'followup.editHint' : 'followup.newHint')}
           </DialogDescription>
@@ -215,7 +225,7 @@ export function FollowUpDialog({
             void submit();
           }}
         >
-          <div className="-mx-1 min-h-0 flex-1 space-y-4 overflow-y-auto px-1 py-1">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
             {serverError ? (
               <Alert variant="destructive">
                 <TriangleAlert aria-hidden />
@@ -223,95 +233,156 @@ export function FollowUpDialog({
               </Alert>
             ) : null}
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Field label={t('followup.method')} required htmlFor="fu-method" error={fieldError('method')}>
-                <Select
-                  value={methodValue}
-                  onValueChange={(value) => setValue('method', value as FollowUpMethod, { shouldValidate: true })}
-                >
-                  <SelectTrigger id="fu-method" invalid={Boolean(errors.method)}>
-                    <SelectValue placeholder={t('followup.method')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {FOLLOW_UP_METHOD_OPTIONS.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {t(`followup.method.${option.value}`)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
+            {/* 1-Click Channel Selector Pills */}
+            <Field label={t('followup.method')} required htmlFor="fu-method" error={fieldError('method')}>
+              <div id="fu-method" className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('followup.method')}>
+                {FOLLOW_UP_METHOD_OPTIONS.map((option) => {
+                  const active = methodValue === option.value;
+                  const isWa = option.value === 'whatsapp';
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setValue('method', option.value as FollowUpMethod, { shouldValidate: true })}
+                      className={cn(
+                        'inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        active
+                          ? isWa
+                            ? 'border-[#16a34a] bg-[#16a34a] text-white shadow-xs'
+                            : 'border-foreground bg-foreground text-background shadow-xs'
+                          : 'border-border bg-card text-foreground/85 hover:border-foreground/40 hover:bg-surface',
+                      )}
+                    >
+                      {option.value === 'email' ? (
+                        <Mail className="h-3.5 w-3.5" aria-hidden />
+                      ) : option.value === 'whatsapp' ? (
+                        <WhatsAppIcon monochrome={active} className="h-3.5 w-3.5" />
+                      ) : option.value === 'phone' ? (
+                        <Phone className="h-3.5 w-3.5" aria-hidden />
+                      ) : option.value === 'chat' ? (
+                        <MessageSquare className="h-3.5 w-3.5" aria-hidden />
+                      ) : (
+                        <MoreHorizontal className="h-3.5 w-3.5" aria-hidden />
+                      )}
+                      <span>{t(`followup.method.${option.value}`)}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
 
-              <Field label={t('followup.result')} required htmlFor="fu-result" error={fieldError('result')}>
-                <Select
-                  value={resultValue}
-                  onValueChange={(value) => setValue('result', value as FollowUpResult, { shouldValidate: true })}
-                >
-                  <SelectTrigger id="fu-result" invalid={Boolean(errors.result)}>
-                    <SelectValue placeholder={t('followup.result')} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {FOLLOW_UP_RESULT_OPTIONS.map((option) => (
-                      <SelectItem key={option.value} value={option.value}>
-                        {t(`followup.result.${option.value}`)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
+            {/* 1-Click Result Selector Chips */}
+            <Field label={t('followup.result')} required htmlFor="fu-result" error={fieldError('result')}>
+              <div id="fu-result" className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('followup.result')}>
+                {FOLLOW_UP_RESULT_OPTIONS.map((option) => {
+                  const active = resultValue === option.value;
+                  const tone =
+                    option.value === 'won' || option.value === 'interested'
+                      ? 'border-emerald-600 bg-emerald-600 text-white'
+                      : option.value === 'quoted' || option.value === 'negotiating' || option.value === 'replied'
+                        ? 'border-indigo-600 bg-indigo-600 text-white'
+                        : 'border-foreground bg-foreground text-background';
+                  return (
+                    <button
+                      key={option.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      onClick={() => setValue('result', option.value as FollowUpResult, { shouldValidate: true })}
+                      className={cn(
+                        'inline-flex h-7 items-center rounded-full border px-2.5 text-xs font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        active
+                          ? tone
+                          : 'border-border bg-surface/60 text-muted-foreground hover:border-foreground/40 hover:bg-card hover:text-foreground',
+                      )}
+                    >
+                      {t(`followup.result.${option.value}`)}
+                    </button>
+                  );
+                })}
+              </div>
+            </Field>
 
+            {/* Compact 2-Column Dates + Quick Next-Date Shortcuts */}
+            <div className="grid gap-3 sm:grid-cols-2">
               <Field label={t('followup.date')} htmlFor="fu-at" error={fieldError('followUpAt')} hint={t('followup.todayHint')}>
                 <Input
                   id="fu-at"
                   type="date"
+                  className="h-9 text-xs"
                   invalid={Boolean(errors.followUpAt)}
                   autoComplete="off"
                   {...register('followUpAt')}
                 />
               </Field>
 
-              <Field
-                label={t('followup.nextDate')}
-                htmlFor="fu-next"
-                error={fieldError('nextFollowUpAt')}
-                hint={t('followup.nextHint')}
-              >
-                <Input
-                  id="fu-next"
-                  type="date"
-                  invalid={Boolean(errors.nextFollowUpAt)}
-                  autoComplete="off"
-                  {...register('nextFollowUpAt')}
-                />
-              </Field>
-
-              <Field
-                label={t('followup.content')}
-                required
-                htmlFor="fu-content"
-                error={fieldError('content')}
-                className="sm:col-span-2"
-              >
-                <Textarea
-                  id="fu-content"
-                  rows={4}
-                  invalid={Boolean(errors.content)}
-                  {...register('content')}
-                />
-              </Field>
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <Label htmlFor="fu-next" invalid={Boolean(errors.nextFollowUpAt)}>
+                    {t('followup.nextDate')}
+                  </Label>
+                  <div className="flex items-center gap-1">
+                    {([
+                      ['明天', 1],
+                      ['3天后', 3],
+                      ['7天后', 7],
+                    ] as const).map(([label, days]) => (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() => setQuickNextDate(days)}
+                        className="rounded border border-dashed border-border bg-surface px-1.5 py-0.5 text-[10.5px] text-muted-foreground transition-colors hover:border-foreground hover:bg-card hover:text-foreground"
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div className="mt-1.5">
+                  <Input
+                    id="fu-next"
+                    type="date"
+                    className="h-9 text-xs"
+                    invalid={Boolean(errors.nextFollowUpAt)}
+                    autoComplete="off"
+                    {...register('nextFollowUpAt')}
+                  />
+                </div>
+                <FieldMessage error={fieldError('nextFollowUpAt')} hint={fieldError('nextFollowUpAt') ? undefined : t('followup.nextHint')} />
+              </div>
             </div>
+
+            <Field
+              label={t('followup.content')}
+              required
+              htmlFor="fu-content"
+              error={fieldError('content')}
+            >
+              <Textarea
+                id="fu-content"
+                rows={3}
+                className="min-h-[84px] resize-y text-sm leading-6"
+                placeholder="简要记录本次沟通过程、客户反馈或下一步约定…"
+                invalid={Boolean(errors.content)}
+                {...register('content')}
+              />
+            </Field>
           </div>
 
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)} disabled={submitting}>
+          <DialogFooter className="bg-surface/40 px-5 py-3.5">
+            <Button type="button" variant="outline" size="sm" onClick={() => onOpenChange(false)} disabled={submitting}>
               {t('common.cancel')}
             </Button>
-            <Button type="submit" loading={submitting}>
+            <Button type="submit" size="sm" loading={submitting}>
               {t(isEdit ? 'common.save' : 'followup.save')}
             </Button>
-            {onSavedAndNext && <Button type="button" variant="outline" disabled={submitting} onClick={() => void submit(true)}>
-              {t('account.boardSaveNext')}
-            </Button>}
+            {onSavedAndNext && (
+              <Button type="button" variant="outline" size="sm" disabled={submitting} onClick={() => void submit(true)}>
+                {t('account.boardSaveNext')}
+              </Button>
+            )}
           </DialogFooter>
         </form>
       </DialogContent>

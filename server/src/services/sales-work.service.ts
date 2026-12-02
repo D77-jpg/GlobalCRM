@@ -32,12 +32,12 @@ export type SalesWorkVisualTheme = 'packaging' | 'industrial' | 'lifestyle' | 'g
 export interface SalesWorkVisualBackdrop {
   kind: 'product' | 'project' | 'theme';
   theme: SalesWorkVisualTheme;
-  variant: 0 | 1 | 2;
+  variant: number;
   imageUrl?: string;
   productName?: string;
 }
 
-function stableVariantIndex(seed: string, modulo = 3): number {
+function stableVariantIndex(seed: string, modulo = 15): number {
   let acc = 0;
   for (let i = 0; i < seed.length; i += 1) {
     acc = (acc * 31 + seed.charCodeAt(i)) >>> 0;
@@ -109,7 +109,7 @@ export function resolveVisualBackdrop(params: {
     interestedProducts: params.customer.interestedProducts,
   });
   const seed = `${params.customer.id ?? ''}:${params.customer.interestedProducts ?? ''}:${params.customer.industry ?? ''}`;
-  const variant = stableVariantIndex(seed || theme, 3) as 0 | 1 | 2;
+  const variant = stableVariantIndex(seed || theme, 15);
 
   const validProducts = params.productsWithImages.filter(
     (p) => typeof p.imageUrl === 'string' && p.imageUrl.trim().length > 0,

@@ -462,7 +462,7 @@ export function DailyBattleCard({
   const quotationsCount = customer.quotations?.length ?? 0;
   const lettersCount = customer.recentLetters?.length ?? 0;
   const backdropTheme = customer.visualBackdrop?.theme ?? 'general';
-  const backdropVariant = customer.visualBackdrop?.variant ?? (((cardNumber - 1) % 3 + 3) % 3);
+  const backdropVariant = (((cardNumber - 1) % 15) + 15) % 15;
   const customImageUrl = customer.visualBackdrop?.imageUrl;
   const isCustomPhoto = Boolean(customImageUrl) && !backdropFailed;
   const backdropSrc = backdropFailed
