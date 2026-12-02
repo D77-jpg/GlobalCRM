@@ -21,15 +21,15 @@ export function HomeViewSwitcher({
     <nav
       data-testid="home-view-switcher"
       aria-label={t('homeSwitch.aria')}
-      className="inline-flex items-center rounded-xl border border-border bg-muted/70 p-1 text-xs shadow-xs"
+      className="inline-flex items-center rounded-lg border border-border bg-muted/70 p-0.5 text-xs"
     >
       <Link
         to="/"
         aria-current={active === 'daily' ? 'page' : undefined}
         className={cn(
-          'inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          'inline-flex min-h-8 items-center gap-1.5 rounded-md px-3 py-1 font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           active === 'daily'
-            ? 'bg-background text-foreground shadow-sm'
+            ? 'bg-background text-foreground shadow-xs'
             : 'text-muted-foreground hover:text-foreground',
         )}
       >
@@ -39,7 +39,7 @@ export function HomeViewSwitcher({
           <span
             className={cn(
               'rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums leading-none',
-              active === 'daily' ? 'bg-foreground text-background' : 'bg-background text-foreground border border-border',
+              active === 'daily' ? 'bg-foreground text-background' : 'border border-border bg-background text-foreground',
             )}
           >
             {todayCount}
@@ -56,22 +56,15 @@ export function HomeViewSwitcher({
         to="/?view=overview"
         aria-current={active === 'overview' ? 'page' : undefined}
         className={cn(
-          'inline-flex min-h-9 items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+          'inline-flex min-h-8 items-center gap-1.5 rounded-md px-3 py-1 font-medium transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
           active === 'overview'
-            ? 'bg-background text-foreground shadow-sm'
+            ? 'bg-background text-foreground shadow-xs'
             : 'text-muted-foreground hover:text-foreground',
         )}
       >
         <BarChart3 className="h-3.5 w-3.5 shrink-0 text-primary" aria-hidden />
         <span>{t('daily.overview')}</span>
-        <span
-          className={cn(
-            'rounded-full px-1.5 py-0.5 text-[10px] font-medium leading-none',
-            active === 'overview'
-              ? 'bg-primary/15 text-primary'
-              : 'bg-primary/10 text-primary',
-          )}
-        >
+        <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-medium leading-none text-primary">
           {t('homeSwitch.overviewBadge')}
         </span>
       </Link>
