@@ -67,8 +67,10 @@ test('home dashboard option 1 mounts anchored Trade OS shell, shared AI rail and
   assert.ok(!dailyWork.includes('xl:h-[calc(100dvh-23rem)]'), 'daily-work removed forced blank-void height clamp');
 
   const battleCard = fs.readFileSync(path.join(webRoot, 'src/components/dashboard/daily-battle-card.tsx'), 'utf8');
+  assert.ok(battleCard.includes('battle-card-coop-banner'), 'DailyBattleCard shows Auto vs Human division-of-labor banner');
+  assert.ok(battleCard.includes('battle-card-mission-toolkit'), 'DailyBattleCard mounts tailored human mission toolkit');
   assert.ok(battleCard.includes('battle-card-complete-next'), 'DailyBattleCard provides complete-and-next flow');
-  assert.ok(battleCard.includes('battle-card-draft-email'), 'DailyBattleCard provides direct email drafting');
+  assert.ok(battleCard.includes('battle-card-draft-email'), 'DailyBattleCard provides bespoke email drafting');
 
   const dashboard = fs.readFileSync(path.join(webRoot, 'src/pages/dashboard.tsx'), 'utf8');
   assert.ok(dashboard.includes('<HomeViewSwitcher'), 'overview dashboard mounts symmetric HomeViewSwitcher for user role');

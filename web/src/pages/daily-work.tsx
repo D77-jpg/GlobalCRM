@@ -16,7 +16,6 @@ import {
 import { useWorkspaceDirty, useWorkspacePage } from '@/components/workspace/workspace-context';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { CountryFlag } from '@/components/common/country-flag';
 import { ErrorState, InlineLoader } from '@/components/common/empty-state';
 import { HomeViewSwitcher } from '@/components/dashboard/home-view-switcher';
 import {
@@ -24,7 +23,7 @@ import {
   EmbeddedAiDock,
   publishSalesWorkBadges,
 } from '@/components/dashboard/dashboard-shared';
-import { DailyBattleCard, type BattleDraft } from '@/components/dashboard/daily-battle-card';
+import { DailyBattleCard, missionDotClass, type BattleDraft } from '@/components/dashboard/daily-battle-card';
 import { useDashboardNavigation } from '@/components/dashboard/dashboard-navigation';
 import { SendLetterDialog } from '@/components/letters/send-letter-dialog';
 import { FollowUpDialog } from '@/components/customers/follow-up-dialog';
@@ -580,53 +579,70 @@ export function DailyWorkPage(): React.JSX.Element {
                 </div>
               </div>
 
-              {/* 1–15 Interactive Sprint Slot Rail */}
+              {/* 1–15 Interactive Sprint Slot Rail with Color-Coded Mission Dots */}
               {items.length > 0 ? (
-                <div
-                  className="grid grid-cols-5 gap-1.5 sm:grid-cols-8 xl:grid-cols-[repeat(15,minmax(0,1fr))]"
-                  data-testid="daily-slot-rail"
-                  role="tablist"
-                  aria-label={t('daily.list')}
-                >
-                  {items.map((row, idx) => {
-                    const isActive = row.id === selected;
-                    const isDone = row.status === 'completed';
-                    const isDeferredOrOverdue = row.plannedDay !== data?.day;
-                    const companyName = row.customer.company || row.customer.name;
-                    const cInfo = countryInfo(row.customer.country);
-                    const slotNum = (page - 1) * (data?.limit ?? 20) + idx + 1;
-                    return (
-                      <button
-                        key={row.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={isActive}
-                        title={`#${slotNum} ${companyName}${cInfo ? ` (${cInfo.name})` : ''}${row.customer.hasEmail === false ? ' · 缺邮箱' : ''}`}
-                        onClick={() => {
-                          setSelected(row.id);
-                          setActionError('');
-                          setNotice('');
-                        }}
-                        className={cn(
-                          'flex h-9 flex-col items-center justify-center rounded-md border px-1 text-[11px] font-semibold tabular-nums transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                          isActive
-                            ? isDone
-                              ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
-                              : 'border-foreground bg-foreground text-background shadow-sm'
-                            : isDone
-                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:border-emerald-600/60 dark:text-emerald-300'
-                              : isDeferredOrOverdue
-                                ? 'border-amber-500/35 bg-amber-500/10 text-amber-800 hover:border-amber-500/60 dark:text-amber-300'
-                                : 'border-border bg-card text-muted-foreground hover:border-foreground/50 hover:text-foreground',
-                        )}
-                      >
-                        <span className="leading-none">{String(slotNum).padStart(2, '0')}</span>
-                        <span className="mt-0.5 max-w-full truncate text-[9px] font-normal leading-none opacity-85">
-                          {isDone ? '✓' : cInfo ? <CountryFlag value={row.customer.country} /> : companyName.slice(0, 2)}
-                        </span>
-                      </button>
-                    );
-                  })}
+                <div className="space-y-1.5">
+                  <div
+                    className="grid grid-cols-5 gap-1.5 sm:grid-cols-8 xl:grid-cols-[repeat(15,minmax(0,1fr))]"
+                    data-testid="daily-slot-rail"
+                    role="tablist"
+                    aria-label={t('daily.list')}
+                  >
+                    {items.map((row, idx) => {
+                      const isActive = row.id === selected;
+                      const isDone = row.status === 'completed';
+                      const isDeferredOrOverdue = row.plannedDay !== data?.day;
+                      const companyName = row.customer.company || row.customer.name;
+                      const cInfo = countryInfo(row.customer.country);
+                      const missionLabel = t(`coop.mission.${row.customer.mission ?? 'bespoke'}`);
+                      const slotNum = (page - 1) * (data?.limit ?? 20) + idx + 1;
+                      return (
+                        <button
+                          key={row.id}
+                          type="button"
+                          role="tab"
+                          aria-selected={isActive}
+                          title={`#${slotNum} ${companyName}${cInfo ? ` (${cInfo.name})` : ''} · ${missionLabel}`}
+                          onClick={() => {
+                            setSelected(row.id);
+                            setActionError('');
+                            setNotice('');
+                          }}
+                          className={cn(
+                            'flex h-9 flex-col items-center justify-center rounded-md border px-1 text-[11px] font-semibold tabular-nums transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                            isActive
+                              ? isDone
+                                ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
+                                : 'border-foreground bg-foreground text-background shadow-sm'
+                              : isDone
+                                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:border-emerald-600/60 dark:text-emerald-300'
+                                : isDeferredOrOverdue
+                                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-800 hover:border-amber-500/60 dark:text-amber-300'
+                                  : 'border-border bg-card text-muted-foreground hover:border-foreground/50 hover:text-foreground',
+                          )}
+                        >
+                          <span className="leading-none">{String(slotNum).padStart(2, '0')}</span>
+                          {isDone ? (
+                            <span className="mt-0.5 text-[9px] leading-none">✓</span>
+                          ) : (
+                            <span
+                              className={cn(
+                                'mt-1 h-1.5 w-1.5 rounded-full',
+                                isActive ? 'bg-background' : missionDotClass(row.customer.mission),
+                              )}
+                              aria-hidden
+                            />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-muted-foreground">
+                    <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-purple-500" aria-hidden />{t('coop.mission.cross_channel')}</span>
+                    <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />{t('coop.mission.gatekeeper')}</span>
+                    <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />{t('coop.mission.closing')}</span>
+                    <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-sky-500" aria-hidden />{t('coop.mission.bespoke')}</span>
+                  </div>
                 </div>
               ) : null}
 
@@ -666,6 +682,8 @@ export function DailyWorkPage(): React.JSX.Element {
               <DailyBattleCard
                 info={info}
                 draft={draft}
+                projectId={projectId}
+                projectName={project?.name}
                 cardNumber={selectedIndex >= 0 ? (page - 1) * (data?.limit ?? 20) + selectedIndex + 1 : 1}
                 totalCards={data?.total ?? 1}
                 today={today}
@@ -680,6 +698,9 @@ export function DailyWorkPage(): React.JSX.Element {
                 onOpenEvidence={openAnalysis}
                 onOpenLetterDialog={(useAiDraft) => void openDirectLetterDialog(useAiDraft)}
                 onOpenFollowUpDialog={() => setFollowUpOpen(true)}
+                onCustomerUpdated={async () => {
+                  await Promise.all([list.run(), detail.run(), overview.run()]);
+                }}
               />
             ) : (
               <p className="py-16 text-center text-sm text-muted-foreground">{t('daily.noSelection')}</p>

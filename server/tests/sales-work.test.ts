@@ -176,4 +176,15 @@ test('rule 1 precision backfill tops up daily roster to 15 owned high-potential 
   assert.ok(Array.isArray(detail.customer.quotations));
   assert.ok(Array.isArray(detail.customer.recentLetters));
   assert.ok(Array.isArray(detail.customer.recentFollowUps));
+  assert.ok(['cross_channel','gatekeeper','closing','bespoke'].includes(detail.customer.mission));
+  assert.ok(detail.customer.coop && typeof detail.customer.coop.autoSummary==='string' && typeof detail.customer.coop.humanGuidance==='string');
+
+  // Verify generic mailbox (info@) classifies as gatekeeper mission
+  const { classifyCoopMission, isGenericMailbox } = await import('../src/services/sales-work.service');
+  assert.equal(isGenericMailbox('info@buyer.example'), true);
+  assert.equal(isGenericMailbox('emma@buyer.example'), false);
+  assert.equal(classifyCoopMission({ status: 'pending', email: 'info@buyer.example', hasLetters: false, quotationsCount: 0 }), 'gatekeeper');
+  assert.equal(classifyCoopMission({ status: 'contacted', email: 'emma@buyer.example', hasLetters: true, quotationsCount: 0 }), 'cross_channel');
+  assert.equal(classifyCoopMission({ status: 'quoting', email: 'emma@buyer.example', hasLetters: true, quotationsCount: 1 }), 'closing');
+  assert.equal(classifyCoopMission({ status: 'pending', email: 'emma@buyer.example', hasLetters: false, quotationsCount: 0 }), 'bespoke');
 });

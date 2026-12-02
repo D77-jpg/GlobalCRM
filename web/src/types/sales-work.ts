@@ -1,5 +1,6 @@
 export type SalesWorkCheck = 'profile' | 'signals' | 'fit' | 'approach';
 export type SalesWorkStatus = 'pending' | 'in_progress' | 'completed';
+export type SalesWorkCoopMission = 'cross_channel' | 'gatekeeper' | 'closing' | 'bespoke';
 
 export interface SalesWorkTask {
   id: string;
@@ -42,6 +43,8 @@ export interface SalesWorkListCustomer {
   grade?: string;
   status?: string;
   hasEmail?: boolean;
+  isGenericEmail?: boolean;
+  mission?: SalesWorkCoopMission;
   timezone?: string;
 }
 
@@ -73,6 +76,9 @@ export interface SalesWorkDetail {
     name: string;
     company: string;
     email?: string;
+    isGenericEmail?: boolean;
+    mission?: SalesWorkCoopMission;
+    coop?: { autoSummary: string; humanGuidance: string };
     phone?: string;
     title?: string;
     website: string;

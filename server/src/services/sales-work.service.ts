@@ -21,6 +21,94 @@ const hash = (value: unknown) => createHash('sha256').update(JSON.stringify(valu
 
 const TERMINAL_STATUSES = ['won', 'lost'];
 const HIGH_INTENT_STATUSES = new Set(['replied', 'interested', 'quoting', 'negotiating']);
+const GENERIC_MAILBOX_PREFIXES = new Set([
+  'info', 'sales', 'contact', 'hello', 'support', 'admin', 'office', 'service',
+  'enquiries', 'enquiry', 'inquiry', 'marketing', 'team', 'general', 'mail', 'help', 'cs', 'order', 'orders',
+]);
+
+export type SalesWorkCoopMission = 'cross_channel' | 'gatekeeper' | 'closing' | 'bespoke';
+
+export function isGenericMailbox(email?: string): boolean {
+  const trimmed = (email ?? '').trim().toLowerCase();
+  const at = trimmed.indexOf('@');
+  if (at <= 0) return false;
+  return GENERIC_MAILBOX_PREFIXES.has(trimmed.slice(0, at));
+}
+
+export function classifyCoopMission(params: {
+  status?: string;
+  email?: string;
+  hasLetters: boolean;
+  quotationsCount: number;
+  sourceKind?: string;
+  reviewRequired?: boolean;
+}): SalesWorkCoopMission {
+  if (
+    HIGH_INTENT_STATUSES.has(params.status ?? '') ||
+    params.quotationsCount > 0 ||
+    params.reviewRequired
+  ) {
+    return 'closing';
+  }
+  if (!params.email?.trim() || isGenericMailbox(params.email)) {
+    return 'gatekeeper';
+  }
+  if (params.hasLetters || params.status === 'contacted' || params.sourceKind === 'automation') {
+    return 'cross_channel';
+  }
+  return 'bespoke';
+}
+
+function buildCoopGuidance(params: {
+  mission: SalesWorkCoopMission;
+  isGenericEmail: boolean;
+  email?: string;
+  automationLetters: { status: string; step: number | null }[];
+  totalLetters: number;
+  quotationsCount: number;
+  reviewRequired: boolean;
+}): { autoSummary: string; humanGuidance: string } {
+  const latestAuto = params.automationLetters[0];
+  const autoSummary = params.reviewRequired
+    ? '自动开发触发需人工复核异常，已暂缓自动发送，等待人工接管判断。'
+    : latestAuto
+      ? `自动开发已推进至第 ${latestAuto.step ?? 1} 封（当前状态：${latestAuto.status === 'sent' || latestAuto.status === 'opened' ? '已发出' : latestAuto.status === 'draft' ? '草稿待审' : latestAuto.status}），系统持续按节奏跟进。`
+      : params.totalLetters > 0
+        ? `系统已有 ${params.totalLetters} 封往来/开发邮件记录，无需重复发送同类冷邮件。`
+        : !params.email?.trim()
+          ? '自动开发受阻：缺少主邮箱，无法启动邮件触达。'
+          : params.isGenericEmail
+            ? '自动开发受限：当前仅为公共泛邮箱（易被前台过滤），急需人工补齐真决策人。'
+            : '尚未进入自动邮件序列，适合人工先行建立高潜差异化触达或核实后交回自动跟进。';
+
+  if (params.mission === 'closing') {
+    return {
+      autoSummary,
+      humanGuidance:
+        params.quotationsCount > 0
+          ? `买家已有 ${params.quotationsCount} 份关联报价，人工直接推进阶梯报价确认、寄样与交期条款。`
+          : '买家已有高意向或复核信号，不要再用通用模板，人工直接切入核价、寄样或商务确认。',
+    };
+  }
+  if (params.mission === 'gatekeeper') {
+    return {
+      autoSummary,
+      humanGuidance: !params.email?.trim()
+        ? '先用官网补查或 LinkedIn 挖出真实采购/品牌负责人，直接在本卡补录姓名、职位、邮箱或 WhatsApp 回写主档。'
+        : '当前只有公共泛邮箱，去官网 About / LinkedIn 找出真实采购负责人并回写本卡，打破看门人过滤。',
+    };
+  }
+  if (params.mission === 'cross_channel') {
+    return {
+      autoSummary,
+      humanGuidance: '绝不重复再写一遍普通冷邮件！直接用下方 WhatsApp / LinkedIn / 30 秒电话破冰短句把邮件从收件箱捞出来。',
+    };
+  }
+  return {
+    autoSummary,
+    humanGuidance: '高潜买手：结合官网主打款准备同款工艺实拍、小单试销或样品包筹码，再决定是否交由自动序列配套跟进。',
+  };
+}
 
 function gradeRank(grade?: string): number {
   const g = (grade ?? '').trim().toUpperCase();
@@ -33,28 +121,34 @@ function gradeRank(grade?: string): number {
 function statusRank(status?: string): number {
   if (status === 'quoting' || status === 'negotiating') return 4;
   if (status === 'replied' || status === 'interested') return 3;
-  if (status === 'pending') return 2;
-  return 1;
+  if (status === 'contacted') return 2;
+  if (status === 'pending') return 1;
+  return 0;
 }
 
 function precisionTitle(customer: { email?: string; status?: string }): string {
-  if (HIGH_INTENT_STATUSES.has(customer.status ?? '')) return '高意向人工精准推进';
-  if (!customer.email?.trim()) return '补查决策人邮箱并准备首轮切入';
-  return '研究客户并准备精准开发切入点';
+  if (HIGH_INTENT_STATUSES.has(customer.status ?? '')) return '高意向人工接管 · 临门一脚促单';
+  if (!customer.email?.trim() || isGenericMailbox(customer.email)) return '破看门人 · 挖真实采购决策人';
+  if (customer.status === 'contacted') return '跨渠道破冰 · 社媒/电话捞邮件';
+  return '高潜大客 · 准备差异化筹码';
 }
 
 function precisionReason(customer: { email?: string; grade?: string; status?: string; industry?: string }): string {
   const parts: string[] = [];
   if (customer.grade?.trim()) parts.push(`${customer.grade.trim()} 级重点客户`);
   if (HIGH_INTENT_STATUSES.has(customer.status ?? '')) {
-    parts.push('已有意向互动，适合人工深度跟进');
-  } else if (customer.email?.trim()) {
-    parts.push('已有联系邮箱，建议人工结合官网与卖点准备定制开发信');
+    parts.push('高意向阶段，人工优先推进报价/寄样成单');
+  } else if (!customer.email?.trim()) {
+    parts.push('缺主邮箱导致自动开发受阻，需人工补齐决策人');
+  } else if (isGenericMailbox(customer.email)) {
+    parts.push('仅公共泛邮箱，需人工挖真采购负责人');
+  } else if (customer.status === 'contacted') {
+    parts.push('已有邮件触达，适合人工走 WhatsApp/LinkedIn 跨渠道补刀');
   } else {
-    parts.push('当前缺少主邮箱，建议先核查官网联系人或通过社媒切入');
+    parts.push('高潜买手，适合人工准备实物/样品差异化切入');
   }
   if (customer.industry?.trim()) parts.push(`行业：${customer.industry.trim()}`);
-  return `每日 15 卡精准补齐 · ${parts.join(' · ')}`;
+  return `人机协同 15 卡 · ${parts.join(' · ')}`;
 }
 
 function shiftDay(dayStr: string, offsetDays: number): string {
@@ -372,20 +466,42 @@ export async function listSalesWork(actor: AuthUser, input: SalesWorkList) {
     SalesWorkTask.find(query).sort({ plannedDay: 1, createdAt: 1, _id: 1 }).skip((input.page - 1) * LIMIT).limit(LIMIT).lean(),
     SalesWorkTask.countDocuments(query),
   ]);
-  const people = await Customer.find({ ...ownedCustomerScope(actor), _id: { $in: rows.map((r) => r.customerId) } })
-    .select('name company country industry grade status email timezone')
-    .lean();
+  const rowCustomerIds = rows.map((r) => r.customerId);
+  const projectId = requireProjectId(actor);
+  const [people, held, letterCustomerIds, quoteCustomerIds] = await Promise.all([
+    Customer.find({ ...ownedCustomerScope(actor), _id: { $in: rowCustomerIds } })
+      .select('name company country industry grade status email timezone')
+      .lean(),
+    rows.length ? reviewCustomers(actor, rows) : Promise.resolve(new Set<string>()),
+    rowCustomerIds.length
+      ? DevelopmentLetter.distinct('customerId', { projectId, customerId: { $in: rowCustomerIds } })
+      : Promise.resolve([]),
+    rowCustomerIds.length
+      ? Quotation.distinct('customerId', { projectId, customerId: { $in: rowCustomerIds } })
+      : Promise.resolve([]),
+  ]);
   const names = new Map(people.map((c) => [String(c._id), c]));
-  const held = rows.length ? await reviewCustomers(actor, rows) : new Set<string>();
+  const hasLettersSet = new Set(letterCustomerIds.map((id) => String(id)));
+  const hasQuotesSet = new Set(quoteCustomerIds.map((id) => String(id)));
   return {
     day: context.day,
     timezone: context.timezone,
     target: context.target,
     items: rows.map((r) => {
       const c = names.get(String(r.customerId));
+      const rev = needsReview(held, r);
+      const cid = String(r.customerId);
+      const mission = classifyCoopMission({
+        status: c?.status,
+        email: c?.email,
+        hasLetters: hasLettersSet.has(cid),
+        quotationsCount: hasQuotesSet.has(cid) ? 1 : 0,
+        sourceKind: r.sourceKind,
+        reviewRequired: rev,
+      });
       return {
         ...taskDto(r),
-        reviewRequired: needsReview(held, r),
+        reviewRequired: rev,
         customer: {
           name: c?.name ?? '',
           company: c?.company ?? '',
@@ -394,6 +510,8 @@ export async function listSalesWork(actor: AuthUser, input: SalesWorkList) {
           grade: c?.grade ?? '',
           status: c?.status ?? 'pending',
           hasEmail: Boolean(c?.email?.trim()),
+          isGenericEmail: isGenericMailbox(c?.email),
+          mission,
           timezone: c?.timezone ?? '',
         },
       };
@@ -444,13 +562,36 @@ export async function getSalesWork(id: string, actor: AuthUser) {
     ? letters.filter((l) => String(l.automationCampaignId ?? '') === String(task.campaignId))
     : letters.filter((l) => Boolean(l.automationCampaignId));
 
+  const reviewRequired = needsReview(held, task);
+  const isGenericEmail = isGenericMailbox(customer.email);
+  const mission = classifyCoopMission({
+    status: customer.status,
+    email: customer.email,
+    hasLetters: letters.length > 0,
+    quotationsCount: quotations.length,
+    sourceKind: task.sourceKind,
+    reviewRequired,
+  });
+  const coop = buildCoopGuidance({
+    mission,
+    isGenericEmail,
+    email: customer.email,
+    automationLetters: automationLetters.map((l) => ({ status: l.status, step: l.outreachStep ?? null })),
+    totalLetters: letters.length,
+    quotationsCount: quotations.length,
+    reviewRequired,
+  });
+
   return {
-    task: { ...taskDto(task, true), reviewRequired: needsReview(held, task) },
+    task: { ...taskDto(task, true), reviewRequired },
     customer: {
       id: customer.id,
       name: customer.name,
       company: customer.company ?? '',
       email: customer.email ?? '',
+      isGenericEmail,
+      mission,
+      coop,
       phone: customer.phone ?? '',
       title: customer.title ?? '',
       website: customer.website ?? '',
