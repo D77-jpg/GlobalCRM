@@ -198,18 +198,30 @@ function buildRescueScripts(params: {
   };
 }
 
-export function WorkStatusBadge({ status }: { status: SalesWorkStatus }): React.JSX.Element {
+export function WorkStatusBadge({
+  status,
+  surface = 'light',
+}: {
+  status: SalesWorkStatus;
+  surface?: 'light' | 'dark';
+}): React.JSX.Element {
   const { t } = useI18n();
   const Icon = status === 'completed' ? CheckCircle2 : status === 'in_progress' ? PlayCircle : Clock3;
   return (
     <span
       className={cn(
         'inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium',
-        status === 'completed'
-          ? 'border-status-developed/20 bg-status-developed/10 text-status-developed'
-          : status === 'in_progress'
-            ? 'border-amber-500/20 bg-amber-500/10 text-amber-800 dark:text-amber-300'
-            : 'border-border bg-surface text-muted-foreground',
+        surface === 'dark'
+          ? status === 'completed'
+            ? 'border-emerald-300/45 bg-emerald-400/20 text-emerald-100'
+            : status === 'in_progress'
+              ? 'border-amber-300/45 bg-amber-400/20 text-amber-100'
+              : 'border-white/25 bg-white/12 text-slate-100'
+          : status === 'completed'
+            ? 'border-status-developed/20 bg-status-developed/10 text-status-developed'
+            : status === 'in_progress'
+              ? 'border-amber-500/20 bg-amber-500/10 text-amber-800 dark:text-amber-300'
+              : 'border-border bg-surface text-muted-foreground',
       )}
     >
       <Icon className="h-3 w-3" aria-hidden />
@@ -443,14 +455,8 @@ export function DailyBattleCard({
                 onClick={onNextCard}
                 title={nextCompanyName ? `${t('battleCard.nextCard')}：${nextCompanyName}` : t('battleCard.nextCard')}
                 aria-label={nextCompanyName ? `${t('battleCard.nextCard')}：${nextCompanyName}` : t('battleCard.nextCard')}
-                className="deck-3d-layer-1 cursor-pointer p-2.5 text-right focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                {nextCompanyName ? (
-                  <span className="max-w-[160px] truncate text-[10.5px] font-medium text-muted-foreground">
-                    下一张 · {nextCompanyName}
-                  </span>
-                ) : null}
-              </button>
+                className="deck-3d-layer-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              />
             ) : null}
 
             {/* Active Front Executive Card */}
@@ -533,7 +539,7 @@ export function DailyBattleCard({
                     ) : (
                       <div className="flex items-center justify-end gap-1.5 pt-0.5">
                         <CustomerStatusBadge status={(customer.status || 'pending') as CustomerStatus} />
-                        <WorkStatusBadge status={info.task.status} />
+                        <WorkStatusBadge status={info.task.status} surface="dark" />
                       </div>
                     )}
                   </div>
