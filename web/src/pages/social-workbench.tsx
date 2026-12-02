@@ -198,23 +198,49 @@ export function SocialWorkbenchPage(): React.JSX.Element {
   const [containerHeight, setContainerHeight] = React.useState<number | null>(null);
   const viewHiddenByOverlayRef = React.useRef(false);
   const mountedOnceRef = React.useRef(false);
+  const lastBoundsKeyRef = React.useRef('');
   const headers = React.useMemo(() => (projectId ? { 'x-project-id': projectId } : undefined), [projectId]);
   const isVisible = workspace ? workspace.visible : true;
 
-  // Measure exact available viewport height so there is ZERO outer scroll and bottom is never clipped
-  const measureContainerHeight = React.useCallback(() => {
-    const el = containerRef.current;
-    if (!el) return;
-    const top = el.getBoundingClientRect().top;
-    const available = Math.max(460, Math.floor(window.innerHeight - top - 14));
-    setContainerHeight(available);
-  }, []);
-
+  // Lock the outer .work-page-scroll container while SocialWorkbenchPage is mounted so:
+  // 1) There is ZERO outer scrollbar and zero scroll-feedback drift.
+  // 2) Both WhatsApp Web and the right CRM assistant scroll independently at silky 60fps.
+  // 3) Top toolbar and WhatsApp bottom composer are ALWAYS 100% inside the visible window.
   React.useLayoutEffect(() => {
-    measureContainerHeight();
-    window.addEventListener('resize', measureContainerHeight);
-    return () => window.removeEventListener('resize', measureContainerHeight);
-  }, [measureContainerHeight, isVisible]);
+    const el = containerRef.current;
+    if (!el || !isVisible) return;
+    const scrollHost = el.closest('.work-page-scroll') as HTMLElement | null;
+    if (!scrollHost) {
+      const updateFallback = () => setContainerHeight(Math.max(460, window.innerHeight - 130));
+      updateFallback();
+      window.addEventListener('resize', updateFallback);
+      return () => window.removeEventListener('resize', updateFallback);
+    }
+
+    const prevOverflow = scrollHost.style.overflow;
+    const prevPadding = scrollHost.style.padding;
+    scrollHost.scrollTop = 0;
+    scrollHost.style.overflow = 'hidden';
+    scrollHost.style.padding = '8px 12px';
+
+    const updateHeight = () => {
+      scrollHost.scrollTop = 0;
+      const h = Math.max(420, scrollHost.clientHeight - 16);
+      setContainerHeight(h);
+    };
+    updateHeight();
+
+    const ro = new ResizeObserver(updateHeight);
+    ro.observe(scrollHost);
+    window.addEventListener('resize', updateHeight);
+
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', updateHeight);
+      scrollHost.style.overflow = prevOverflow;
+      scrollHost.style.padding = prevPadding;
+    };
+  }, [isVisible]);
 
   // Only yield native Chromium view for real blocking modals or open dropdown menus — NEVER hover tooltips!
   const hasBlockingOverlay = React.useCallback((): boolean => {
@@ -225,7 +251,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
     );
   }, []);
 
-  // Sync Electron WebContentsView bounds with the center viewport slot, clamped strictly inside window
+  // Sync Electron WebContentsView bounds with the center viewport slot (deduplicated so zero IPC jitter)
   const pushBounds = React.useCallback(
     async (forceMountPlatform?: DesktopSocialPlatform) => {
       if (!bridge || !isVisible) return;
@@ -235,6 +261,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
       if (hasBlockingOverlay()) {
         if (!viewHiddenByOverlayRef.current) {
           viewHiddenByOverlayRef.current = true;
+          lastBoundsKeyRef.current = '';
           await bridge.hideSocialView();
         }
         return;
@@ -249,17 +276,27 @@ export function SocialWorkbenchPage(): React.JSX.Element {
       const height = bottom - top;
 
       if (width < 80 || height < 80) {
-        await bridge.hideSocialView();
+        if (mountedOnceRef.current) {
+          mountedOnceRef.current = false;
+          lastBoundsKeyRef.current = '';
+          await bridge.hideSocialView();
+        }
         return;
       }
 
       const bounds = { x: left, y: top, width, height };
+      const targetPlatform = forceMountPlatform ?? platform;
+      const key = `${targetPlatform}:${left}:${top}:${width}:${height}`;
       const needMount = Boolean(forceMountPlatform) || viewHiddenByOverlayRef.current || !mountedOnceRef.current;
+
+      if (!needMount && key === lastBoundsKeyRef.current) return;
+
       viewHiddenByOverlayRef.current = false;
       mountedOnceRef.current = true;
+      lastBoundsKeyRef.current = key;
 
       if (needMount) {
-        await bridge.mountSocialView(forceMountPlatform ?? platform, bounds);
+        await bridge.mountSocialView(targetPlatform, bounds);
       } else {
         await bridge.updateSocialBounds(bounds);
       }
@@ -271,10 +308,11 @@ export function SocialWorkbenchPage(): React.JSX.Element {
     if (!bridge) return;
     if (!isVisible) {
       mountedOnceRef.current = false;
+      lastBoundsKeyRef.current = '';
       void bridge.hideSocialView();
       return;
     }
-    measureContainerHeight();
+
     const raf = requestAnimationFrame(() => {
       void pushBounds(platform);
     });
@@ -283,27 +321,31 @@ export function SocialWorkbenchPage(): React.JSX.Element {
     const ro = el ? new ResizeObserver(() => void pushBounds()) : null;
     if (el && ro) ro.observe(el);
 
-    const onResizeOrScroll = () => {
-      measureContainerHeight();
-      void pushBounds();
-    };
-    window.addEventListener('resize', onResizeOrScroll);
-    window.addEventListener('scroll', onResizeOrScroll, true);
+    const onResize = () => void pushBounds();
+    window.addEventListener('resize', onResize);
 
-    // Watch body for Radix modals/menus so native WebContentsView hides while menu is open and re-mounts cleanly when closed
-    const mo = new MutationObserver(() => void pushBounds());
-    mo.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-state'] });
+    // Watch body ONLY for opening/closing modal/menu portals (debounced via rAF)
+    let overlayRaf = 0;
+    const mo = new MutationObserver(() => {
+      if (overlayRaf) return;
+      overlayRaf = requestAnimationFrame(() => {
+        overlayRaf = 0;
+        void pushBounds();
+      });
+    });
+    mo.observe(document.body, { childList: true });
 
     return () => {
       cancelAnimationFrame(raf);
+      if (overlayRaf) cancelAnimationFrame(overlayRaf);
       ro?.disconnect();
       mo.disconnect();
-      window.removeEventListener('resize', onResizeOrScroll);
-      window.removeEventListener('scroll', onResizeOrScroll, true);
+      window.removeEventListener('resize', onResize);
       mountedOnceRef.current = false;
+      lastBoundsKeyRef.current = '';
       void bridge.hideSocialView();
     };
-  }, [bridge, isVisible, platform, assistantOpen, pushBounds, measureContainerHeight]);
+  }, [bridge, isVisible, platform, assistantOpen, containerHeight, pushBounds]);
 
   // Sync autoTranslate toggle to Electron
   React.useEffect(() => {
