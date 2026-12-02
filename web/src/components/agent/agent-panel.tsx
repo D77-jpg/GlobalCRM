@@ -492,7 +492,7 @@ export function AgentPanel(): React.JSX.Element | null {
           .catch(reason => setTasksError(toErrorMessage(reason, '待办暂未更新，请稍后重试')));
       }
       if (result.assistantMessage.uiAction) openOutreachComposer(result.assistantMessage.uiAction);
-      if (result.degraded) toast.warning('当前为降级回复，请核对关键信息后再使用');
+      if (result.degraded) toast.warning('当前回复已简化处理，请核对关键信息后再使用');
       await Promise.all([loadRecords(), loadSessions()]);
     } catch (reason) {
       if (controller.signal.aborted) return;

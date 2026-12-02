@@ -824,7 +824,7 @@ export function OutreachAutomationPage(): React.JSX.Element {
           {
             description: res.overview.config.enabled
               ? '系统将分批错峰继续准备草稿；发信失败和按规则停止的客户不受影响。'
-              : '已重置为暂停待处理状态（总开关仍关闭），不会自动发信；发信失败和按规则停止的客户不受影响。',
+              : '已重置为待确认状态，开启总开关前不会自动发信；发信失败和按规则停止的客户不受影响。',
           },
         );
       } else {

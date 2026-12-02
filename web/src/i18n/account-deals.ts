@@ -80,7 +80,7 @@ export const accountDealsZh = {
   'followup.date': '跟进时间',
   'followup.todayHint': '默认为今天',
   'followup.nextDate': '下一次跟进',
-  'followup.nextHint': '填写后同步到客户主档',
+  'followup.nextHint': '填写后同步更新客户档案',
   'followup.content': '跟进内容',
   'followup.save': '保存跟进',
   'followup.saved': '跟进记录已保存',

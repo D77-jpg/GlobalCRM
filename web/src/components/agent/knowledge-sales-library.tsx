@@ -464,7 +464,7 @@ export function KnowledgeSalesLibrary({
 
       {rows.length >= 500 ? (
         <p role="status" className="border-t border-border px-4 py-2 text-xs text-muted-foreground">
-          当前展示最近 500 条可访问记录中的有效资料；本页筛选不代表全库搜索。
+          当前显示最近 500 条有效资料；如需查找更早记录请使用关键词搜索。
         </p>
       ) : null}
 

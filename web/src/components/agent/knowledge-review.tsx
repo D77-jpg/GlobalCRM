@@ -88,7 +88,7 @@ const questionLabels: Record<string, string> = {
 const plainReason = (reason: string) =>
   reason
     .replace(/[，,]?\s*请重新生成。?/g, '')
-    .replace(/官网调查快照已变化或当前不可访问/g, '官网快照打不开或有变化')
+    .replace(/官网调查快照已变化或当前不可访问/g, '官网信息已更新或暂无法访问')
     .replace(/已发生变化/g, '有变化')
     .trim();
 
