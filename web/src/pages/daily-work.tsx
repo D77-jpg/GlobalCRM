@@ -587,10 +587,10 @@ export function DailyWorkPage(): React.JSX.Element {
 
           {/* C1: 15-Card Precision Battle Deck — Scheme B 3D Stacked Deck + Magnetic Dock */}
           <section className="panel min-w-0 overflow-hidden" data-testid="daily-battle-deck" aria-label={t('daily.list')}>
-            {/* Compact Deck Filter & Search Bar */}
-            <div className="space-y-2 border-b border-border/80 bg-surface/40 px-4 py-2.5 sm:px-5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-1.5">
+            {/* Compact Single-Row Deck Filter & Search Bar */}
+            <div className="space-y-2 border-b border-border/80 bg-surface/40 px-4 py-2 sm:px-5">
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap items-center gap-1">
                   {(['today', 'overdue', 'completed', 'history'] as const).map((item) => (
                     <button
                       key={item}
@@ -602,7 +602,7 @@ export function DailyWorkPage(): React.JSX.Element {
                         setPage(1);
                       }}
                       className={cn(
-                        'inline-flex min-h-7 items-center gap-1 rounded-md border px-2.5 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                        'inline-flex min-h-7 items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                         view === item
                           ? 'border-foreground bg-foreground text-background'
                           : 'border-border bg-card text-muted-foreground hover:text-foreground',
@@ -622,7 +622,7 @@ export function DailyWorkPage(): React.JSX.Element {
                     data-testid="daily-working-now-filter"
                     onClick={() => setWorkingOnly((v) => !v)}
                     className={cn(
-                      'inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2.5 py-0.5 text-xs font-medium transition-colors disabled:opacity-45',
+                      'inline-flex min-h-7 items-center gap-1 rounded-md border px-2 py-0.5 text-xs font-medium transition-colors disabled:opacity-45',
                       workingOnly
                         ? 'border-emerald-600 bg-emerald-600 text-white'
                         : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-800 hover:bg-emerald-500/15 dark:text-emerald-300',
@@ -639,14 +639,14 @@ export function DailyWorkPage(): React.JSX.Element {
                     <span className="tabular-nums opacity-90">({workingNowCount})</span>
                   </button>
 
-                  <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
+                  <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-2 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
                     {t('battleCard.sprintProgress', { completed: todayCompleted, total: todayTotal || (data?.target ?? 15) })}
                   </span>
 
                   {/* Sleek Minimalist Top 15-Segment Progress Rail */}
                   {items.length > 0 ? (
                     <div
-                      className="hidden items-center gap-0.5 sm:flex"
+                      className="hidden items-center gap-0.5 lg:flex"
                       data-testid="daily-slot-rail"
                       role="tablist"
                       aria-label={t('daily.list')}
@@ -674,10 +674,10 @@ export function DailyWorkPage(): React.JSX.Element {
                             className={cn(
                               'h-1.5 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                               isActive
-                                ? 'w-5 bg-foreground'
+                                ? 'w-4 bg-foreground'
                                 : isDone
-                                  ? 'w-2.5 bg-emerald-500 hover:bg-emerald-600'
-                                  : 'w-2 bg-border hover:bg-foreground/45',
+                                  ? 'w-2 bg-emerald-500 hover:bg-emerald-600'
+                                  : 'w-1.5 bg-border hover:bg-foreground/45',
                             )}
                           />
                         );
@@ -688,11 +688,11 @@ export function DailyWorkPage(): React.JSX.Element {
 
                 <div className="flex flex-wrap items-center gap-1.5">
                   <div className="relative">
-                    <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+                    <Search className="pointer-events-none absolute left-2 top-2 h-3.5 w-3.5 text-muted-foreground" aria-hidden />
                     <label htmlFor="work-search" className="sr-only">{t('daily.search')}</label>
                     <Input
                       id="work-search"
-                      className="h-7 w-40 bg-card pl-7 text-xs sm:w-44"
+                      className="h-7 w-36 bg-card pl-6 text-xs"
                       value={search}
                       placeholder={t('daily.search')}
                       onChange={(event) => setSearch(event.target.value)}
