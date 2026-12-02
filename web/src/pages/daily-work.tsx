@@ -42,11 +42,42 @@ import { useUiStore } from '@/store/ui.store';
 import type { Customer } from '@/types';
 import type {
   SalesWorkAnalysisSnapshot,
+  SalesWorkCoopMission,
   SalesWorkDetail,
   SalesWorkList,
   SalesWorkTask,
 } from '@/types/sales-work';
 import '@/components/dashboard/dashboard.css';
+
+const DOCK_MISSION_THEME: Record<
+  SalesWorkCoopMission,
+  { border: string; activeBorder: string; glow: string; halo: string }
+> = {
+  cross_channel: {
+    border: 'hover:border-purple-500 hover:text-purple-700 dark:hover:text-purple-300',
+    activeBorder: 'border-purple-400',
+    glow: 'rgba(139, 92, 246, 0.34)',
+    halo: 'rgba(139, 92, 246, 0.22)',
+  },
+  gatekeeper: {
+    border: 'hover:border-amber-500 hover:text-amber-700 dark:hover:text-amber-300',
+    activeBorder: 'border-amber-400',
+    glow: 'rgba(245, 158, 11, 0.34)',
+    halo: 'rgba(245, 158, 11, 0.22)',
+  },
+  closing: {
+    border: 'hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300',
+    activeBorder: 'border-emerald-400',
+    glow: 'rgba(16, 185, 129, 0.34)',
+    halo: 'rgba(16, 185, 129, 0.22)',
+  },
+  bespoke: {
+    border: 'hover:border-sky-500 hover:text-sky-700 dark:hover:text-sky-300',
+    activeBorder: 'border-sky-400',
+    glow: 'rgba(14, 165, 233, 0.34)',
+    halo: 'rgba(14, 165, 233, 0.22)',
+  },
+};
 
 const draftOf = (task: SalesWorkTask): BattleDraft => ({
   expectedVersion: task.version,
@@ -373,6 +404,86 @@ export function DailyWorkPage(): React.JSX.Element {
     setNotice('');
   };
 
+  const nextRow = items.length > 1 ? items[(Math.max(selectedIndex, 0) + 1) % items.length] : undefined;
+  const nextCompanyName = nextRow ? nextRow.customer.company || nextRow.customer.name : undefined;
+  const upcomingCount = Math.max(items.length - 1, 0);
+
+  const magneticDock = items.length > 0 ? (
+    <div className="flex flex-col items-center gap-2">
+      <div
+        className="deck-magnetic-dock"
+        data-testid="daily-slot-rail"
+        role="tablist"
+        aria-label={t('daily.list')}
+      >
+        {items.map((row, idx) => {
+          const isActive = row.id === selected;
+          const isDone = row.status === 'completed';
+          const isDeferredOrOverdue = row.plannedDay !== data?.day;
+          const mission: SalesWorkCoopMission = row.customer.mission ?? 'bespoke';
+          const theme = DOCK_MISSION_THEME[mission];
+          const companyName = row.customer.company || row.customer.name;
+          const cInfo = countryInfo(row.customer.country);
+          const missionLabel = t(`coop.mission.${mission}`);
+          const slotNum = (page - 1) * (data?.limit ?? 20) + idx + 1;
+          return (
+            <button
+              key={row.id}
+              type="button"
+              role="tab"
+              aria-selected={isActive}
+              title={`#${slotNum} ${companyName}${cInfo ? ` (${cInfo.name})` : ''} · ${missionLabel}`}
+              onClick={() => {
+                setSelected(row.id);
+                setActionError('');
+                setNotice('');
+              }}
+              style={
+                {
+                  '--dot-glow': theme.glow,
+                  '--dot-halo': theme.halo,
+                } as React.CSSProperties
+              }
+              className={cn(
+                'deck-dock-dot focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                isActive
+                  ? isDone
+                    ? 'border-emerald-400 bg-emerald-600 text-white'
+                    : cn('bg-slate-950 text-white dark:bg-white dark:text-slate-950', theme.activeBorder)
+                  : isDone
+                    ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
+                    : isDeferredOrOverdue
+                      ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 hover:bg-card dark:text-amber-300'
+                      : cn('bg-surface text-muted-foreground hover:bg-card', theme.border),
+              )}
+            >
+              <span className="leading-none">{isDone && !isActive ? '✓' : String(slotNum).padStart(2, '0')}</span>
+              {!isDone ? (
+                <span
+                  className={cn(
+                    'pointer-events-none absolute -bottom-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-card',
+                    missionDotClass(mission),
+                  )}
+                  aria-hidden
+                />
+              ) : null}
+              <span className="deck-dock-tip" aria-hidden>
+                {companyName}
+                {cInfo ? ` · ${cInfo.name}` : ''} · {missionLabel}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+      <div className="flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1 text-[10.5px] text-muted-foreground">
+        <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-purple-500" aria-hidden />{t('coop.mission.cross_channel')}</span>
+        <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />{t('coop.mission.gatekeeper')}</span>
+        <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />{t('coop.mission.closing')}</span>
+        <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-sky-500" aria-hidden />{t('coop.mission.bespoke')}</span>
+      </div>
+    </div>
+  ) : null;
+
   return (
     <div className="workspace-page dashboard-page" data-testid="daily-work">
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_316px] xl:items-start 2xl:grid-cols-[minmax(0,1fr)_344px]">
@@ -503,10 +614,10 @@ export function DailyWorkPage(): React.JSX.Element {
 
           {list.error ? <ErrorState description={list.error} onRetry={() => void list.run()} /> : null}
 
-          {/* C1: 15-Card Precision Battle Deck */}
+          {/* C1: 15-Card Precision Battle Deck — Scheme B 3D Stacked Deck + Magnetic Dock */}
           <section className="panel min-w-0 overflow-hidden" data-testid="daily-battle-deck" aria-label={t('daily.list')}>
-            {/* Top Sprint Deck Bar + 1–15 Interactive Slot Rail */}
-            <div className="space-y-2.5 border-b border-border/80 bg-surface/40 px-4 py-3 sm:px-5">
+            {/* Compact Deck Filter & Search Bar */}
+            <div className="space-y-2 border-b border-border/80 bg-surface/40 px-4 py-2.5 sm:px-5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {(['today', 'overdue', 'completed', 'history'] as const).map((item) => (
@@ -552,7 +663,7 @@ export function DailyWorkPage(): React.JSX.Element {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 px-2 text-xs"
+                    className="h-7 px-2 text-xs sm:hidden"
                     disabled={items.length <= 1}
                     onClick={() => selectCardAt(selectedIndex - 1)}
                   >
@@ -562,7 +673,7 @@ export function DailyWorkPage(): React.JSX.Element {
                   <Button
                     variant="outline"
                     size="sm"
-                    className="h-7 px-2 text-xs"
+                    className="h-7 px-2 text-xs sm:hidden"
                     disabled={items.length <= 1}
                     onClick={() => selectCardAt(selectedIndex + 1)}
                   >
@@ -572,75 +683,8 @@ export function DailyWorkPage(): React.JSX.Element {
                 </div>
               </div>
 
-              {/* 1–15 Interactive Sprint Slot Rail with Color-Coded Mission Dots */}
-              {items.length > 0 ? (
-                <div className="space-y-1.5">
-                  <div
-                    className="grid grid-cols-5 gap-1.5 sm:grid-cols-8 xl:grid-cols-[repeat(15,minmax(0,1fr))]"
-                    data-testid="daily-slot-rail"
-                    role="tablist"
-                    aria-label={t('daily.list')}
-                  >
-                    {items.map((row, idx) => {
-                      const isActive = row.id === selected;
-                      const isDone = row.status === 'completed';
-                      const isDeferredOrOverdue = row.plannedDay !== data?.day;
-                      const companyName = row.customer.company || row.customer.name;
-                      const cInfo = countryInfo(row.customer.country);
-                      const missionLabel = t(`coop.mission.${row.customer.mission ?? 'bespoke'}`);
-                      const slotNum = (page - 1) * (data?.limit ?? 20) + idx + 1;
-                      return (
-                        <button
-                          key={row.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={isActive}
-                          title={`#${slotNum} ${companyName}${cInfo ? ` (${cInfo.name})` : ''} · ${missionLabel}`}
-                          onClick={() => {
-                            setSelected(row.id);
-                            setActionError('');
-                            setNotice('');
-                          }}
-                          className={cn(
-                            'flex h-9 flex-col items-center justify-center rounded-md border px-1 text-[11px] font-semibold tabular-nums transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                            isActive
-                              ? isDone
-                                ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
-                                : 'border-foreground bg-foreground text-background shadow-sm'
-                              : isDone
-                                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 hover:border-emerald-600/60 dark:text-emerald-300'
-                                : isDeferredOrOverdue
-                                  ? 'border-amber-500/35 bg-amber-500/10 text-amber-800 hover:border-amber-500/60 dark:text-amber-300'
-                                  : 'border-border bg-card text-muted-foreground hover:border-foreground/50 hover:text-foreground',
-                          )}
-                        >
-                          <span className="leading-none">{String(slotNum).padStart(2, '0')}</span>
-                          {isDone ? (
-                            <span className="mt-0.5 text-[9px] leading-none">✓</span>
-                          ) : (
-                            <span
-                              className={cn(
-                                'mt-1 h-1.5 w-1.5 rounded-full',
-                                isActive ? 'bg-background' : missionDotClass(row.customer.mission),
-                              )}
-                              aria-hidden
-                            />
-                          )}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-muted-foreground">
-                    <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-purple-500" aria-hidden />{t('coop.mission.cross_channel')}</span>
-                    <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />{t('coop.mission.gatekeeper')}</span>
-                    <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />{t('coop.mission.closing')}</span>
-                    <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-sky-500" aria-hidden />{t('coop.mission.bespoke')}</span>
-                  </div>
-                </div>
-              ) : null}
-
               {data && data.total > data.limit ? (
-                <div className="flex items-center justify-between gap-2 pt-1 text-[11.5px] text-muted-foreground">
+                <div className="flex items-center justify-between gap-2 pt-0.5 text-[11.5px] text-muted-foreground">
                   <span>{t('daily.page', { page, total: data.total })}</span>
                   <div className="flex gap-1.5">
                     <Button variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={page === 1} onClick={() => setPage((p) => p - 1)}>
@@ -654,7 +698,7 @@ export function DailyWorkPage(): React.JSX.Element {
               ) : null}
             </div>
 
-            {/* Active Battle Card Body */}
+            {/* Active 3D Stacked Battle Card + Magnetic Dock */}
             {list.loading && !data ? (
               <div className="py-12">
                 <InlineLoader />
@@ -668,8 +712,11 @@ export function DailyWorkPage(): React.JSX.Element {
                 <ErrorState description={detail.error} onRetry={() => void detail.run()} />
               </div>
             ) : detail.loading && !info ? (
-              <div className="py-16">
-                <InlineLoader />
+              <div className="deck-stage px-4 py-8 sm:px-6">
+                <div className="py-10">
+                  <InlineLoader />
+                </div>
+                {magneticDock ? <div className="mt-4">{magneticDock}</div> : null}
               </div>
             ) : info && draft ? (
               <DailyBattleCard
@@ -679,6 +726,12 @@ export function DailyWorkPage(): React.JSX.Element {
                 projectName={project?.name}
                 cardNumber={selectedIndex >= 0 ? (page - 1) * (data?.limit ?? 20) + selectedIndex + 1 : 1}
                 totalCards={data?.total ?? 1}
+                canStep={items.length > 1}
+                upcomingCount={upcomingCount}
+                nextCompanyName={nextCompanyName}
+                onPrevCard={() => selectCardAt(selectedIndex - 1)}
+                onNextCard={() => selectCardAt(selectedIndex + 1)}
+                dock={magneticDock}
                 today={today}
                 hasUnsavedDraft={Boolean(drafts[key])}
                 busy={busy}

@@ -6,6 +6,8 @@ import {
   Bot,
   Check,
   CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
   Clock3,
   Copy,
   ExternalLink,
@@ -61,30 +63,41 @@ export type BattleDraft = {
 
 const CHECKS: SalesWorkCheck[] = ['profile', 'signals', 'fit', 'approach'];
 
-const MISSION_STYLE: Record<SalesWorkCoopMission, { pill: string; dot: string; box: string; accent: string }> = {
+const MISSION_STYLE: Record<
+  SalesWorkCoopMission,
+  { pill: string; dot: string; box: string; accent: string; glow: string; glassPill: string }
+> = {
   cross_channel: {
     pill: 'border-purple-500/30 bg-purple-500/10 text-purple-800 dark:text-purple-300',
     dot: 'bg-purple-500',
     box: 'border-purple-500/25 bg-purple-500/[0.04]',
     accent: 'text-purple-800 dark:text-purple-300',
+    glow: 'rgba(139, 92, 246, 0.36)',
+    glassPill: 'border-purple-400/45 bg-purple-500/20 text-purple-100',
   },
   gatekeeper: {
     pill: 'border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300',
     dot: 'bg-amber-500',
     box: 'border-amber-500/30 bg-amber-500/[0.04]',
     accent: 'text-amber-800 dark:text-amber-300',
+    glow: 'rgba(245, 158, 11, 0.36)',
+    glassPill: 'border-amber-400/45 bg-amber-500/20 text-amber-100',
   },
   closing: {
     pill: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-300',
     dot: 'bg-emerald-500',
     box: 'border-emerald-500/25 bg-emerald-500/[0.04]',
     accent: 'text-emerald-800 dark:text-emerald-300',
+    glow: 'rgba(16, 185, 129, 0.36)',
+    glassPill: 'border-emerald-400/45 bg-emerald-500/20 text-emerald-100',
   },
   bespoke: {
     pill: 'border-sky-500/30 bg-sky-500/10 text-sky-800 dark:text-sky-300',
     dot: 'bg-sky-500',
     box: 'border-sky-500/25 bg-sky-500/[0.04]',
     accent: 'text-sky-800 dark:text-sky-300',
+    glow: 'rgba(14, 165, 233, 0.36)',
+    glassPill: 'border-sky-400/45 bg-sky-500/20 text-sky-100',
   },
 };
 
@@ -212,6 +225,12 @@ export interface DailyBattleCardProps {
   projectName?: string;
   cardNumber: number;
   totalCards: number;
+  canStep: boolean;
+  upcomingCount: number;
+  nextCompanyName?: string;
+  onPrevCard: () => void;
+  onNextCard: () => void;
+  dock?: React.ReactNode;
   today: string;
   hasUnsavedDraft: boolean;
   busy: boolean;
@@ -234,6 +253,12 @@ export function DailyBattleCard({
   projectName,
   cardNumber,
   totalCards,
+  canStep,
+  upcomingCount,
+  nextCompanyName,
+  onPrevCard,
+  onNextCard,
+  dock,
   today,
   hasUnsavedDraft,
   busy,
@@ -395,106 +420,182 @@ export function DailyBattleCard({
 
   return (
     <div className="min-w-0" data-testid="daily-battle-card-body">
-      {/* Division-of-Labor Banner: Auto-Outreach vs Human-Only Move */}
-      <div
-        className="grid border-b border-border/80 bg-surface/50 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]"
-        data-testid="battle-card-coop-banner"
-      >
-        <div className="flex items-start gap-2.5 border-b border-border/70 px-4 py-2.5 text-xs lg:border-b-0 lg:border-r sm:px-5">
-          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground">
-            <Bot className="h-3.5 w-3.5" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <p className="text-[11px] font-semibold text-muted-foreground">{t('coop.autoLabel')}</p>
-            <p className="mt-0.5 leading-5 text-foreground/90">
-              {customer.coop?.autoSummary || t('daily.autoWaiting')}
-            </p>
-          </div>
-        </div>
-        <div className="flex items-start gap-2.5 bg-indigo-500/[0.03] px-4 py-2.5 text-xs sm:px-5">
-          <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-indigo-500/25 bg-card text-indigo-600 dark:text-indigo-400">
-            <UserCheck className="h-3.5 w-3.5" aria-hidden />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10.5px] font-semibold', mStyle.pill)}>
-                <span className={cn('h-1.5 w-1.5 rounded-full', mStyle.dot)} aria-hidden />
-                {t(`coop.mission.${mission}`)}
-              </span>
-              <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">{t('coop.humanLabel')}</span>
-            </div>
-            <p className="mt-0.5 font-medium leading-5 text-foreground">
-              {customer.coop?.humanGuidance || info.task.reason}
-            </p>
-          </div>
-        </div>
-      </div>
+      {/* Scheme B: 3D Physical Stacked Deck Stage + Magnetic Hover Dock */}
+      <div className="deck-stage border-b border-border/80 px-3.5 pb-4 pt-5 sm:px-6 sm:pb-5 sm:pt-6" data-testid="daily-3d-deck-stage">
+        <div className="mx-auto grid max-w-[960px] grid-cols-[minmax(0,1fr)] items-center gap-3 sm:grid-cols-[40px_minmax(0,1fr)_40px] sm:gap-4">
+          {/* Left Floating Arrow (Desktop) */}
+          <button
+            type="button"
+            disabled={!canStep}
+            onClick={onPrevCard}
+            aria-label={t('battleCard.prevCard')}
+            className="hidden h-10 w-10 items-center justify-center rounded-full border border-border bg-card/90 text-foreground shadow-sm backdrop-blur-md transition-all hover:scale-105 hover:border-foreground hover:bg-foreground hover:text-background disabled:opacity-35 sm:inline-flex"
+          >
+            <ChevronLeft className="h-4 w-4" aria-hidden />
+          </button>
 
-      {/* Main 2-Wing Battle Card */}
-      <div className="grid min-w-0 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
-        {/* LEFT WING: Deep Buyer Dossier & Commercial Intel */}
-        <div className="flex min-w-0 flex-col gap-3.5 border-b border-border/80 bg-surface/35 p-4 sm:p-5 lg:border-b-0 lg:border-r">
-          {/* Hero Buyer Identity */}
-          <div className="space-y-2.5">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="inline-flex items-center rounded-full bg-foreground px-2 py-0.5 text-[10.5px] font-semibold tabular-nums text-background">
-                    {t('battleCard.cardIndex', { index: String(cardNumber).padStart(2, '0'), total: totalCards })}
+          {/* 3D Perspective Card Stack */}
+          <div className="deck-3d-stack min-w-0 sm:pb-3 sm:pr-4">
+            {upcomingCount >= 2 ? <div className="deck-3d-layer-2" aria-hidden /> : null}
+            {upcomingCount >= 1 ? (
+              <button
+                type="button"
+                onClick={onNextCard}
+                title={nextCompanyName ? `${t('battleCard.nextCard')}：${nextCompanyName}` : t('battleCard.nextCard')}
+                aria-label={nextCompanyName ? `${t('battleCard.nextCard')}：${nextCompanyName}` : t('battleCard.nextCard')}
+                className="deck-3d-layer-1 cursor-pointer p-2.5 text-right focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {nextCompanyName ? (
+                  <span className="max-w-[160px] truncate text-[10.5px] font-medium text-muted-foreground">
+                    下一张 · {nextCompanyName}
                   </span>
-                  {customer.grade ? (
-                    <span className="inline-flex items-center rounded-full bg-indigo-500/10 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-700 dark:text-indigo-300">
-                      {customer.grade}
+                ) : null}
+              </button>
+            ) : null}
+
+            {/* Active Front Executive Card */}
+            <div
+              key={info.task.id}
+              className="deck-3d-hero px-4 py-4 sm:px-6 sm:py-5"
+              style={{ '--deck-glow': mStyle.glow } as React.CSSProperties}
+            >
+              <div className="relative z-10 flex flex-wrap items-start justify-between gap-3">
+                <div className="min-w-0 flex-1 space-y-2">
+                  {/* Glass Eyebrow Badges */}
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="inline-flex items-center rounded-full border border-white/20 bg-white/12 px-2.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-white backdrop-blur-sm">
+                      {t('battleCard.cardIndex', { index: String(cardNumber).padStart(2, '0'), total: totalCards })}
                     </span>
-                  ) : null}
-                  <CustomerStatusBadge status={(customer.status || 'pending') as CustomerStatus} />
-                  <WorkStatusBadge status={info.task.status} />
-                  {countryEntry || customer.country || localClock ? (
-                    <span
-                      className={cn(
-                        'inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium',
-                        localClock?.working
-                          ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-muted text-muted-foreground',
-                      )}
-                    >
-                      <CountryFlag value={customer.country} />
-                      <span>{countryEntry?.name || customer.country || ''}</span>
-                      {localClock ? (
-                        <>
-                          <span>·</span>
-                          <span className="tabular-nums">{t('battleCard.localTime', { time: localClock.time })}</span>
-                          {localClock.working ? <span>({t('battleCard.workingHours')})</span> : null}
-                        </>
-                      ) : null}
+                    <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold backdrop-blur-sm', mStyle.glassPill)}>
+                      <span className={cn('h-1.5 w-1.5 rounded-full', mStyle.dot)} aria-hidden />
+                      {t(`coop.mission.${mission}`)}
                     </span>
-                  ) : null}
+                    {customer.grade ? (
+                      <span className="inline-flex items-center rounded-full border border-indigo-300/35 bg-indigo-400/20 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-100">
+                        {customer.grade}
+                      </span>
+                    ) : null}
+                    {countryEntry || customer.country || localClock ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-[10.5px] font-medium text-slate-100">
+                        <CountryFlag value={customer.country} />
+                        <span>{countryEntry?.name || customer.country || ''}</span>
+                        {localClock ? (
+                          <>
+                            <span className="opacity-60">·</span>
+                            <span className="tabular-nums">{t('battleCard.localTime', { time: localClock.time })}</span>
+                            {localClock.working ? (
+                              <span className="ml-0.5 inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" aria-label={t('battleCard.workingHours')} />
+                            ) : null}
+                          </>
+                        ) : null}
+                      </span>
+                    ) : null}
+                    {isCompleted ? (
+                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/50 bg-emerald-500/25 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-100">
+                        <CheckCircle2 className="h-3 w-3" aria-hidden />
+                        {t('daily.completed')}
+                      </span>
+                    ) : null}
+                  </div>
+
+                  {/* Hero Buyer Name & Role */}
+                  <div>
+                    <h2 className="break-words text-lg font-bold tracking-tight text-white sm:text-[1.35rem] sm:leading-7">
+                      {customer.company || customer.name}
+                    </h2>
+                    <p className="mt-0.5 text-xs text-slate-300">
+                      <strong className="font-semibold text-white">{customer.name}</strong>
+                      {customer.title ? ` · ${customer.title}` : ''}
+                      {customer.industry ? ` · ${customer.industry}` : ''}
+                    </p>
+                  </div>
                 </div>
 
-                <h2 className="break-words text-lg font-semibold tracking-tight text-foreground">
-                  {customer.company || customer.name}
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  <strong className="font-medium text-foreground/90">{customer.name}</strong>
-                  {customer.title ? ` · ${customer.title}` : ''}
-                  {customer.industry ? ` · ${customer.industry}` : ''}
-                </p>
+                {/* Right Corner Commercial Snapshot + Open Profile */}
+                <div className="flex shrink-0 flex-row items-center gap-2 sm:flex-col sm:items-end">
+                  <Link
+                    to={customerDetailPath(info.task.customerId)}
+                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 text-xs font-medium text-white backdrop-blur-sm transition-colors hover:border-white/40 hover:bg-white/20"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" aria-hidden />
+                    {t('daily.customer')}
+                  </Link>
+                  <div className="hidden text-right sm:block">
+                    {customer.expectedQuantity || customer.targetPrice ? (
+                      <>
+                        <p className="text-[11px] text-slate-300">
+                          {customer.expectedQuantity || customer.interestedProducts}
+                        </p>
+                        {customer.targetPrice ? (
+                          <p className="text-[11px] font-medium text-indigo-200">{customer.targetPrice}</p>
+                        ) : null}
+                      </>
+                    ) : (
+                      <div className="flex items-center justify-end gap-1.5 pt-0.5">
+                        <CustomerStatusBadge status={(customer.status || 'pending') as CustomerStatus} />
+                        <WorkStatusBadge status={info.task.status} />
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
 
-              <Button asChild variant="outline" size="sm" className="shrink-0">
-                <Link to={customerDetailPath(info.task.customerId)}>
-                  <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                  {t('daily.customer')}
-                </Link>
-              </Button>
+              {/* Integrated Auto x Human Glass Footer inside the 3D Hero Card */}
+              <div
+                className="relative z-10 mt-4 grid gap-3 border-t border-white/12 pt-3 text-xs lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-4"
+                data-testid="battle-card-coop-banner"
+              >
+                <div className="flex items-start gap-2">
+                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/15 bg-white/10 text-slate-200">
+                    <Bot className="h-3.5 w-3.5" aria-hidden />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[10.5px] font-semibold text-slate-300">{t('coop.autoLabel')}</p>
+                    <p className="mt-0.5 leading-5 text-slate-100/90">
+                      {customer.coop?.autoSummary || t('daily.autoWaiting')}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-start gap-2 border-t border-white/10 pt-2.5 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
+                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-indigo-300/30 bg-indigo-400/20 text-indigo-100">
+                    <UserCheck className="h-3.5 w-3.5" aria-hidden />
+                  </span>
+                  <div className="min-w-0">
+                    <p className="text-[10.5px] font-semibold text-indigo-200">{t('coop.humanLabel')}</p>
+                    <p className="mt-0.5 font-medium leading-5 text-white">
+                      {customer.coop?.humanGuidance || info.task.reason}
+                    </p>
+                  </div>
+                </div>
+              </div>
             </div>
-
-            {info.task.reviewRequired ? (
-              <p role="status" className="rounded-lg border border-rose-500/25 bg-rose-500/5 px-3 py-2 text-xs leading-5 text-rose-800 dark:text-rose-200">
-                <strong>{t('daily.review')}</strong> · {t('daily.reviewHint')}
-              </p>
-            ) : null}
           </div>
+
+          {/* Right Floating Arrow (Desktop) */}
+          <button
+            type="button"
+            disabled={!canStep}
+            onClick={onNextCard}
+            aria-label={t('battleCard.nextCard')}
+            className="hidden h-10 w-10 items-center justify-center rounded-full border border-border bg-card/90 text-foreground shadow-sm backdrop-blur-md transition-all hover:scale-105 hover:border-foreground hover:bg-foreground hover:text-background disabled:opacity-35 sm:inline-flex"
+          >
+            <ChevronRight className="h-4 w-4" aria-hidden />
+          </button>
+        </div>
+
+        {/* Magnetic Hover Dock (Passed from DailyWorkPage) */}
+        {dock ? <div className="mt-4">{dock}</div> : null}
+      </div>
+
+      {/* Main 2-Wing Action Workbench */}
+      <div className="grid min-w-0 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
+        {/* LEFT WING: Contact Channels, Commercial Specs & Dual Timeline */}
+        <div className="flex min-w-0 flex-col gap-3.5 border-b border-border/80 bg-surface/35 p-4 sm:p-5 lg:border-b-0 lg:border-r">
+          {info.task.reviewRequired ? (
+            <p role="status" className="rounded-lg border border-rose-500/25 bg-rose-500/5 px-3 py-2 text-xs leading-5 text-rose-800 dark:text-rose-200">
+              <strong>{t('daily.review')}</strong> · {t('daily.reviewHint')}
+            </p>
+          ) : null}
 
           {/* Multi-Channel Reachability Chips */}
           <div>
