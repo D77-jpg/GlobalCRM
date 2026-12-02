@@ -254,7 +254,7 @@ const askOnly=(s:string)=>{
   .replace(/\bshipping\s+(?:protection|packaging|destination|address|port)\b/gi,' ')
   .replace(/\b(?:target\s+)?delivery\s+(?:window|date|schedule|timeline|address)\b/gi,' ');
  if(COMMITMENT_WORDS.test(customerUse))return false;
- return /^(?:could|can|would|will|do|does|did|is|are|may|might|shall|should|what|when|where|which|who|how|any|have|has|please|kindly|let me know|would you mind)\b/i.test(value);
+ return /^(?:(?:(?:alternatively|also|finally|before\s+[\w\s-]{2,30}|for\s+(?:this|the)\s+[\w\s-]{2,30}|to\s+(?:confirm|proceed|start|prepare[\w\s-]{0,20})),\s+)?)?(?:could|can|would|will|do|does|did|is|are|may|might|shall|should|what|when|where|which|who|how|any|have|has|please|kindly|let me know|would you mind)\b/i.test(value);
 };
 const request=(s:string)=>/^(?:(?:could you please|please|would you please) (?:confirm|share|provide) (?:your |the )?(?:delivery address|shipping address|address|destination|requirements|packaging requirements|specifications|final specifications|contact details|artwork|design preferences)|would a brief discussion about your requirements be useful|would it help if i sent a few options that fit your product line)[?？.]?$/i.test(s)||/^请(?:确认|提供|告知)(?:您的|贵司的)?(?:收货地址|地址|目的地|需求|包装需求|规格|最终规格|联系方式|设计稿)[?？。]?$/u.test(s)||askOnly(s);
 // Natural low-pressure CTAs (for example "Would a material comparison be
