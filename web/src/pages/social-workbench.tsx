@@ -509,11 +509,11 @@ export function SocialWorkbenchPage(): React.JSX.Element {
             );
           })}
 
-          <span className="hidden items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 md:inline-flex">
+          <span className="hidden items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 xl:inline-flex">
             <span className={cn('h-1.5 w-1.5 rounded-full', isDesktop ? 'bg-emerald-500' : 'bg-amber-500')} />
             {isDesktop
-              ? `${currentPlatformMeta.badge} · ${viewStatus === 'loading' ? '加载中…' : '持久登录已连接'}`
-              : '网页模式（使用桌面端可内置官方社媒窗口）'}
+              ? `${viewStatus === 'loading' ? '加载中…' : '已连接 · 持久登录'}`
+              : '网页模式 · 桌面端可内置窗口'}
           </span>
         </div>
 
@@ -531,7 +531,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
             )}
           >
             <Languages className="h-3.5 w-3.5" aria-hidden />
-            <span>气泡自动翻译：{autoTranslate ? '开' : '关'}</span>
+            <span>自动翻译：{autoTranslate ? '开' : '关'}</span>
           </button>
 
           {bridge ? (
@@ -549,7 +549,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
             <Button asChild variant="outline" size="sm" className="h-8 px-2.5 text-xs">
               <a href={currentPlatformMeta.url} target="_blank" rel="noopener noreferrer">
                 <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                浏览器打开 {currentPlatformMeta.badge}
+                新标签打开
               </a>
             </Button>
           )}
@@ -587,7 +587,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                 <MonitorSmartphone className="h-6 w-6" aria-hidden />
               </div>
               <div className="space-y-1.5">
-                <h2 className="text-base font-semibold text-foreground">在 Windows 桌面端内直接使用官方 {currentPlatformMeta.badge}</h2>
+                <h2 className="text-base font-semibold text-foreground">在 Windows 桌面端内直接使用{currentPlatformMeta.badge}</h2>
                 <p className="text-xs leading-5 text-muted-foreground">
                   普通浏览器出于安全策略禁止网页嵌入 WhatsApp / Instagram / LinkedIn。使用 GlobalCRM Windows 桌面端打开本页，即可在此区域直接扫码登录官方社媒，并自动开启聊天气泡实时中文翻译。
                 </p>
