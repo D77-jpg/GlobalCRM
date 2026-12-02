@@ -13,7 +13,6 @@ import {
   History,
   Loader2,
   Mail,
-  MessageSquare,
   NotebookPen,
   Phone,
   PlayCircle,
@@ -27,6 +26,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { LinkedInIcon, WhatsAppIcon } from '@/components/common/brand-icons';
 import { CountryFlag } from '@/components/common/country-flag';
 import { CustomerStatusBadge } from '@/components/common/status-badge';
 import {
@@ -551,9 +551,9 @@ export function DailyBattleCard({
                 <button
                   type="button"
                   onClick={() => copyText(customer.whatsapp!, 'WhatsApp')}
-                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-foreground hover:border-foreground/40"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-foreground hover:border-foreground/40"
                 >
-                  <MessageSquare className="h-3 w-3 text-emerald-600 dark:text-emerald-400" aria-hidden />
+                  <WhatsAppIcon />
                   <span>WhatsApp</span>
                 </button>
               ) : null}
@@ -563,9 +563,11 @@ export function DailyBattleCard({
                   href={linkedinHref}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-foreground hover:border-foreground/40"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-foreground hover:border-foreground/40"
                 >
-                  <span>LinkedIn ↗</span>
+                  <LinkedInIcon />
+                  <span>LinkedIn</span>
+                  <ExternalLink className="h-3 w-3 text-muted-foreground" aria-hidden />
                 </a>
               ) : null}
 
@@ -785,21 +787,37 @@ export function DailyBattleCard({
                           ['li', 'coop.chLi'],
                           ['phone', 'coop.chPhone'],
                         ] as const
-                      ).map(([ch, labelKey]) => (
-                        <button
-                          key={ch}
-                          type="button"
-                          onClick={() => setScriptCh(ch)}
-                          className={cn(
-                            'rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors',
-                            scriptCh === ch
-                              ? 'border-purple-600 bg-purple-600 text-white'
-                              : 'border-purple-500/25 bg-card text-purple-800 hover:bg-purple-500/10 dark:text-purple-300',
-                          )}
-                        >
-                          {t(labelKey)}
-                        </button>
-                      ))}
+                      ).map(([ch, labelKey]) => {
+                        const active = scriptCh === ch;
+                        const activeCls =
+                          ch === 'wa'
+                            ? 'border-[#16a34a] bg-[#16a34a] text-white'
+                            : ch === 'li'
+                              ? 'border-[#0A66C2] bg-[#0A66C2] text-white'
+                              : 'border-foreground bg-foreground text-background';
+                        return (
+                          <button
+                            key={ch}
+                            type="button"
+                            onClick={() => setScriptCh(ch)}
+                            className={cn(
+                              'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors',
+                              active
+                                ? activeCls
+                                : 'border-border bg-card text-foreground/85 hover:border-foreground/40 hover:text-foreground',
+                            )}
+                          >
+                            {ch === 'wa' ? (
+                              <WhatsAppIcon monochrome={active} className="h-3.5 w-3.5" />
+                            ) : ch === 'li' ? (
+                              <LinkedInIcon monochrome={active} className="h-3.5 w-3.5" />
+                            ) : (
+                              <Phone className="h-3 w-3 shrink-0" aria-hidden />
+                            )}
+                            <span>{t(labelKey)}</span>
+                          </button>
+                        );
+                      })}
                     </div>
                     <div className="rounded-md border border-border/80 bg-card px-3 py-2 text-xs leading-6 text-foreground">
                       {scripts[scriptCh]}
