@@ -55,3 +55,14 @@ test('next-batch approved UI wiring preserves similar deals option A, memory rev
   const agentPanel = fs.readFileSync(path.join(webRoot, 'src/components/agent/agent-panel.tsx'), 'utf8');
   assert.ok(agentPanel.includes('onNavigateInternal='), 'AgentPanel routes internal business citations into top workspace tabs');
 });
+
+test('home dashboard option A mounts symmetric HomeViewSwitcher and enriched daily work cards', () => {
+  const dailyWork = fs.readFileSync(path.join(webRoot, 'src/pages/daily-work.tsx'), 'utf8');
+  assert.ok(dailyWork.includes('<HomeViewSwitcher active="daily"'), 'daily-work mounts prominent HomeViewSwitcher');
+  assert.ok(dailyWork.includes('data-testid="daily-telemetry-strip"'), 'daily-work renders 5-card business telemetry strip');
+  assert.ok(dailyWork.includes('data-testid="daily-overview-card"'), 'daily-work renders 30d business overview snapshot card');
+  assert.ok(!dailyWork.includes('xl:h-[calc(100dvh-23rem)]'), 'daily-work removed forced blank-void height clamp');
+
+  const dashboard = fs.readFileSync(path.join(webRoot, 'src/pages/dashboard.tsx'), 'utf8');
+  assert.ok(dashboard.includes('<HomeViewSwitcher active="overview"'), 'overview dashboard mounts symmetric HomeViewSwitcher for user role');
+});

@@ -46,6 +46,7 @@ import { countryInfo } from '@/lib/country';
 import { ErrorState, InlineLoader } from '@/components/common/empty-state';
 import { SalesFunnel } from '@/components/dashboard/sales-funnel';
 import { DealRadar } from '@/components/dashboard/deal-radar';
+import { HomeViewSwitcher } from '@/components/dashboard/home-view-switcher';
 import { useDashboardNavigation } from '@/components/dashboard/dashboard-navigation';
 import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -666,6 +667,14 @@ function OverviewDashboard(): React.JSX.Element {
         <div className="flex min-w-0 flex-col gap-4">
           {/* Unified Trade OS Command Header + Integrated Telemetry Ribbon */}
           <section className="panel overflow-hidden">
+            {user?.role === 'user' ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-surface/40 px-5 py-2.5">
+                <HomeViewSwitcher active="overview" />
+                <span className="text-xs text-muted-foreground">
+                  {language === 'zh' ? '全局数据看板 · 可随时切回今日工作清单' : 'Global business overview · Switch back to Today Work anytime'}
+                </span>
+              </div>
+            ) : null}
             <div className="flex flex-col gap-4 p-5 lg:flex-row lg:items-end lg:justify-between">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
