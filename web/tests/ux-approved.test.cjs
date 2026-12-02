@@ -72,4 +72,8 @@ test('home dashboard option 1 mounts anchored Trade OS shell, shared AI rail and
 
   const shared = fs.readFileSync(path.join(webRoot, 'src/components/dashboard/dashboard-shared.tsx'), 'utf8');
   assert.ok(shared.includes('xl:sticky xl:top-0'), 'EmbeddedAiDock uses sticky positioning without blank tail');
+
+  const workspace = fs.readFileSync(path.join(webRoot, 'src/components/workspace/business-workspace.tsx'), 'utf8');
+  assert.ok(workspace.includes('compactModuleTabs'), 'BusinessWorkspace compacts redundant module tabs');
+  assert.ok(workspace.includes('workspace-clear-objects'), 'BusinessWorkspace offers one-click object tab cleanup');
 });

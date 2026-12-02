@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs'),path=require('n
 const {buildSync}=require('esbuild');
 const directory=fs.mkdtempSync(path.resolve(__dirname,'../node_modules/.cache/workspace-'));
 for(const [name,entry] of [['model','lib/workspace-model.ts'],['store','lib/page-store.tsx']])buildSync({entryPoints:[path.resolve(__dirname,'../src',entry)],bundle:true,platform:'node',format:'cjs',external:['react','zustand'],outfile:path.join(directory,name+'.cjs'),tsconfig:path.resolve(__dirname,'../tsconfig.json')});
-const {businessPath,tabKey,restoreSession,serializeSession}=require(path.join(directory,'model.cjs'));
+const {businessPath,tabKey,tabKind,isObjectTab,compactModuleTabs,restoreSession,serializeSession}=require(path.join(directory,'model.cjs'));
 after(()=>{assert(directory.startsWith(path.resolve(__dirname,'../node_modules/.cache')+path.sep));fs.rmSync(directory,{recursive:true,force:true});});
 test('business pages reject external, credential, authentication and management routes',()=>{
  for(const input of ['https://outside.test/customers','//outside.test/mail','/oauth/authorize?code=secret','/projects/integrations','/ai-settings','/login','/customers/../../platform','/customers/%2Fadmin','/mail\\outside','/mail\n'])assert.equal(businessPath(input),null,input);
@@ -52,4 +52,34 @@ test('two detail scopes isolate data, actions and reset; legacy callers keep a d
  assert.equal(storeA.getState().customer,'customer A');
  useDetail.resetScopes();assert.equal(render(a),'<span></span>');assert.equal(render(b),'<span></span>');assert.equal(useDetail.getState().customer,'');
  for(const dispose of a.dispose)dispose();
+});
+test('tabKind and compactModuleTabs separate sidebar modules from object detail tabs',()=>{
+ assert.equal(tabKind('/'),'module');
+ assert.equal(tabKind('/?view=overview'),'module');
+ assert.equal(tabKind('/customers'),'module');
+ assert.equal(tabKind('/quotations'),'module');
+ assert.equal(tabKind('/customers/65a000000000000000000001'),'customer');
+ assert.equal(tabKind('/quotations?quotationId=q1'),'quotation');
+ assert.equal(tabKind('/quotations?rfqId=r1'),'quotation');
+ assert.equal(tabKind('/mail?id=m1'),'mail');
+ assert.equal(tabKind('/inbox?inquiry=i1'),'mail');
+ assert.equal(tabKind('/channels?conversation=c1'),'mail');
+ assert.equal(isObjectTab('/customers'),false);
+ assert.equal(isObjectTab('/customers/65a000000000000000000001'),true);
+ const restored=restoreSession(JSON.stringify({
+  tabs:[
+   {id:'m1',path:'/'},
+   {id:'m2',path:'/prospecting'},
+   {id:'m3',path:'/customers'},
+   {id:'o1',path:'/customers/65a000000000000000000001'},
+   {id:'m4',path:'/knowledge'},
+   {id:'o2',path:'/quotations?quotationId=q1'},
+  ],
+  activeId:'m3',
+  leftId:'m3',
+  rightId:null,
+ }),'/customers');
+ const compacted=compactModuleTabs(restored);
+ assert.deepEqual(compacted.tabs.map(t=>t.id),['m3','o1','o2']);
+ assert.equal(compacted.activeId,'m3');
 });

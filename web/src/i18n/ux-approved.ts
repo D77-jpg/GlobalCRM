@@ -91,6 +91,9 @@ export const uxApprovedZh = {
   'dailyRich.overviewCustomers': '活跃客户',
   'dailyRich.overviewSent30d': '近30天已发',
   'dailyRich.overviewReplied': '已回复客户',
+  'workspaceTabs.clearObjects': '清空对象页',
+  'workspaceTabs.clearObjectsTitle': '关闭所有已打开的客户、邮件和报价详情页（保留未保存页面）',
+  'workspaceTabs.clearObjectsSkipped': '已清理完毕；{count} 个未保存页面已为您保留',
 } as const;
 
 export const uxApprovedEn: Record<keyof typeof uxApprovedZh, string> = {
@@ -186,4 +189,7 @@ export const uxApprovedEn: Record<keyof typeof uxApprovedZh, string> = {
   'dailyRich.overviewCustomers': 'Active customers',
   'dailyRich.overviewSent30d': 'Sent (30d)',
   'dailyRich.overviewReplied': 'Replied buyers',
+  'workspaceTabs.clearObjects': 'Clear tabs',
+  'workspaceTabs.clearObjectsTitle': 'Close all opened customer, email, and quotation tabs (keeps unsaved tabs)',
+  'workspaceTabs.clearObjectsSkipped': 'Cleared; kept {count} tab(s) with unsaved edits',
 };

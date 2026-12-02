@@ -34,6 +34,72 @@ export function tabKey(input: string): string {
   if (url.pathname === '/channels' && p.get('conversation')) return `channel:${p.get('conversation')}`;
   return url.pathname;
 }
+export type TabKind = 'module' | 'customer' | 'quotation' | 'mail';
+
+export function tabKind(input: string): TabKind {
+  try {
+    const url = new URL(input, 'https://workspace.invalid'), p = url.searchParams;
+    if (/^\/customers\/[^/]+$/.test(url.pathname)) return 'customer';
+    if (url.pathname === '/quotations' && (p.has('quotationId') || p.has('rfqId'))) return 'quotation';
+    if (
+      (url.pathname === '/mail' && p.has('id')) ||
+      (url.pathname === '/inbox' && p.has('inquiry')) ||
+      (url.pathname === '/channels' && p.has('conversation'))
+    ) {
+      return 'mail';
+    }
+    return 'module';
+  } catch {
+    return 'module';
+  }
+}
+
+export function isObjectTab(input: string): boolean {
+  return tabKind(input) !== 'module';
+}
+
+/** Keep at most one primary module slot (plus active split partner if any) and all object tabs on startup. */
+export function compactModuleTabs(session: WorkSession): WorkSession {
+  const keepIds = new Set<string>();
+  const activeTab = session.tabs.find((t) => t.id === session.activeId);
+  const splitPartnerId = session.rightId
+    ? (session.activeId === session.leftId ? session.rightId : session.leftId)
+    : null;
+  if (splitPartnerId) keepIds.add(splitPartnerId);
+
+  let primaryModuleId: string | null = null;
+  if (activeTab && !isObjectTab(activeTab.path)) {
+    primaryModuleId = activeTab.id;
+  } else {
+    const firstMod = session.tabs.find((t) => !isObjectTab(t.path));
+    if (firstMod) primaryModuleId = firstMod.id;
+  }
+  if (primaryModuleId) keepIds.add(primaryModuleId);
+
+  const tabs = session.tabs.filter((t) => isObjectTab(t.path) || keepIds.has(t.id));
+  if (!tabs.length) {
+    const fallback = newTab('/');
+    return { tabs: [fallback], activeId: fallback.id, leftId: fallback.id, rightId: null };
+  }
+  // Place module tab(s) cleanly before object tabs for stable visual grouping.
+  const ordered = [
+    ...tabs.filter((t) => !isObjectTab(t.path)),
+    ...tabs.filter((t) => isObjectTab(t.path)),
+  ];
+  const activeId = ordered.some((t) => t.id === session.activeId) ? session.activeId : ordered[0].id;
+  const rightId = session.rightId && ordered.some((t) => t.id === session.rightId) ? session.rightId : null;
+  const leftId =
+    session.leftId && ordered.some((t) => t.id === session.leftId)
+      ? session.leftId
+      : activeId;
+  return {
+    tabs: ordered,
+    activeId,
+    leftId: rightId === activeId || leftId === activeId ? leftId : activeId,
+    rightId: rightId === leftId ? null : rightId,
+  };
+}
+
 export function newTab(path: string): WorkTab { return { id: crypto.randomUUID(), path, key: tabKey(path), scroll: 0 }; }
 export function restoreSession(raw: string | null, path: string): WorkSession {
   let saved: Partial<WorkSession> = {};
