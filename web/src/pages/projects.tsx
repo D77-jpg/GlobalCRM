@@ -362,7 +362,7 @@ export function ProjectsPage(): React.JSX.Element {
                 <Input id="project-cover" type="file" accept="image/png,image/jpeg,image/webp" className="max-w-[16rem]" onChange={(event) => { void applyCover(event.target.files?.[0]); event.target.value = ''; }} />
                 {form.coverImage ? <Button type="button" variant="ghost" size="sm" onClick={() => setForm((value) => ({ ...value, coverImage: '' }))}>移除封面</Button> : null}
               </div>
-              <p className="text-xs text-muted-foreground">建议 16:9 横图；会自动压缩到 1280px 宽后保存，不会上传到第三方。</p>
+              <p className="text-xs text-muted-foreground">建议 16:9 横图，将同步用于项目卡片和今日工作客户主卡背景；会自动压缩到 1280px 宽保存。</p>
             </div>
             <p className="sm:col-span-2 -mt-2 text-xs text-muted-foreground">项目标识创建后不能改。邮箱配置代码用来对应项目邮箱，改之前先和管理员确认。</p>
           </DialogBody>

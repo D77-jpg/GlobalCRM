@@ -1,6 +1,14 @@
 export type SalesWorkCheck = 'profile' | 'signals' | 'fit' | 'approach';
 export type SalesWorkStatus = 'pending' | 'in_progress' | 'completed';
 export type SalesWorkCoopMission = 'cross_channel' | 'gatekeeper' | 'closing' | 'bespoke';
+export type SalesWorkVisualTheme = 'packaging' | 'industrial' | 'lifestyle' | 'general';
+
+export interface SalesWorkVisualBackdrop {
+  kind: 'product' | 'project' | 'theme';
+  theme: SalesWorkVisualTheme;
+  imageUrl?: string;
+  productName?: string;
+}
 
 export interface SalesWorkTask {
   id: string;
@@ -79,6 +87,7 @@ export interface SalesWorkDetail {
     isGenericEmail?: boolean;
     mission?: SalesWorkCoopMission;
     coop?: { autoSummary: string; humanGuidance: string };
+    visualBackdrop?: SalesWorkVisualBackdrop;
     phone?: string;
     title?: string;
     website: string;

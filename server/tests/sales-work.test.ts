@@ -180,11 +180,32 @@ test('rule 1 precision backfill tops up daily roster to 15 owned high-potential 
   assert.ok(detail.customer.coop && typeof detail.customer.coop.autoSummary==='string' && typeof detail.customer.coop.humanGuidance==='string');
 
   // Verify generic mailbox (info@) classifies as gatekeeper mission
-  const { classifyCoopMission, isGenericMailbox } = await import('../src/services/sales-work.service');
+  const { classifyCoopMission, isGenericMailbox, classifyVisualTheme, resolveVisualBackdrop } = await import('../src/services/sales-work.service');
   assert.equal(isGenericMailbox('info@buyer.example'), true);
   assert.equal(isGenericMailbox('emma@buyer.example'), false);
   assert.equal(classifyCoopMission({ status: 'pending', email: 'info@buyer.example', hasLetters: false, quotationsCount: 0 }), 'gatekeeper');
   assert.equal(classifyCoopMission({ status: 'contacted', email: 'emma@buyer.example', hasLetters: true, quotationsCount: 0 }), 'cross_channel');
   assert.equal(classifyCoopMission({ status: 'quoting', email: 'emma@buyer.example', hasLetters: true, quotationsCount: 1 }), 'closing');
   assert.equal(classifyCoopMission({ status: 'pending', email: 'emma@buyer.example', hasLetters: false, quotationsCount: 0 }), 'bespoke');
+
+  // Verify 4-tier dynamic visual backdrop resolution across projects and industries
+  assert.equal(classifyVisualTheme({ projectIndustry: 'CNC Precision Hardware' }), 'industrial');
+  assert.equal(classifyVisualTheme({ interestedProducts: 'Luxury gift boxes' }), 'packaging');
+  assert.equal(classifyVisualTheme({ projectIndustry: 'Home Textiles' }), 'lifestyle');
+  assert.equal(classifyVisualTheme({ projectIndustry: 'Logistics Consulting' }), 'general');
+  const tier1 = resolveVisualBackdrop({
+    project: { name: 'Demo', coverImage: 'https://cdn.example/cover.jpg' },
+    customer: { interestedProducts: 'Cotton tote bag' },
+    productsWithImages: [{ name: 'Organic Cotton Tote Bag', imageUrl: 'https://cdn.example/tote.jpg' }],
+  });
+  assert.equal(tier1.kind, 'product');
+  assert.equal(tier1.imageUrl, 'https://cdn.example/tote.jpg');
+  const tier2 = resolveVisualBackdrop({
+    project: { name: 'Hardware Co', industry: 'Metal', coverImage: 'https://cdn.example/cover.jpg' },
+    customer: { interestedProducts: 'Unmatched item' },
+    productsWithImages: [],
+  });
+  assert.equal(tier2.kind, 'project');
+  assert.equal(tier2.theme, 'industrial');
+  assert.equal(detail.customer.visualBackdrop?.theme, 'packaging');
 });

@@ -449,12 +449,12 @@ export function DailyWorkPage(): React.JSX.Element {
                 isActive
                   ? isDone
                     ? 'border-emerald-400 bg-emerald-600 text-white'
-                    : cn('bg-slate-950 text-white dark:bg-white dark:text-slate-950', theme.activeBorder)
+                    : cn('bg-[#261c17] text-[#fdf7ef] dark:bg-amber-400 dark:text-slate-950', theme.activeBorder)
                   : isDone
                     ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
                     : isDeferredOrOverdue
                       ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 hover:bg-card dark:text-amber-300'
-                      : cn('bg-surface text-muted-foreground hover:bg-card', theme.border),
+                      : cn('bg-[#f7f2ea] text-[#6d5b4b] hover:bg-white dark:bg-surface dark:text-muted-foreground', theme.border),
               )}
             >
               <span className="leading-none">{isDone && !isActive ? '✓' : String(slotNum).padStart(2, '0')}</span>
@@ -489,16 +489,16 @@ export function DailyWorkPage(): React.JSX.Element {
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_316px] xl:items-start 2xl:grid-cols-[minmax(0,1fr)_344px]">
         {/* Left Main Workspace Column — Pixel-aligned with OverviewDashboard */}
         <div className="flex min-w-0 flex-col gap-4">
-          {/* Unified Trade OS Command Header + Integrated Hairline KPI Ribbon */}
-          <section className="panel overflow-hidden">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-surface/40 px-5 py-2.5">
+          {/* Unified Warm Champagne Luxury Header + Integrated Hairline KPI Ribbon */}
+          <section className="panel daily-luxury-panel overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8dfd4]/80 bg-white/55 px-5 py-2.5 dark:border-border/70 dark:bg-surface/40">
               <HomeViewSwitcher active="daily" todayCount={data?.stats.total} overdueCount={data?.stats.overdue} />
               <div className="flex flex-wrap items-center gap-1.5">
                 <label className="sr-only" htmlFor="work-day">{t('daily.nextDay')}</label>
                 <Input
                   id="work-day"
                   type="date"
-                  className="h-8 w-36 text-xs"
+                  className="h-8 w-36 bg-card/85 text-xs"
                   value={day || today}
                   onChange={(event) => {
                     setDay(event.target.value);
@@ -513,6 +513,7 @@ export function DailyWorkPage(): React.JSX.Element {
                 <Button
                   variant="outline"
                   size="sm"
+                  className="bg-card/85"
                   loading={list.loading}
                   onClick={() => {
                     if (projectId) preparations.current.delete(projectId);
@@ -527,7 +528,8 @@ export function DailyWorkPage(): React.JSX.Element {
             </div>
 
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 px-5 py-3" data-testid="dashboard-greeting-bar">
-              <div className="flex min-w-0 flex-wrap items-center gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-gradient-to-br from-[#d9a66c] to-[#8c5a2b] shadow-[0_0_8px_rgba(217,166,108,0.55)]" aria-hidden />
                 <h1 className="text-[1.0625rem] font-semibold leading-snug tracking-[-0.02em] text-foreground">
                   {language === 'zh' ? `你好，${userName}` : `Hello, ${userName}`}
                 </h1>
@@ -557,7 +559,7 @@ export function DailyWorkPage(): React.JSX.Element {
                 chip={`${completionPct}%`}
                 chipTone="chip-muted"
                 icon={CalendarDays}
-                iconClass="border-indigo-200/75 bg-indigo-50/75 text-indigo-600 dark:border-indigo-500/25 dark:bg-indigo-500/10 dark:text-indigo-300"
+                iconClass="border-[#e5d5c0] bg-[#f7efe3] text-[#8c6438] dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300"
                 onClick={() => {
                   setView('today');
                   setPage(1);
@@ -584,7 +586,7 @@ export function DailyWorkPage(): React.JSX.Element {
                 value={draftCount ?? '—'}
                 detail={t('dailyRich.draftsAction')}
                 icon={FilePenLine}
-                iconClass="border-sky-200/75 bg-sky-50/75 text-sky-600 dark:border-sky-500/25 dark:bg-sky-500/10 dark:text-sky-300"
+                iconClass="border-[#e5d5c0] bg-[#f7efe3] text-[#8c6438] dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300"
                 onClick={() => openLetters('draft')}
               />
               <DashboardMetricCard
@@ -592,7 +594,7 @@ export function DailyWorkPage(): React.JSX.Element {
                 value={quotingCount ?? '—'}
                 detail={t('dailyRich.quotesAction')}
                 icon={ReceiptText}
-                iconClass="border-violet-200/75 bg-violet-50/75 text-violet-600 dark:border-violet-500/25 dark:bg-violet-500/10 dark:text-violet-300"
+                iconClass="border-[#e5d5c0] bg-[#f7efe3] text-[#8c6438] dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300"
                 onClick={() => navigate(ROUTES.quotations)}
               />
               <DashboardMetricCard
@@ -606,7 +608,7 @@ export function DailyWorkPage(): React.JSX.Element {
                 chip={typeof devRate === 'number' ? `${devRate}%` : undefined}
                 chipTone="chip-mint"
                 icon={TrendingUp}
-                iconClass="border-emerald-200/75 bg-emerald-50/75 text-emerald-600 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300"
+                iconClass="border-emerald-200/75 bg-emerald-50/75 text-emerald-700 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300"
                 onClick={() => navigate('/?view=overview')}
               />
             </div>

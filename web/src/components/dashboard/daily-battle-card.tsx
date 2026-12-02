@@ -3,7 +3,10 @@ import { Link } from 'react-router-dom';
 import { toast } from 'sonner';
 import {
   AlertTriangle,
+  BarChart3,
   Bot,
+  Box,
+  Calendar,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -13,14 +16,17 @@ import {
   ExternalLink,
   Globe,
   History,
+  Layers,
   Loader2,
   Mail,
   NotebookPen,
+  Package,
   Phone,
   PlayCircle,
   ReceiptText,
   Search,
   Sparkles,
+  Tag,
   Target,
   UserCheck,
   Users,
@@ -30,7 +36,6 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { LinkedInIcon, WhatsAppIcon } from '@/components/common/brand-icons';
 import { CountryFlag } from '@/components/common/country-flag';
-import { CustomerStatusBadge } from '@/components/common/status-badge';
 import {
   customerDetailPath,
   FOLLOW_UP_METHOD_LABEL,
@@ -43,7 +48,6 @@ import { apiPost, apiPut, toErrorMessage } from '@/lib/api';
 import { countryInfo } from '@/lib/country';
 import { formatShortDateTime } from '@/lib/format';
 import { cn } from '@/lib/utils';
-import type { CustomerStatus } from '@/types';
 import type {
   SalesWorkAnalysisSnapshot,
   SalesWorkCheck,
@@ -51,6 +55,33 @@ import type {
   SalesWorkDetail,
   SalesWorkStatus,
 } from '@/types/sales-work';
+
+const DEAL_STAGES = ['初步接触', '需求确认', '报价方案', '样品测试', '合作谈判'] as const;
+
+const CUSTOMER_STAGE_LABEL: Record<string, string> = {
+  pending: '待开发',
+  contacted: '初步接触',
+  replied: '需求确认',
+  interested: '需求确认',
+  quoting: '报价方案',
+  negotiating: '合作谈判',
+  won: '已成交',
+  lost: '暂未合作',
+};
+
+function resolveDealStageIndex(status: string, quotationsCount: number, lettersCount: number): number {
+  if (status === 'won' || status === 'negotiating') return 4;
+  if (status === 'quoting' || quotationsCount > 0) return 2;
+  if (status === 'interested' || status === 'replied') return 1;
+  if (status === 'contacted' || lettersCount > 0) return 1;
+  return 0;
+}
+
+function formatPlannedDayLabel(plannedDay: string, today: string, localTime?: string): string {
+  if (!plannedDay) return localTime ? `当地 ${localTime}` : '待安排';
+  if (plannedDay === today) return localTime ? `今日 · ${localTime}` : '今日跟进';
+  return plannedDay.slice(5);
+}
 
 export type BattleDraft = {
   expectedVersion: number;
@@ -295,6 +326,7 @@ export function DailyBattleCard({
   const [enrichSocial, setEnrichSocial] = React.useState('');
   const [savingContact, setSavingContact] = React.useState(false);
   const [lookingUpContact, setLookingUpContact] = React.useState(false);
+  const [backdropFailed, setBackdropFailed] = React.useState(false);
 
   React.useEffect(() => {
     setRightTab('toolkit');
@@ -304,6 +336,7 @@ export function DailyBattleCard({
     setEnrichTitle('');
     setEnrichEmail('');
     setEnrichSocial('');
+    setBackdropFailed(false);
   }, [info.task.id]);
 
   const customer = info.customer;
@@ -429,25 +462,73 @@ export function DailyBattleCard({
   }
 
   const quotationsCount = customer.quotations?.length ?? 0;
+  const lettersCount = customer.recentLetters?.length ?? 0;
+  const backdropTheme = customer.visualBackdrop?.theme ?? 'general';
+  const customImageUrl = customer.visualBackdrop?.imageUrl;
+  const isCustomPhoto = Boolean(customImageUrl) && !backdropFailed;
+  const backdropSrc = backdropFailed ? '' : customImageUrl || `/assets/deck/${backdropTheme}.jpg`;
+
+  const dealStageIdx = resolveDealStageIndex(customer.status || 'pending', quotationsCount, lettersCount);
+  const stageLabel = CUSTOMER_STAGE_LABEL[customer.status || 'pending'] ?? '待开发';
+  const plannedLabel = formatPlannedDayLabel(info.task.plannedDay, today, localClock?.time);
+  const potentialLabel = customer.grade
+    ? `${customer.grade} · 重点客户`
+    : mission === 'closing'
+      ? '高意向商机'
+      : mission === 'bespoke'
+        ? '重点潜力'
+        : '常规跟进';
+
+  const heroTags = React.useMemo(() => {
+    const tags: string[] = [];
+    if (customer.industry?.trim()) tags.push(customer.industry.trim());
+    if (customer.interestedProducts?.trim()) {
+      const firstProd = customer.interestedProducts.split(/[，,;；/]/)[0]?.trim();
+      if (firstProd && firstProd !== customer.industry?.trim()) tags.push(firstProd);
+    }
+    if (customer.grade?.trim()) tags.push(`${customer.grade.trim()} 级`);
+    return tags.slice(0, 3);
+  }, [customer.industry, customer.interestedProducts, customer.grade]);
 
   return (
-    <div className="min-w-0" data-testid="daily-battle-card-body">
-      {/* Scheme B: 3D Physical Stacked Deck Stage + Magnetic Hover Dock */}
-      <div className="deck-stage border-b border-border/80 px-3.5 pb-4 pt-5 sm:px-6 sm:pb-5 sm:pt-6" data-testid="daily-3d-deck-stage">
-        <div className="mx-auto grid max-w-[960px] grid-cols-[minmax(0,1fr)] items-center gap-3 sm:grid-cols-[40px_minmax(0,1fr)_40px] sm:gap-4">
+    <div className="daily-luxury-shell min-w-0" data-testid="daily-battle-card-body">
+      {/* Warm Champagne Editorial Stage + Espresso Hero Card + 5-Stage Golden Stepper */}
+      <div className="deck-stage px-3.5 pb-4 pt-5 sm:px-6 sm:pb-5 sm:pt-6" data-testid="daily-3d-deck-stage">
+        {/* Subtle Champagne Silk Wave Flourish along Stage Floor */}
+        <svg
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-20 w-full opacity-55 dark:opacity-15"
+          viewBox="0 0 1200 120"
+          preserveAspectRatio="none"
+          aria-hidden
+        >
+          <path
+            d="M0,78 C240,122 440,26 700,72 C930,112 1080,44 1200,66"
+            fill="none"
+            stroke="#d8b992"
+            strokeWidth="1.5"
+          />
+          <path
+            d="M0,96 C290,46 530,118 820,76 C1000,50 1120,92 1200,82"
+            fill="none"
+            stroke="#e4ccb0"
+            strokeWidth="1"
+          />
+        </svg>
+
+        <div className="relative z-10 mx-auto grid max-w-[980px] grid-cols-[minmax(0,1fr)] items-center gap-3 sm:grid-cols-[36px_minmax(0,1fr)_36px] sm:gap-3.5">
           {/* Left Floating Arrow (Desktop) */}
           <button
             type="button"
             disabled={!canStep}
             onClick={onPrevCard}
             aria-label={t('battleCard.prevCard')}
-            className="hidden h-10 w-10 items-center justify-center rounded-full border border-border bg-card/90 text-foreground shadow-sm backdrop-blur-md transition-all hover:scale-105 hover:border-foreground hover:bg-foreground hover:text-background disabled:opacity-35 sm:inline-flex"
+            className="hidden h-9 w-9 items-center justify-center rounded-full border border-[#dfd2c2] bg-white/85 text-[#4a3a2f] shadow-sm backdrop-blur-md transition-all hover:scale-105 hover:border-[#2a1f1a] hover:bg-[#2a1f1a] hover:text-white disabled:opacity-35 dark:border-border dark:bg-card/85 dark:text-foreground sm:inline-flex"
           >
             <ChevronLeft className="h-4 w-4" aria-hidden />
           </button>
 
-          {/* 3D Perspective Card Stack */}
-          <div className="deck-3d-stack min-w-0 sm:pb-3 sm:pr-4">
+          {/* 3D Perspective Espresso Card Stack */}
+          <div className="deck-3d-stack min-w-0 sm:pb-2.5 sm:pr-3.5">
             {upcomingCount >= 2 ? <div className="deck-3d-layer-2" aria-hidden /> : null}
             {upcomingCount >= 1 ? (
               <button
@@ -459,119 +540,178 @@ export function DailyBattleCard({
               />
             ) : null}
 
-            {/* Active Front Executive Card */}
-            <div
-              key={info.task.id}
-              className="deck-3d-hero px-4 py-4 sm:px-6 sm:py-5"
-              style={{ '--deck-glow': mStyle.glow } as React.CSSProperties}
-            >
-              <div className="relative z-10 flex flex-wrap items-start justify-between gap-3">
-                <div className="min-w-0 flex-1 space-y-2">
-                  {/* Glass Eyebrow Badges */}
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="inline-flex items-center rounded-full border border-white/20 bg-white/12 px-2.5 py-0.5 text-[10.5px] font-semibold tabular-nums text-white backdrop-blur-sm">
-                      {t('battleCard.cardIndex', { index: String(cardNumber).padStart(2, '0'), total: totalCards })}
-                    </span>
-                    <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold backdrop-blur-sm', mStyle.glassPill)}>
-                      <span className={cn('h-1.5 w-1.5 rounded-full', mStyle.dot)} aria-hidden />
-                      {t(`coop.mission.${mission}`)}
-                    </span>
-                    {customer.grade ? (
-                      <span className="inline-flex items-center rounded-full border border-indigo-300/35 bg-indigo-400/20 px-2 py-0.5 text-[10.5px] font-semibold text-indigo-100">
-                        {customer.grade}
+            {/* Active Front Editorial Espresso Card */}
+            <div key={info.task.id} className="deck-3d-hero">
+              {/* 4-Tier Dynamic Backdrop Photo Layer */}
+              {backdropSrc ? (
+                <img
+                  src={backdropSrc}
+                  alt=""
+                  aria-hidden
+                  onError={() => setBackdropFailed(true)}
+                  className={cn(
+                    'pointer-events-none absolute inset-y-0 right-0 h-full select-none object-cover',
+                    isCustomPhoto ? 'w-full sm:w-[60%]' : 'w-full object-right',
+                  )}
+                />
+              ) : null}
+              <div className="deck-hero-photo-scrim pointer-events-none absolute inset-0" aria-hidden />
+              <div className="deck-hero-bottom-scrim pointer-events-none absolute inset-0" aria-hidden />
+
+              {/* Top + Main Identity Area */}
+              <div className="relative z-10 px-5 pb-4 pt-5 sm:px-6 sm:pb-5 sm:pt-5">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0 max-w-xl flex-1 space-y-2.5">
+                    {/* Eyebrow Pills */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-flex items-center rounded-full border border-white/15 bg-black/35 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#f6ece0] backdrop-blur-sm">
+                        {t('battleCard.cardIndex', { index: String(cardNumber).padStart(2, '0'), total: totalCards })}
                       </span>
-                    ) : null}
-                    {countryEntry || customer.country || localClock ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-white/15 bg-white/10 px-2 py-0.5 text-[10.5px] font-medium text-slate-100">
-                        <CountryFlag value={customer.country} />
-                        <span>{countryEntry?.name || customer.country || ''}</span>
-                        {localClock ? (
-                          <>
-                            <span className="opacity-60">·</span>
-                            <span className="tabular-nums">{t('battleCard.localTime', { time: localClock.time })}</span>
-                            {localClock.working ? (
-                              <span className="ml-0.5 inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]" aria-label={t('battleCard.workingHours')} />
-                            ) : null}
-                          </>
-                        ) : null}
+                      <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold backdrop-blur-sm', mStyle.glassPill)}>
+                        <span className={cn('h-1.5 w-1.5 rounded-full', mStyle.dot)} aria-hidden />
+                        {t(`coop.mission.${mission}`)}
                       </span>
-                    ) : null}
-                    {isCompleted ? (
-                      <span className="inline-flex items-center gap-1 rounded-full border border-emerald-400/50 bg-emerald-500/25 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-100">
-                        <CheckCircle2 className="h-3 w-3" aria-hidden />
-                        {t('daily.completed')}
-                      </span>
-                    ) : null}
+                      {isCompleted ? (
+                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/45 bg-emerald-500/25 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-100">
+                          <CheckCircle2 className="h-3 w-3" aria-hidden />
+                          {t('daily.completed')}
+                        </span>
+                      ) : (
+                        <WorkStatusBadge status={info.task.status} surface="dark" />
+                      )}
+                    </div>
+
+                    {/* Company Name & Buyer Subtitle */}
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <h2 className="break-words text-xl font-bold tracking-tight text-white sm:text-[1.5rem] sm:leading-8">
+                          {customer.company || customer.name}
+                        </h2>
+                        <Link
+                          to={customerDetailPath(info.task.customerId)}
+                          aria-label={t('daily.customer')}
+                          className="text-stone-300/80 transition-colors hover:text-amber-200"
+                        >
+                          <ExternalLink className="h-4 w-4" aria-hidden />
+                        </Link>
+                      </div>
+                      <p className="mt-0.5 text-xs text-stone-200/85">
+                        <strong className="font-medium text-white">{customer.name}</strong>
+                        {customer.title ? ` · ${customer.title}` : ''}
+                        {customer.industry ? ` · ${customer.industry}` : ''}
+                      </p>
+                    </div>
+
+                    {/* Warm Frosted Attribute Tags */}
+                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                      {countryEntry || customer.country || localClock ? (
+                        <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/30 px-2.5 py-0.5 text-[11px] font-medium text-stone-100 backdrop-blur-sm">
+                          <CountryFlag value={customer.country} />
+                          <span>{countryEntry?.name || customer.country || ''}</span>
+                          {localClock ? (
+                            <>
+                              <span className="opacity-55">·</span>
+                              <span className="tabular-nums">{localClock.time}</span>
+                              {localClock.working ? (
+                                <span
+                                  className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"
+                                  aria-label={t('battleCard.workingHours')}
+                                />
+                              ) : null}
+                            </>
+                          ) : null}
+                        </span>
+                      ) : null}
+                      {heroTags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="inline-flex max-w-[180px] truncate rounded-full border border-white/12 bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-stone-100/95 backdrop-blur-sm"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
                   </div>
 
-                  {/* Hero Buyer Name & Role */}
-                  <div>
-                    <h2 className="break-words text-lg font-bold tracking-tight text-white sm:text-[1.35rem] sm:leading-7">
-                      {customer.company || customer.name}
-                    </h2>
-                    <p className="mt-0.5 text-xs text-slate-300">
-                      <strong className="font-semibold text-white">{customer.name}</strong>
-                      {customer.title ? ` · ${customer.title}` : ''}
-                      {customer.industry ? ` · ${customer.industry}` : ''}
-                    </p>
-                  </div>
-                </div>
-
-                {/* Right Corner Commercial Snapshot + Open Profile */}
-                <div className="flex shrink-0 flex-row items-center gap-2 sm:flex-col sm:items-end">
+                  {/* Top-Right Frosted View Customer Button */}
                   <Link
                     to={customerDetailPath(info.task.customerId)}
-                    className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/20 bg-white/10 px-3 text-xs font-medium text-white backdrop-blur-sm transition-colors hover:border-white/40 hover:bg-white/20"
+                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-white/22 bg-black/30 px-3.5 text-xs font-medium text-[#fdf7ef] backdrop-blur-md transition-colors hover:border-amber-200/50 hover:bg-black/50"
                   >
                     <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                    {t('daily.customer')}
+                    <span>{t('daily.customer')}</span>
+                    <ChevronRight className="h-3.5 w-3.5 opacity-80" aria-hidden />
                   </Link>
-                  <div className="hidden text-right sm:block">
-                    {customer.expectedQuantity || customer.targetPrice ? (
-                      <>
-                        <p className="text-[11px] text-slate-300">
-                          {customer.expectedQuantity || customer.interestedProducts}
-                        </p>
-                        {customer.targetPrice ? (
-                          <p className="text-[11px] font-medium text-indigo-200">{customer.targetPrice}</p>
-                        ) : null}
-                      </>
-                    ) : (
-                      <div className="flex items-center justify-end gap-1.5 pt-0.5">
-                        <CustomerStatusBadge status={(customer.status || 'pending') as CustomerStatus} />
-                        <WorkStatusBadge status={info.task.status} surface="dark" />
-                      </div>
-                    )}
-                  </div>
                 </div>
               </div>
 
-              {/* Integrated Auto x Human Glass Footer inside the 3D Hero Card */}
-              <div
-                className="relative z-10 mt-4 grid gap-3 border-t border-white/12 pt-3 text-xs lg:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] lg:gap-4"
-                data-testid="battle-card-coop-banner"
-              >
-                <div className="flex items-start gap-2">
-                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/15 bg-white/10 text-slate-200">
-                    <Bot className="h-3.5 w-3.5" aria-hidden />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-[10.5px] font-semibold text-slate-300">{t('coop.autoLabel')}</p>
-                    <p className="mt-0.5 leading-5 text-slate-100/90">
-                      {customer.coop?.autoSummary || t('daily.autoWaiting')}
-                    </p>
+              {/* Bottom Glass Telemetry + Illuminated 5-Stage Golden Progression Ribbon */}
+              <div className="relative z-10 grid gap-3 border-t border-white/12 bg-black/30 px-5 py-3 backdrop-blur-md lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:items-center sm:px-6">
+                {/* Left 3 Commercial Metrics */}
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-amber-200/20 bg-white/8 text-amber-200">
+                      <Target className="h-3.5 w-3.5" aria-hidden />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[10px] text-stone-300/80">当前阶段</p>
+                      <p className="truncate text-xs font-semibold text-white">{stageLabel}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-amber-200/20 bg-white/8 text-amber-200">
+                      <Calendar className="h-3.5 w-3.5" aria-hidden />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[10px] text-stone-300/80">计划跟进</p>
+                      <p className="truncate text-xs font-semibold tabular-nums text-white">{plannedLabel}</p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-2 min-w-0">
+                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-amber-200/20 bg-white/8 text-amber-200">
+                      <BarChart3 className="h-3.5 w-3.5" aria-hidden />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-[10px] text-stone-300/80">客户潜力</p>
+                      <p className="truncate text-xs font-semibold text-white">{potentialLabel}</p>
+                    </div>
                   </div>
                 </div>
-                <div className="flex items-start gap-2 border-t border-white/10 pt-2.5 lg:border-l lg:border-t-0 lg:pl-4 lg:pt-0">
-                  <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-indigo-300/30 bg-indigo-400/20 text-indigo-100">
-                    <UserCheck className="h-3.5 w-3.5" aria-hidden />
-                  </span>
-                  <div className="min-w-0">
-                    <p className="text-[10.5px] font-semibold text-indigo-200">{t('coop.humanLabel')}</p>
-                    <p className="mt-0.5 font-medium leading-5 text-white">
-                      {customer.coop?.humanGuidance || info.task.reason}
-                    </p>
-                  </div>
+
+                {/* Right 5-Stage Champagne-Gold Stepper */}
+                <div className="relative flex items-center justify-between pt-1 lg:pl-4 lg:pt-0" aria-label="商机推进阶段">
+                  <div
+                    className="pointer-events-none absolute left-4 right-4 top-[11px] h-px bg-gradient-to-r from-amber-300/45 via-amber-200/40 to-white/20 lg:left-8"
+                    aria-hidden
+                  />
+                  {DEAL_STAGES.map((label, idx) => {
+                    const reached = idx < dealStageIdx;
+                    const current = idx === dealStageIdx;
+                    return (
+                      <div key={label} className="relative z-10 flex flex-col items-center gap-1">
+                        <span
+                          className={cn(
+                            'flex h-3.5 w-3.5 items-center justify-center rounded-full border transition-all',
+                            current
+                              ? 'deck-stage-orb-active border-amber-200 bg-amber-400'
+                              : reached
+                                ? 'border-amber-300/80 bg-amber-400/75'
+                                : 'border-white/35 bg-[#2a201b]',
+                          )}
+                        >
+                          {current ? <span className="h-1.5 w-1.5 rounded-full bg-white" /> : null}
+                        </span>
+                        <span
+                          className={cn(
+                            'whitespace-nowrap text-[10px] leading-none',
+                            current ? 'font-semibold text-amber-100' : reached ? 'text-stone-200/85' : 'text-stone-400/85',
+                          )}
+                        >
+                          {label}
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               </div>
             </div>
@@ -583,20 +723,20 @@ export function DailyBattleCard({
             disabled={!canStep}
             onClick={onNextCard}
             aria-label={t('battleCard.nextCard')}
-            className="hidden h-10 w-10 items-center justify-center rounded-full border border-border bg-card/90 text-foreground shadow-sm backdrop-blur-md transition-all hover:scale-105 hover:border-foreground hover:bg-foreground hover:text-background disabled:opacity-35 sm:inline-flex"
+            className="hidden h-9 w-9 items-center justify-center rounded-full border border-[#dfd2c2] bg-white/85 text-[#4a3a2f] shadow-sm backdrop-blur-md transition-all hover:scale-105 hover:border-[#2a1f1a] hover:bg-[#2a1f1a] hover:text-white disabled:opacity-35 dark:border-border dark:bg-card/85 dark:text-foreground sm:inline-flex"
           >
             <ChevronRight className="h-4 w-4" aria-hidden />
           </button>
         </div>
 
-        {/* Magnetic Hover Dock (Passed from DailyWorkPage) */}
-        {dock ? <div className="mt-4">{dock}</div> : null}
+        {/* Slim Warm-Gold Magnetic Hover Dock */}
+        {dock ? <div className="relative z-10 mt-3.5">{dock}</div> : null}
       </div>
 
-      {/* Main 2-Wing Action Workbench */}
-      <div className="grid min-w-0 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
-        {/* LEFT WING: Contact Channels, Commercial Specs & Dual Timeline */}
-        <div className="flex min-w-0 flex-col gap-3.5 border-b border-border/80 bg-surface/35 p-4 sm:p-5 lg:border-b-0 lg:border-r">
+      {/* Main 2-Card Floating Action Workbench */}
+      <div className="grid min-w-0 gap-4 p-3.5 sm:p-5 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
+        {/* LEFT LUXURY WHITE CARD: Contact Channels, Commercial Specs & Dual Timeline */}
+        <div className="daily-luxury-card flex min-w-0 flex-col gap-4 p-4 sm:p-5">
           {info.task.reviewRequired ? (
             <p role="status" className="rounded-lg border border-rose-500/25 bg-rose-500/5 px-3 py-2 text-xs leading-5 text-rose-800 dark:text-rose-200">
               <strong>{t('daily.review')}</strong> · {t('daily.reviewHint')}
@@ -605,17 +745,17 @@ export function DailyBattleCard({
 
           {/* Multi-Channel Reachability Chips */}
           <div>
-            <p className="mb-1.5 text-[11px] font-semibold text-muted-foreground">{t('battleCard.reachTitle')}</p>
+            <p className="mb-2 text-xs font-semibold text-foreground">{t('battleCard.reachTitle')}</p>
             <div className="flex flex-wrap gap-1.5">
               {customer.email ? (
                 <button
                   type="button"
                   onClick={() => copyText(customer.email!, customer.email)}
                   className={cn(
-                    'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors',
+                    'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs transition-colors',
                     customer.isGenericEmail
                       ? 'border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-300'
-                      : 'border-border bg-card text-foreground hover:border-foreground/40',
+                      : 'border-border bg-surface/60 text-foreground hover:border-foreground/40 hover:bg-card',
                   )}
                 >
                   <Mail className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" aria-hidden />
@@ -624,7 +764,7 @@ export function DailyBattleCard({
                   <Copy className="h-3 w-3 text-muted-foreground" aria-hidden />
                 </button>
               ) : (
-                <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-xs font-medium text-amber-800 dark:text-amber-300">
+                <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1.5 text-xs font-medium text-amber-800 dark:text-amber-300">
                   <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
                   <span>{t('battleCard.missingEmail')}</span>
                 </span>
@@ -635,7 +775,7 @@ export function DailyBattleCard({
                   href={websiteHref}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-foreground transition-colors hover:border-foreground/40"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface/60 px-2.5 py-1.5 text-xs text-foreground transition-colors hover:border-foreground/40 hover:bg-card"
                 >
                   <Globe className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" aria-hidden />
                   <span className="max-w-44 truncate">{customer.website.replace(/^https?:\/\//i, '')}</span>
@@ -647,7 +787,7 @@ export function DailyBattleCard({
                 <button
                   type="button"
                   onClick={() => copyText(customer.phone!, customer.phone)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-foreground hover:border-foreground/40"
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface/60 px-2.5 py-1.5 text-xs text-foreground hover:border-foreground/40 hover:bg-card"
                 >
                   <Phone className="h-3 w-3 text-muted-foreground" aria-hidden />
                   <span>{customer.phone}</span>
@@ -658,7 +798,7 @@ export function DailyBattleCard({
                 <button
                   type="button"
                   onClick={() => copyText(customer.whatsapp!, 'WhatsApp')}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-foreground hover:border-foreground/40"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface/60 px-2.5 py-1.5 text-xs text-foreground hover:border-foreground/40 hover:bg-card"
                 >
                   <WhatsAppIcon />
                   <span>WhatsApp</span>
@@ -670,7 +810,7 @@ export function DailyBattleCard({
                   href={linkedinHref}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-foreground hover:border-foreground/40"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface/60 px-2.5 py-1.5 text-xs text-foreground hover:border-foreground/40 hover:bg-card"
                 >
                   <LinkedInIcon />
                   <span>LinkedIn</span>
@@ -682,7 +822,7 @@ export function DailyBattleCard({
                 <button
                   type="button"
                   onClick={() => setShowAltContacts((v) => !v)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-2.5 py-1 text-xs text-muted-foreground hover:border-foreground/40 hover:text-foreground"
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface/60 px-2.5 py-1.5 text-xs text-muted-foreground hover:border-foreground/40 hover:text-foreground"
                 >
                   <Users className="h-3 w-3" aria-hidden />
                   <span>{t('battleCard.altContacts', { count: customer.alternateContacts.length })}</span>
@@ -691,7 +831,7 @@ export function DailyBattleCard({
             </div>
 
             {showAltContacts && customer.alternateContacts?.length ? (
-              <ul className="mt-2 space-y-1 rounded-lg border border-border/80 bg-card p-2 text-xs">
+              <ul className="mt-2 space-y-1 rounded-lg border border-border/80 bg-surface/50 p-2 text-xs">
                 {customer.alternateContacts.map((alt) => (
                   <li key={alt.email} className="flex items-center justify-between gap-2">
                     <span className="truncate text-muted-foreground">
@@ -711,94 +851,130 @@ export function DailyBattleCard({
             ) : null}
           </div>
 
-          {/* Procurement & Commercial Specs 2x2 Hairline Box */}
-          <div className="overflow-hidden rounded-lg border border-border bg-card">
-            <div className="flex items-center justify-between gap-2 border-b border-border/75 bg-surface/60 px-3 py-1.5 text-[11px] font-semibold text-muted-foreground">
-              <span>{t('battleCard.specsTitle')}</span>
+          {/* Procurement & Commercial Specs 2x2 Box with Delicate Line Icons */}
+          <div className="border-t border-border/70 pt-3.5">
+            <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-foreground">{t('battleCard.specsTitle')}</span>
               {quotationsCount > 0 ? (
                 <Link
                   to={`${ROUTES.quotations}?customerId=${customer.id}`}
-                  className="font-semibold text-primary hover:underline"
+                  className="text-[11px] font-semibold text-amber-800 hover:underline dark:text-amber-300"
                 >
-                  {t('battleCard.quotesCount', { count: quotationsCount })} →
+                  {t('battleCard.quotesCount', { count: quotationsCount })} ›
                 </Link>
               ) : (
-                <span>{t('battleCard.noQuotes')}</span>
+                <span className="text-[11px] text-muted-foreground">{t('battleCard.noQuotes')}</span>
               )}
             </div>
-            <div className="grid grid-cols-2 divide-x divide-y divide-border/60 text-xs">
-              <div className="p-2.5">
-                <p className="text-[10.5px] text-muted-foreground">{t('battleCard.specProducts')}</p>
-                <p className="mt-0.5 break-words font-medium text-foreground">
-                  {customer.interestedProducts || t('battleCard.unfilled')}
-                </p>
+            <div className="grid grid-cols-2 divide-x divide-y divide-border/60 overflow-hidden rounded-xl border border-border/75 bg-surface/35 text-xs">
+              <div className="flex items-start gap-2 p-2.5">
+                <Package className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <div className="min-w-0">
+                  <p className="text-[10.5px] text-muted-foreground">{t('battleCard.specProducts')}</p>
+                  <p className="mt-0.5 break-words font-medium text-foreground">
+                    {customer.interestedProducts || t('battleCard.unfilled')}
+                  </p>
+                </div>
               </div>
-              <div className="p-2.5">
-                <p className="text-[10.5px] text-muted-foreground">{t('battleCard.specQty')}</p>
-                <p className="mt-0.5 break-words font-medium text-foreground">
-                  {customer.expectedQuantity || t('battleCard.unfilled')}
-                </p>
+              <div className="flex items-start gap-2 p-2.5">
+                <Layers className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <div className="min-w-0">
+                  <p className="text-[10.5px] text-muted-foreground">{t('battleCard.specQty')}</p>
+                  <p className="mt-0.5 break-words font-medium text-foreground">
+                    {customer.expectedQuantity || t('battleCard.unfilled')}
+                  </p>
+                </div>
               </div>
-              <div className="p-2.5">
-                <p className="text-[10.5px] text-muted-foreground">{t('battleCard.specMoq')}</p>
-                <p className="mt-0.5 break-words font-medium text-foreground">
-                  {customer.moq || t('battleCard.unfilled')}
-                </p>
+              <div className="flex items-start gap-2 p-2.5">
+                <Box className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <div className="min-w-0">
+                  <p className="text-[10.5px] text-muted-foreground">{t('battleCard.specMoq')}</p>
+                  <p className="mt-0.5 break-words font-medium text-foreground">
+                    {customer.moq || t('battleCard.unfilled')}
+                  </p>
+                </div>
               </div>
-              <div className="p-2.5">
-                <p className="text-[10.5px] text-muted-foreground">{t('battleCard.specTargetPrice')}</p>
-                <p className="mt-0.5 break-words font-medium text-foreground">
-                  {[customer.targetPrice, customer.requirementNotes].filter(Boolean).join(' · ') || t('battleCard.unfilled')}
-                </p>
+              <div className="flex items-start gap-2 p-2.5">
+                <Tag className="mt-0.5 h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                <div className="min-w-0">
+                  <p className="text-[10.5px] text-muted-foreground">{t('battleCard.specTargetPrice')}</p>
+                  <p className="mt-0.5 break-words font-medium text-foreground">
+                    {[customer.targetPrice, customer.requirementNotes].filter(Boolean).join(' · ') || t('battleCard.unfilled')}
+                  </p>
+                </div>
               </div>
             </div>
           </div>
 
-          {/* Auto-Outreach x History Dual Timeline */}
-          <div className="overflow-hidden rounded-lg border border-border bg-card">
-            <div className="flex items-center justify-between gap-2 border-b border-border/75 bg-surface/60 px-3 py-1.5 text-[11px] font-semibold text-muted-foreground">
-              <span>{t('battleCard.timelineTitle')}</span>
-              <span className="tabular-nums">{timelineItems.length}</span>
+          {/* Dual Activity Timeline */}
+          <div className="border-t border-border/70 pt-3.5">
+            <div className="mb-2 flex items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-foreground">{t('battleCard.timelineTitle')}</span>
+              <Link
+                to={customerDetailPath(info.task.customerId)}
+                className="text-[11px] font-medium text-muted-foreground transition-colors hover:text-foreground"
+              >
+                全部记录 ({timelineItems.length}) ›
+              </Link>
             </div>
-            <div className="p-3">
-              {timelineItems.length ? (
-                <ul className="space-y-2 text-xs">
-                  {timelineItems.map((item) => (
-                    <li key={item.id} className="flex items-start gap-2 border-b border-dashed border-border/60 pb-2 last:border-b-0 last:pb-0">
-                      <span
-                        className={cn(
-                          'mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full',
-                          item.kind === 'auto'
-                            ? 'bg-indigo-500'
-                            : item.kind === 'manual'
-                              ? 'bg-sky-500'
-                              : 'bg-emerald-500',
-                        )}
-                        aria-hidden
-                      />
-                      <div className="min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground">
-                          <span className="tabular-nums">{item.timeLabel}</span>
-                          {item.mock ? (
-                            <span className="rounded border border-amber-500/25 bg-amber-500/5 px-1 text-amber-800 dark:text-amber-300">
-                              {t('daily.mock')}
-                            </span>
-                          ) : null}
-                        </div>
-                        <p className="mt-0.5 break-words leading-5 text-foreground/90">{item.text}</p>
+            {timelineItems.length ? (
+              <ul className="space-y-2.5 text-xs">
+                {timelineItems.map((item) => (
+                  <li key={item.id} className="flex items-start gap-2.5 border-b border-dashed border-border/60 pb-2.5 last:border-b-0 last:pb-0">
+                    <span
+                      className={cn(
+                        'mt-1.5 h-2 w-2 shrink-0 rounded-full',
+                        item.kind === 'auto'
+                          ? 'bg-amber-500'
+                          : item.kind === 'manual'
+                            ? 'bg-stone-500'
+                            : 'bg-emerald-500',
+                      )}
+                      aria-hidden
+                    />
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] text-muted-foreground">
+                        <span className="tabular-nums">{item.timeLabel}</span>
+                        {item.mock ? (
+                          <span className="rounded border border-amber-500/25 bg-amber-500/5 px-1 text-amber-800 dark:text-amber-300">
+                            {t('daily.mock')}
+                          </span>
+                        ) : null}
                       </div>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-xs text-muted-foreground">{t('battleCard.timelineEmpty')}</p>
-              )}
-            </div>
+                      <p className="mt-0.5 break-words leading-5 text-foreground/90">{item.text}</p>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted-foreground">{t('battleCard.timelineEmpty')}</p>
+            )}
           </div>
         </div>
 
-        {/* RIGHT WING: Tailored Human Mission Toolkit -> Milestones -> Fast Closeout */}
-        <div className="flex min-w-0 flex-col gap-3.5 bg-card p-4 sm:p-5" data-testid="daily-detail-body">
+        {/* RIGHT LUXURY WHITE CARD: Synergy Strip -> Tailored Mission Toolkit -> Milestones -> Closeout */}
+        <div className="daily-luxury-card flex min-w-0 flex-col gap-3.5 p-4 sm:p-5" data-testid="daily-detail-body">
+          {/* Compact Warm Auto x Human Synergy Strip */}
+          <div
+            className="grid gap-2.5 rounded-xl border border-[#e9dfd2] bg-[#faf6f0] px-3 py-2.5 text-xs dark:border-border dark:bg-surface/60 sm:grid-cols-2"
+            data-testid="battle-card-coop-banner"
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8b6d4b] dark:text-muted-foreground" aria-hidden />
+              <div className="min-w-0">
+                <p className="text-[10.5px] font-semibold text-[#7c6348] dark:text-muted-foreground">{t('coop.autoLabel')}</p>
+                <p className="mt-0.5 leading-5 text-foreground/90">{customer.coop?.autoSummary || t('daily.autoWaiting')}</p>
+              </div>
+            </div>
+            <div className="flex items-start gap-2 min-w-0 border-t border-[#e9dfd2] pt-2 dark:border-border sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0">
+              <UserCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8b5e34] dark:text-amber-300" aria-hidden />
+              <div className="min-w-0">
+                <p className="text-[10.5px] font-semibold text-[#7a4f28] dark:text-amber-300">{t('coop.humanLabel')}</p>
+                <p className="mt-0.5 font-medium leading-5 text-foreground">{customer.coop?.humanGuidance || info.task.reason}</p>
+              </div>
+            </div>
+          </div>
+
           {actionError ? <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-2 text-xs text-destructive">{actionError}</p> : null}
           {notice ? (
             <p role="status" className="flex items-center gap-1.5 rounded-lg border border-status-developed/25 bg-status-developed/10 px-3 py-2 text-xs text-status-developed">
@@ -817,11 +993,11 @@ export function DailyBattleCard({
                   className={cn(
                     '-mb-px border-b-2 pb-2 text-xs font-semibold transition-colors',
                     rightTab === 'toolkit'
-                      ? 'border-foreground text-foreground'
+                      ? 'border-[#2a1f1a] text-foreground dark:border-amber-300'
                       : 'border-transparent text-muted-foreground hover:text-foreground',
                   )}
                 >
-                  <Target className="mr-1 inline h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" aria-hidden />
+                  <Target className="mr-1 inline h-3.5 w-3.5 text-purple-600 dark:text-purple-400" aria-hidden />
                   {t('coop.tabToolkit')}
                 </button>
                 <button
@@ -855,7 +1031,7 @@ export function DailyBattleCard({
               <Button
                 variant="outline"
                 size="sm"
-                className="mb-1.5 h-7 px-2.5 text-xs"
+                className="mb-1.5 h-7 border-[#e2d2be] bg-[#faf5ee] px-2.5 text-xs text-[#6f4e2b] hover:border-[#cfa97c] hover:bg-[#f5ebd9] dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
                 loading={aiState?.loading}
                 disabled={isCompleted}
                 onClick={() => {
@@ -863,7 +1039,7 @@ export function DailyBattleCard({
                   void onRunAi();
                 }}
               >
-                {!aiState?.loading ? <Sparkles className="h-3 w-3" aria-hidden /> : null}
+                {!aiState?.loading ? <Sparkles className="h-3 w-3 text-amber-600 dark:text-amber-300" aria-hidden /> : null}
                 {t('daily.ai')}
               </Button>
             </div>
@@ -1153,7 +1329,12 @@ export function DailyBattleCard({
           {/* Human Action Bar (Primary = Log Human Touchpoint) + 4 Real Conversion Milestone Chips */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-border/80 bg-surface/45 px-3 py-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
-              <Button size="sm" className="h-8 text-xs" onClick={onOpenFollowUpDialog} data-testid="battle-card-log-touch">
+              <Button
+                size="sm"
+                className="h-8 bg-[#261c17] text-xs text-white hover:bg-[#3a2b23] dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400"
+                onClick={onOpenFollowUpDialog}
+                data-testid="battle-card-log-touch"
+              >
                 <NotebookPen className="h-3.5 w-3.5" aria-hidden />
                 {t('coop.logTouch')}
               </Button>

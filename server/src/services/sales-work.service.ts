@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { Types, type ClientSession } from 'mongoose';
-import { Customer, DevelopmentLetter, AgentCustomerAnalysis, FollowUp, Quotation } from '../models';
+import { Customer, DevelopmentLetter, AgentCustomerAnalysis, FollowUp, Product, Project, Quotation } from '../models';
 import { SalesWorkTask, type ISalesWorkTask, type SalesWorkTaskDocument, type SalesWorkEvent } from '../models/SalesWorkTask';
 import { OutreachAutomationConfig, OutreachAutomationDay, OutreachAutomationEnrollment } from '../models/OutreachAutomation';
 import { lockOutreachDay, outreachDayLimit, refreshOutreachDayReview } from './outreach-daily-roster';
@@ -27,6 +27,119 @@ const GENERIC_MAILBOX_PREFIXES = new Set([
 ]);
 
 export type SalesWorkCoopMission = 'cross_channel' | 'gatekeeper' | 'closing' | 'bespoke';
+export type SalesWorkVisualTheme = 'packaging' | 'industrial' | 'lifestyle' | 'general';
+
+export interface SalesWorkVisualBackdrop {
+  kind: 'product' | 'project' | 'theme';
+  theme: SalesWorkVisualTheme;
+  imageUrl?: string;
+  productName?: string;
+}
+
+export function classifyVisualTheme(params: {
+  brandKey?: string;
+  projectName?: string;
+  projectIndustry?: string;
+  customerIndustry?: string;
+  interestedProducts?: string;
+}): SalesWorkVisualTheme {
+  const bk = (params.brandKey ?? '').toLowerCase();
+  if (bk === 'genesis') return 'packaging';
+  if (bk === 'ironhue') return 'industrial';
+  if (bk === 'velaturo') return 'lifestyle';
+
+  const haystack = [
+    params.interestedProducts,
+    params.customerIndustry,
+    params.projectIndustry,
+    params.projectName,
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toLowerCase();
+
+  if (/(pack|bag|box|pouch|gift|tote|retail|carton|包装|礼盒|礼袋|帆布|纸袋|购物袋|手提袋)/.test(haystack)) {
+    return 'packaging';
+  }
+  if (/(metal|hardware|cnc|steel|tool|machin|bolt|fastener|industrial|iron|cast|mold|auto\s*part|五金|机械|工业|金属|零件|铸造|模具|精密)/.test(haystack)) {
+    return 'industrial';
+  }
+  if (/(textile|fabric|apparel|fashion|home|ceramic|cosmetic|beauty|furniture|linen|cloth|garment|knit|服装|家居|织物|面料|美妆|饰品|日用|纺织)/.test(haystack)) {
+    return 'lifestyle';
+  }
+  return 'general';
+}
+
+function tokenizeMatchText(text?: string): string[] {
+  if (!text) return [];
+  return text
+    .toLowerCase()
+    .split(/[^a-z0-9\u4e00-\u9fa5]+/)
+    .filter((w) => w.length >= 2);
+}
+
+export function resolveVisualBackdrop(params: {
+  project?: {
+    name?: string;
+    industry?: string;
+    coverImage?: string;
+    brandProfile?: { brandKey?: string };
+  } | null;
+  customer: {
+    industry?: string;
+    interestedProducts?: string;
+  };
+  productsWithImages: { name: string; category?: string; imageUrl?: string }[];
+}): SalesWorkVisualBackdrop {
+  const theme = classifyVisualTheme({
+    brandKey: params.project?.brandProfile?.brandKey,
+    projectName: params.project?.name,
+    projectIndustry: params.project?.industry,
+    customerIndustry: params.customer.industry,
+    interestedProducts: params.customer.interestedProducts,
+  });
+
+  const validProducts = params.productsWithImages.filter(
+    (p) => typeof p.imageUrl === 'string' && p.imageUrl.trim().length > 0,
+  );
+  const buyerTokens = tokenizeMatchText(
+    [params.customer.interestedProducts, params.customer.industry].filter(Boolean).join(' '),
+  );
+
+  // Tier 1: Exact/keyword-matched real product image from this project's Product catalog
+  if (validProducts.length > 0 && buyerTokens.length > 0) {
+    let best: (typeof validProducts)[number] | null = null;
+    let bestScore = 0;
+    for (const p of validProducts) {
+      const pText = `${p.name} ${p.category ?? ''}`.toLowerCase();
+      let score = 0;
+      for (const tok of buyerTokens) {
+        if (pText.includes(tok)) score += tok.length >= 4 ? 2 : 1;
+      }
+      if (score > bestScore) {
+        bestScore = score;
+        best = p;
+      }
+    }
+    if (best && bestScore > 0) {
+      return { kind: 'product', theme, imageUrl: best.imageUrl, productName: best.name };
+    }
+  }
+
+  // Tier 2: Project's custom uploaded coverImage from Project Settings
+  const coverImage = params.project?.coverImage?.trim();
+  if (coverImage) {
+    return { kind: 'project', theme, imageUrl: coverImage };
+  }
+
+  // Tier 2b: Project has active product photos even if customer hasn't filled interestedProducts yet
+  if (validProducts.length > 0) {
+    return { kind: 'product', theme, imageUrl: validProducts[0].imageUrl, productName: validProducts[0].name };
+  }
+
+  // Tier 3: Industry-matched built-in luxury editorial backdrop
+  return { kind: 'theme', theme };
+}
 
 export function isGenericMailbox(email?: string): boolean {
   const trimmed = (email ?? '').trim().toLowerCase();
@@ -532,7 +645,7 @@ export async function listSalesWork(actor: AuthUser, input: SalesWorkList) {
 
 export async function getSalesWork(id: string, actor: AuthUser) {
   const { task, customer } = await taskOrThrow(id, actor);
-  const [held, letters, recentFollowUps, quotations, latestAnalysis] = await Promise.all([
+  const [held, letters, recentFollowUps, quotations, latestAnalysis, projectDoc, productsWithImages] = await Promise.all([
     reviewCustomers(actor, [task]),
     DevelopmentLetter.find({ projectId: task.projectId, customerId: task.customerId })
       .sort({ createdAt: -1 })
@@ -563,6 +676,16 @@ export async function getSalesWork(id: string, actor: AuthUser) {
         })
           .sort({ createdAt: -1 })
           .lean(),
+    Project.findById(task.projectId).select('name industry coverImage brandProfile.brandKey').lean(),
+    Product.find({
+      projectId: task.projectId,
+      status: 'active',
+      imageUrl: { $exists: true, $nin: ['', null] },
+    })
+      .sort({ updatedAt: -1 })
+      .limit(30)
+      .select('name category imageUrl')
+      .lean(),
   ]);
 
   const automationLetters = task.campaignId
@@ -588,6 +711,15 @@ export async function getSalesWork(id: string, actor: AuthUser) {
     quotationsCount: quotations.length,
     reviewRequired,
   });
+  const visualBackdrop = resolveVisualBackdrop({
+    project: projectDoc,
+    customer: { industry: customer.industry, interestedProducts: customer.interestedProducts },
+    productsWithImages: productsWithImages.map((p) => ({
+      name: p.name,
+      category: p.category,
+      imageUrl: p.imageUrl,
+    })),
+  });
 
   return {
     task: { ...taskDto(task, true), reviewRequired },
@@ -599,6 +731,7 @@ export async function getSalesWork(id: string, actor: AuthUser) {
       isGenericEmail,
       mission,
       coop,
+      visualBackdrop,
       phone: customer.phone ?? '',
       title: customer.title ?? '',
       website: customer.website ?? '',
