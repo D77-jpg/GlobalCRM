@@ -301,7 +301,13 @@ function createMainWindow() {
   });
 
   buildAppMenu(crmUrl);
-  void mainWindow.loadURL(crmUrl);
+  // Clear only HTTP asset cache for the CRM shell on startup (cookies/sessions stay untouched)
+  // so updated web builds take effect immediately without stale bundles.
+  void mainWindow.webContents.session.clearCache().finally(() => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      void mainWindow.loadURL(crmUrl);
+    }
+  });
 }
 
 // IPC: CRM Renderer -> Main
