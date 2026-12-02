@@ -78,8 +78,8 @@ function resolveDealStageIndex(status: string, quotationsCount: number, lettersC
 }
 
 function formatPlannedDayLabel(plannedDay: string, today: string, localTime?: string): string {
-  if (!plannedDay) return localTime ? `当地 ${localTime}` : '待安排';
-  if (plannedDay === today) return localTime ? `今日 · ${localTime}` : '今日跟进';
+  if (!plannedDay) return localTime ? localTime : '待安排';
+  if (plannedDay === today) return localTime ? `今日 ${localTime}` : '今日';
   return plannedDay.slice(5);
 }
 
@@ -472,12 +472,12 @@ export function DailyBattleCard({
   const stageLabel = CUSTOMER_STAGE_LABEL[customer.status || 'pending'] ?? '待开发';
   const plannedLabel = formatPlannedDayLabel(info.task.plannedDay, today, localClock?.time);
   const potentialLabel = customer.grade
-    ? `${customer.grade} · 重点客户`
+    ? `${customer.grade} 级`
     : mission === 'closing'
-      ? '高意向商机'
+      ? '高意向'
       : mission === 'bespoke'
-        ? '重点潜力'
-        : '常规跟进';
+        ? '高潜力'
+        : '重点跟进';
 
   const heroTags = React.useMemo(() => {
     const tags: string[] = [];
@@ -625,7 +625,7 @@ export function DailyBattleCard({
                       {heroTags.map((tag) => (
                         <span
                           key={tag}
-                          className="inline-flex max-w-[180px] truncate rounded-full border border-white/12 bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-stone-100/95 backdrop-blur-sm"
+                          className="inline-flex max-w-[240px] truncate rounded-full border border-white/12 bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-stone-100/95 backdrop-blur-sm"
                         >
                           {tag}
                         </span>
@@ -646,35 +646,29 @@ export function DailyBattleCard({
               </div>
 
               {/* Bottom Glass Telemetry + Illuminated 5-Stage Golden Progression Ribbon */}
-              <div className="relative z-10 grid gap-3 border-t border-white/12 bg-black/30 px-5 py-3 backdrop-blur-md lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:items-center sm:px-6">
+              <div className="relative z-10 grid gap-3 border-t border-white/12 bg-black/30 px-5 py-3 backdrop-blur-md lg:grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] lg:items-center sm:px-6">
                 {/* Left 3 Commercial Metrics */}
                 <div className="grid grid-cols-3 gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-amber-200/20 bg-white/8 text-amber-200">
-                      <Target className="h-3.5 w-3.5" aria-hidden />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-[10px] text-stone-300/80">当前阶段</p>
-                      <p className="truncate text-xs font-semibold text-white">{stageLabel}</p>
-                    </div>
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1 text-[10px] text-stone-300/85">
+                      <Target className="h-3 w-3 shrink-0 text-amber-300/90" aria-hidden />
+                      <span>当前阶段</span>
+                    </p>
+                    <p className="mt-0.5 truncate text-xs font-semibold text-white">{stageLabel}</p>
                   </div>
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-amber-200/20 bg-white/8 text-amber-200">
-                      <Calendar className="h-3.5 w-3.5" aria-hidden />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-[10px] text-stone-300/80">计划跟进</p>
-                      <p className="truncate text-xs font-semibold tabular-nums text-white">{plannedLabel}</p>
-                    </div>
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1 text-[10px] text-stone-300/85">
+                      <Calendar className="h-3 w-3 shrink-0 text-amber-300/90" aria-hidden />
+                      <span>计划跟进</span>
+                    </p>
+                    <p className="mt-0.5 truncate text-xs font-semibold tabular-nums text-white">{plannedLabel}</p>
                   </div>
-                  <div className="flex items-center gap-2 min-w-0">
-                    <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full border border-amber-200/20 bg-white/8 text-amber-200">
-                      <BarChart3 className="h-3.5 w-3.5" aria-hidden />
-                    </span>
-                    <div className="min-w-0">
-                      <p className="text-[10px] text-stone-300/80">客户潜力</p>
-                      <p className="truncate text-xs font-semibold text-white">{potentialLabel}</p>
-                    </div>
+                  <div className="min-w-0">
+                    <p className="flex items-center gap-1 text-[10px] text-stone-300/85">
+                      <BarChart3 className="h-3 w-3 shrink-0 text-amber-300/90" aria-hidden />
+                      <span>客户潜力</span>
+                    </p>
+                    <p className="mt-0.5 truncate text-xs font-semibold text-white">{potentialLabel}</p>
                   </div>
                 </div>
 
