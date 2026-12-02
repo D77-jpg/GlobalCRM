@@ -264,8 +264,8 @@ export function EmbeddedAiDock({
   };
 
   return (
-    <aside aria-label="AI 助手与待处理事项" className="flex flex-col xl:h-full">
-      <div className="panel flex flex-1 flex-col divide-y divide-border/75 overflow-hidden">
+    <aside aria-label="AI 助手与待处理事项" className="flex flex-col xl:sticky xl:top-0" data-testid="embedded-ai-dock">
+      <div className="panel flex flex-col divide-y divide-border/75 overflow-hidden">
         <div className="flex flex-col">
           <div className="flex items-center justify-between gap-2 px-4 pb-2 pt-4">
             <div className="flex items-center gap-2">
@@ -407,9 +407,9 @@ export function EmbeddedAiDock({
           </div>
         </div>
 
-        <div className="flex flex-1 flex-col p-4">
+        <div className="p-4">
           <h3 className="text-xs font-semibold text-foreground">快捷入口</h3>
-          <div className="mt-2 divide-y divide-border/50 text-xs">
+          <div className="mt-1.5 divide-y divide-border/50 text-xs">
             {[
               { label: '客户线索池', sub: '官网抓取与邮箱补全', to: ROUTES.prospecting, icon: Target, accent: 'text-indigo-600 dark:text-indigo-400' },
               { label: '全渠道会话', sub: 'WhatsApp · 阿里 · 微信', to: ROUTES.channels, icon: Globe2, accent: 'text-emerald-600 dark:text-emerald-400' },
@@ -420,7 +420,7 @@ export function EmbeddedAiDock({
               <Link
                 key={nav.to}
                 to={nav.to}
-                className="group -mx-2 flex items-center justify-between gap-2.5 rounded-lg px-2 py-2.5 transition-colors hover:bg-surface/80"
+                className="group -mx-2 flex items-center justify-between gap-2.5 rounded-lg px-2 py-2 transition-colors hover:bg-surface/80"
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <nav.icon className={cn('h-4 w-4 shrink-0', nav.accent)} aria-hidden />

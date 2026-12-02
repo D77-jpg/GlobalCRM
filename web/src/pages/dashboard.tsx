@@ -16,7 +16,6 @@ import {
   CalendarCheck2,
   CheckCircle2,
   ChevronDown,
-  ReceiptText,
   RefreshCw,
   Send,
   Target,
@@ -301,96 +300,86 @@ function OverviewDashboard(): React.JSX.Element {
 
   return (
     <div className="workspace-page dashboard-page">
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_316px] xl:items-stretch 2xl:grid-cols-[minmax(0,1fr)_344px]">
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_316px] xl:items-start 2xl:grid-cols-[minmax(0,1fr)_344px]">
         {/* Left Main Workspace Column */}
         <div className="flex min-w-0 flex-col gap-4">
           {/* Unified Trade OS Command Header + Integrated Telemetry Ribbon */}
           <section className="panel overflow-hidden">
-            {user?.role === 'user' ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-surface/40 px-5 py-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-surface/40 px-5 py-2.5">
+              {user?.role === 'user' ? (
                 <HomeViewSwitcher
                   active="overview"
                   todayCount={salesBadges.todayCount}
                   overdueCount={salesBadges.overdueCount}
                 />
-                <span className="text-xs text-muted-foreground">
-                  {language === 'zh' ? '全局数据看板 · 可随时切回今日工作清单' : 'Global business overview · Switch back to Today Work anytime'}
+              ) : (
+                <span className="text-xs font-medium text-muted-foreground">
+                  {dateLabel} · <strong className="font-semibold text-foreground">{project?.name || (language === 'zh' ? '当前项目' : 'Workspace')}</strong>
                 </span>
-              </div>
-            ) : null}
-            <div className="flex flex-col gap-4 p-5 lg:flex-row lg:items-end lg:justify-between">
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-medium text-muted-foreground">
-                  <span>{dateLabel} · <strong className="font-semibold text-foreground">{project?.name || (language === 'zh' ? '当前项目' : 'Workspace')}</strong></span>
-                  {mailChannel === 'mock' ? (
-                    <span className="inline-flex items-center gap-1 rounded-full border border-amber-300/60 bg-amber-50/80 px-2 py-0.5 text-[10.5px] font-medium text-amber-800 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-200">
-                      模拟发送模式
-                    </span>
-                  ) : null}
-                  {canManage && onboarding && !onboarding.completedAt ? (
-                    <Link
-                      to={ROUTES.onboarding}
-                      className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-0.5 text-[10.5px] font-medium text-foreground transition-colors hover:border-foreground/30"
+              )}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="os-segmented">
+                  {([
+                    ['today', language === 'zh' ? '今日' : 'Today'],
+                    ['7d', language === 'zh' ? '近7天' : '7d'],
+                    ['30d', language === 'zh' ? '近30天' : '30d'],
+                    ['month', language === 'zh' ? '本月' : 'Month'],
+                    ['all', language === 'zh' ? '全部' : 'All'],
+                  ] as const).map(([key, label]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => setRange(key)}
+                      className={cn('os-segmented-item', range === key && 'os-segmented-item-active')}
                     >
-                      <CheckCircle2 className="h-3 w-3" aria-hidden />
-                      初始化进度 {onboarding.doneCount}/{onboarding.totalCount} →
-                    </Link>
-                  ) : null}
+                      {label}
+                    </button>
+                  ))}
                 </div>
-                <h1 className="mt-1.5 text-[1.45rem] font-semibold leading-tight tracking-[-0.03em] text-foreground sm:text-[1.65rem]">
+                <Button variant="outline" size="sm" onClick={() => void run()} loading={loading}>
+                  {!loading ? <RefreshCw className="h-3.5 w-3.5" aria-hidden /> : null}
+                  {language === 'zh' ? '刷新' : 'Refresh'}
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 px-5 py-3" data-testid="dashboard-greeting-bar">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <h1 className="text-[1.0625rem] font-semibold leading-snug tracking-[-0.02em] text-foreground">
                   {language === 'zh' ? `你好，${userName}` : `Hello, ${userName}`}
                 </h1>
-                <p className="mt-1 max-w-2xl text-xs leading-relaxed text-muted-foreground">
-                  {data
-                    ? language === 'zh'
+                {mailChannel === 'mock' ? (
+                  <span className="inline-flex items-center rounded-full border border-amber-300/60 bg-amber-50/80 px-2 py-0.5 text-[10.5px] font-medium text-amber-800 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-200">
+                    {language === 'zh' ? '模拟发送' : 'Mock mail'}
+                  </span>
+                ) : null}
+                {canManage && onboarding && !onboarding.completedAt ? (
+                  <Link
+                    to={ROUTES.onboarding}
+                    className="inline-flex items-center gap-1 rounded-full border border-border bg-surface px-2.5 py-0.5 text-[10.5px] font-medium text-foreground transition-colors hover:border-foreground/30"
+                  >
+                    <CheckCircle2 className="h-3 w-3" aria-hidden />
+                    初始化进度 {onboarding.doneCount}/{onboarding.totalCount} →
+                  </Link>
+                ) : null}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                <span>{dateLabel} · {project?.name || (language === 'zh' ? '当前项目' : 'Workspace')}</span>
+                {data ? (
+                  <>
+                    {' · '}
+                    {language === 'zh'
                       ? dueCount > 0
-                        ? `智能外贸工作台已就绪：当前有 ${dueCount} 位客户待跟进、${data.letter.draft} 封草稿待审核。`
-                        : `智能外贸工作台已就绪：跟进计划井然有序，可推进客户发现与阶梯报价。`
+                        ? `${dueCount} 位待跟进，${data.letter.draft} 封草稿待审`
+                        : data.letter.draft > 0
+                          ? `跟进计划有序，${data.letter.draft} 封草稿待审核`
+                          : '跟进计划井然有序，可推进客户发现与报价'
                       : dueCount > 0
-                        ? `Trade OS ready: ${dueCount} follow-ups and ${data.letter.draft} drafts await review.`
-                        : `Trade OS ready: follow-ups are on track.`
-                    : t('dashboard.subtitle')}
-                </p>
-              </div>
-
-              <div className="flex shrink-0 flex-col items-start gap-2 lg:items-end">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <div className="os-segmented">
-                    {([
-                      ['today', language === 'zh' ? '今日' : 'Today'],
-                      ['7d', language === 'zh' ? '近7天' : '7d'],
-                      ['30d', language === 'zh' ? '近30天' : '30d'],
-                      ['month', language === 'zh' ? '本月' : 'Month'],
-                      ['all', language === 'zh' ? '全部' : 'All'],
-                    ] as const).map(([key, label]) => (
-                      <button
-                        key={key}
-                        type="button"
-                        onClick={() => setRange(key)}
-                        className={cn('os-segmented-item', range === key && 'os-segmented-item-active')}
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                  <Button variant="outline" size="sm" onClick={() => void run()} loading={loading}>
-                    {!loading ? <RefreshCw className="h-3.5 w-3.5" aria-hidden /> : null}
-                    {language === 'zh' ? '刷新' : 'Refresh'}
-                  </Button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button variant="outline" size="sm" asChild>
-                    <Link to={ROUTES.quotations}><ReceiptText className="h-3.5 w-3.5" aria-hidden />{language === 'zh' ? '报价与 RFQ' : 'Quotes & RFQ'}</Link>
-                  </Button>
-                  <Button variant="outline" size="sm" asChild>
-                    <Link to={ROUTES.prospecting}><Target className="h-3.5 w-3.5" aria-hidden />{language === 'zh' ? '客户发现' : 'Prospecting'}</Link>
-                  </Button>
-                  <Button size="sm" onClick={() => openCustomers()}>
-                    <Users className="h-3.5 w-3.5" aria-hidden />{language === 'zh' ? '客户管理' : 'Customers'}
-                  </Button>
-                </div>
-              </div>
+                        ? `${dueCount} follow-ups, ${data.letter.draft} drafts to review`
+                        : 'Follow-ups on track'}
+                  </>
+                ) : null}
+              </p>
             </div>
 
             {data ? (

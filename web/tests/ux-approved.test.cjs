@@ -67,4 +67,9 @@ test('home dashboard option 1 mounts anchored Trade OS shell, shared AI rail and
   const dashboard = fs.readFileSync(path.join(webRoot, 'src/pages/dashboard.tsx'), 'utf8');
   assert.ok(dashboard.includes('<HomeViewSwitcher'), 'overview dashboard mounts symmetric HomeViewSwitcher for user role');
   assert.ok(dashboard.includes('useSalesWorkBadges'), 'overview dashboard syncs switcher badge counts to avoid layout shift');
+  assert.ok(dashboard.includes('data-testid="dashboard-greeting-bar"'), 'overview dashboard uses refined compact greeting bar');
+  assert.ok(dailyWork.includes('data-testid="dashboard-greeting-bar"'), 'daily-work uses matching compact greeting bar');
+
+  const shared = fs.readFileSync(path.join(webRoot, 'src/components/dashboard/dashboard-shared.tsx'), 'utf8');
+  assert.ok(shared.includes('xl:sticky xl:top-0'), 'EmbeddedAiDock uses sticky positioning without blank tail');
 });

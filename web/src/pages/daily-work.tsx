@@ -41,6 +41,8 @@ import { customerDetailPath, LETTER_STATUS_LABEL, ROUTES } from '@/constants';
 import { useAsync } from '@/hooks/use-async';
 import { useOverviewStats } from '@/hooks/use-queries';
 import { usePageTitle } from '@/hooks/use-ui';
+import { useAuthStore } from '@/store/auth.store';
+import { useMetaStore } from '@/store/meta.store';
 import { useProjectStore } from '@/store/project.store';
 import { useUiStore } from '@/store/ui.store';
 import type { SalesWorkTask, SalesWorkList, SalesWorkDetail, SalesWorkCheck, SalesWorkStatus } from '@/types/sales-work';
@@ -79,15 +81,23 @@ function WorkStatus({ status }: { status: SalesWorkStatus }) {
 }
 
 export function DailyWorkPage(): React.JSX.Element {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   usePageTitle(t('daily.title'));
   const workspace = useWorkspacePage();
   const navigate = useWorkspaceNavigate();
   const project = useProjectStore((s) => s.activeProject);
   const projectId = project?.id;
+  const user = useAuthStore((s) => s.user);
+  const mailChannel = useMetaStore((s) => s.mailChannel);
   const openAnalysis = useUiStore((s) => s.openAgentCustomerAnalysis);
   const { openCustomers, openLetters } = useDashboardNavigation();
   const overview = useOverviewStats('30d');
+  const userName = user?.displayName || user?.username || (language === 'zh' ? '伙伴' : 'Team');
+  const dateLabel = new Intl.DateTimeFormat(language === 'zh' ? 'zh-CN' : 'en-US', {
+    month: 'long',
+    day: 'numeric',
+    weekday: 'long',
+  }).format(new Date());
   const [view, setView] = React.useState<'today' | 'overdue' | 'completed' | 'history'>('today');
   const [search, setSearch] = React.useState('');
   const [page, setPage] = React.useState(1);
@@ -337,17 +347,14 @@ export function DailyWorkPage(): React.JSX.Element {
 
   return (
     <div className="workspace-page dashboard-page" data-testid="daily-work">
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_316px] xl:items-stretch 2xl:grid-cols-[minmax(0,1fr)_344px]">
+      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_316px] xl:items-start 2xl:grid-cols-[minmax(0,1fr)_344px]">
         {/* Left Main Workspace Column — Pixel-aligned with OverviewDashboard */}
         <div className="flex min-w-0 flex-col gap-4">
           {/* Unified Trade OS Command Header + Integrated Hairline KPI Ribbon */}
           <section className="panel overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-surface/40 px-5 py-2.5">
               <HomeViewSwitcher active="daily" todayCount={data?.stats.total} overdueCount={data?.stats.overdue} />
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="hidden text-xs text-muted-foreground sm:inline">
-                  {today} · <strong className="font-medium text-foreground">{project?.name || t('daily.subtitle')}</strong>
-                </span>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <label className="sr-only" htmlFor="work-day">{t('daily.nextDay')}</label>
                 <Input
                   id="work-day"
@@ -378,6 +385,34 @@ export function DailyWorkPage(): React.JSX.Element {
                   {t('daily.sync')}
                 </Button>
               </div>
+            </div>
+
+            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 px-5 py-3" data-testid="dashboard-greeting-bar">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <h1 className="text-[1.0625rem] font-semibold leading-snug tracking-[-0.02em] text-foreground">
+                  {language === 'zh' ? `你好，${userName}` : `Hello, ${userName}`}
+                </h1>
+                {mailChannel === 'mock' ? (
+                  <span className="inline-flex items-center rounded-full border border-amber-300/60 bg-amber-50/80 px-2 py-0.5 text-[10.5px] font-medium text-amber-800 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-200">
+                    {language === 'zh' ? '模拟发送' : 'Mock mail'}
+                  </span>
+                ) : null}
+              </div>
+              <p className="text-xs text-muted-foreground">
+                <span>{dateLabel} · {project?.name || (language === 'zh' ? '当前项目' : 'Workspace')}</span>
+                {data ? (
+                  <>
+                    {' · '}
+                    {language === 'zh'
+                      ? overdueCount > 0
+                        ? `今日 ${todayTotal} 项安排，另有 ${overdueCount} 条逾期可顺手清理`
+                        : `今日 ${todayTotal} 项客户安排，已完成 ${todayCompleted} 项`
+                      : overdueCount > 0
+                        ? `${todayTotal} scheduled today, ${overdueCount} overdue to clear`
+                        : `${todayCompleted}/${todayTotal} tasks completed today`}
+                  </>
+                ) : null}
+              </p>
             </div>
 
             <div aria-label={t('daily.title')} className="dashboard-telemetry" data-testid="daily-telemetry-strip">
@@ -628,9 +663,9 @@ export function DailyWorkPage(): React.JSX.Element {
                   <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/75 pb-4">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h1 className="break-words text-lg font-semibold tracking-tight text-foreground">
+                        <h2 className="break-words text-lg font-semibold tracking-tight text-foreground">
                           {info.customer.company || info.customer.name}
-                        </h1>
+                        </h2>
                         <WorkStatus status={info.task.status} />
                       </div>
                       <p className="mt-1 text-xs text-muted-foreground">
