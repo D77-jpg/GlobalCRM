@@ -15,6 +15,7 @@ import {
   KeyRound,
   LayoutDashboard,
   Mail,
+  MessageCircle,
   MessageSquare,
   MessagesSquare,
   Package,
@@ -46,6 +47,7 @@ export interface NavItem {
 export const NAV_ITEMS: NavItem[] = [
   // 工作空间 · 核心外贸销售主链路
   { to: ROUTES.dashboard, labelKey: 'nav.dashboard', group: 'workspace', icon: LayoutDashboard, end: true },
+  { to: ROUTES.socialWorkbench, labelKey: 'nav.socialWorkbench', group: 'workspace', icon: MessageCircle },
   { to: ROUTES.prospecting, labelKey: 'nav.prospecting', group: 'workspace', icon: Target },
   { to: ROUTES.customers, labelKey: 'nav.customers', group: 'workspace', icon: Users },
   { to: ROUTES.customs, labelKey: 'nav.tradeIntelligence', group: 'workspace', icon: Globe2 },

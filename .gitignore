@@ -8,6 +8,7 @@ jspm_packages/
 dist/
 build/
 out/
+desktop/release/
 *.tsbuildinfo
 
 # ---- Environment ----

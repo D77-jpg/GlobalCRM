@@ -5,8 +5,8 @@ export const WORKSPACE_STORAGE_PREFIX = 'globalcrm:work-pages:';
 export function clearWorkspaceSessions(): void {
   try { for (const key of Object.keys(sessionStorage)) if (key.startsWith(WORKSPACE_STORAGE_PREFIX)) sessionStorage.removeItem(key); } catch { /* optional storage */ }
 }
-const SAFE_QUERY = new Set(['id', 'customerId', 'quotationId', 'rfqId', 'view', 'folder', 'filter', 'direction', 'inquiry', 'customer', 'conversation']);
-const BUSINESS_PATH = /^(?:\/|\/customers(?:\/[^/]+)?|\/mail|\/inbox|\/channels|\/quotations|\/letters|\/prospecting|\/outreach-automation|\/customs|\/knowledge|\/products|\/templates)$/;
+const SAFE_QUERY = new Set(['id', 'customerId', 'quotationId', 'rfqId', 'view', 'folder', 'filter', 'direction', 'inquiry', 'customer', 'conversation', 'platform']);
+const BUSINESS_PATH = /^(?:\/|\/customers(?:\/[^/]+)?|\/mail|\/inbox|\/channels|\/social-workbench|\/quotations|\/letters|\/prospecting|\/outreach-automation|\/customs|\/knowledge|\/products|\/templates)$/;
 
 export function businessPath(input: string): string | null {
   if (!input.startsWith('/') || input.startsWith('//') || input.includes('\\') || [...input].some(c => c.charCodeAt(0) < 32)) return null;

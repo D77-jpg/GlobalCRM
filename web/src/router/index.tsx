@@ -40,6 +40,7 @@ const OutreachAutomationPage = React.lazy(() => import('@/pages/outreach-automat
 const MailPage = React.lazy(() => import('@/pages/mail').then(m => ({ default: m.MailPage })));
 const InboxPage = React.lazy(() => import('@/pages/inbox').then(m => ({ default: m.InboxPage })));
 const ChannelsPage = React.lazy(() => import('@/pages/channels').then((m) => ({ default: m.ChannelsPage })));
+const SocialWorkbenchPage = React.lazy(() => import('@/pages/social-workbench').then((m) => ({ default: m.SocialWorkbenchPage })));
 const LettersPage = React.lazy(() => import('@/pages/letters').then((m) => ({ default: m.LettersPage })));
 const KnowledgePage = React.lazy(() => import('@/pages/knowledge').then(m=>({default:m.KnowledgePage})));
 const TemplatesPage = React.lazy(() => import('@/pages/templates').then((m) => ({ default: m.TemplatesPage })));
@@ -128,6 +129,7 @@ export function workspaceRoutes(): RouteObject[] {
       { path: 'customers/:id', element: withSuspense(<CustomerDetailPage />) },
       { path: 'customs', element: withSuspense(<CustomsPage />) },
       { path: 'prospecting', element: withSuspense(<ProspectingPage />) },
+      { path: 'social-workbench', element: withSuspense(<SocialWorkbenchPage />) },
       { path: 'outreach-automation', element: withSuspense(<OutreachAutomationPage />) },
       {
         element: <InboxWorkspace />,

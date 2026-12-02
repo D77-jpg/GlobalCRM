@@ -199,6 +199,9 @@ export const uxApprovedZh = {
   'coop.preClose': '已推进阶梯报价与打样/交期确认，预约 3 天后跟进反馈。',
   'coop.preSkipLabel': '+ 不对口，停止跟进',
   'coop.preSkip': '经核实该客户需求暂不对口，已停止自动开发。',
+  'nav.socialWorkbench': '社媒工作台',
+  'socialWb.title': '社媒工作台',
+  'socialWb.subtitle': '官方 WhatsApp / Instagram / LinkedIn 内置工作台 + 实时翻译 + 客户联动',
 } as const;
 
 export const uxApprovedEn: Record<keyof typeof uxApprovedZh, string> = {
@@ -402,4 +405,7 @@ export const uxApprovedEn: Record<keyof typeof uxApprovedZh, string> = {
   'coop.preClose': 'Reviewed tiered pricing and sample timeline; scheduled 3-day follow-up.',
   'coop.preSkipLabel': '+ Low fit',
   'coop.preSkip': 'Reviewed buyer fit manually; lowered priority.',
+  'nav.socialWorkbench': 'Social Desk',
+  'socialWb.title': 'Social Workbench',
+  'socialWb.subtitle': 'Official WhatsApp / Instagram / LinkedIn desk with live translation and CRM sync',
 };

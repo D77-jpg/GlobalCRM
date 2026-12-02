@@ -45,3 +45,20 @@ export function LinkedInIcon({ className, monochrome = false, ...props }: BrandI
     </svg>
   );
 }
+
+/** Authentic Instagram camera-outline brand mark. */
+export function InstagramIcon({ className, monochrome = false, ...props }: BrandIconProps): React.JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={cn('h-3.5 w-3.5 shrink-0', !monochrome && 'text-[#E1306C]', className)}
+      {...props}
+    >
+      <rect x="2.5" y="2.5" width="19" height="19" rx="5.5" stroke="currentColor" strokeWidth="2.1" />
+      <circle cx="12" cy="12" r="4.2" stroke="currentColor" strokeWidth="2.1" />
+      <circle cx="17.5" cy="6.6" r="1.2" fill="currentColor" />
+    </svg>
+  );
+}

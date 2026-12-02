@@ -1,0 +1,411 @@
+'use strict';
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  WebContentsView,
+  dialog,
+  ipcMain,
+  session,
+  shell,
+} = require('electron');
+const { randomUUID } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+const DEFAULT_CRM_URL = process.env.CRM_URL || 'http://crm-preview.localhost:18138';
+
+const SOCIAL_CONFIG = {
+  whatsapp: {
+    url: 'https://web.whatsapp.com',
+    partition: 'persist:social-whatsapp',
+    allowedHosts: ['web.whatsapp.com', 'whatsapp.com'],
+  },
+  instagram: {
+    url: 'https://www.instagram.com/direct/inbox/',
+    partition: 'persist:social-instagram',
+    allowedHosts: ['instagram.com', 'www.instagram.com', 'facebook.com', 'www.facebook.com'],
+  },
+  linkedin: {
+    url: 'https://www.linkedin.com/messaging/',
+    partition: 'persist:social-linkedin',
+    allowedHosts: ['linkedin.com', 'www.linkedin.com'],
+  },
+};
+
+function configPath() {
+  return path.join(app.getPath('userData'), 'globalcrm-desktop.json');
+}
+
+function loadConfig() {
+  try {
+    const raw = fs.readFileSync(configPath(), 'utf8');
+    const parsed = JSON.parse(raw);
+    return typeof parsed === 'object' && parsed ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveConfig(patch) {
+  try {
+    const merged = { ...loadConfig(), ...patch };
+    fs.mkdirSync(path.dirname(configPath()), { recursive: true });
+    fs.writeFileSync(configPath(), JSON.stringify(merged, null, 2), 'utf8');
+  } catch {
+    // Non-fatal
+  }
+}
+
+function buildStandardChromeUserAgent() {
+  const chromeVer = process.versions.chrome || '134.0.0.0';
+  return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVer} Safari/537.36`;
+}
+
+function isSafeHttpUrl(raw) {
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'https:' || u.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+let mainWindow = null;
+const socialViews = new Map();
+let activeSocialPlatform = null;
+let autoTranslateEnabled = true;
+
+const pendingTranslates = new Map();
+const pendingInjects = new Map();
+
+function ensureSocialView(platform) {
+  if (!SOCIAL_CONFIG[platform]) return null;
+  if (socialViews.has(platform)) return socialViews.get(platform);
+
+  const cfg = SOCIAL_CONFIG[platform];
+  const socialSession = session.fromPartition(cfg.partition, { cache: true });
+  const ua = buildStandardChromeUserAgent();
+  socialSession.setUserAgent(ua);
+
+  const view = new WebContentsView({
+    webPreferences: {
+      partition: cfg.partition,
+      preload: path.join(__dirname, 'social-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: true,
+    },
+  });
+
+  const wc = view.webContents;
+  wc.setUserAgent(ua);
+
+  // External links open in the OS browser instead of hijacking the embedded view
+  wc.setWindowOpenHandler(({ url }) => {
+    if (isSafeHttpUrl(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  wc.on('did-finish-load', () => {
+    wc.send('social:set-translate', { enabled: autoTranslateEnabled });
+    mainWindow?.webContents.send('social:view-status', { platform, state: 'ready' });
+  });
+
+  wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3) return;
+    mainWindow?.webContents.send('social:view-status', {
+      platform,
+      state: 'error',
+      detail: `${errorDescription} (${validatedURL})`,
+    });
+  });
+
+  void wc.loadURL(cfg.url, { userAgent: ua });
+  socialViews.set(platform, view);
+  return view;
+}
+
+function hideAllSocialViews() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  for (const view of socialViews.values()) {
+    try {
+      mainWindow.contentView.removeChildView(view);
+    } catch {
+      // Not attached
+    }
+  }
+  activeSocialPlatform = null;
+}
+
+function mountSocialView(platform, bounds) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const view = ensureSocialView(platform);
+  if (!view) return;
+
+  for (const [key, existing] of socialViews.entries()) {
+    if (key !== platform) {
+      try {
+        mainWindow.contentView.removeChildView(existing);
+      } catch {
+        // Ignore
+      }
+    }
+  }
+
+  try {
+    mainWindow.contentView.addChildView(view);
+  } catch {
+    // Already attached
+  }
+  view.setBounds({
+    x: Math.max(0, Math.round(bounds.x)),
+    y: Math.max(0, Math.round(bounds.y)),
+    width: Math.max(100, Math.round(bounds.width)),
+    height: Math.max(100, Math.round(bounds.height)),
+  });
+  activeSocialPlatform = platform;
+  view.webContents.send('social:set-translate', { enabled: autoTranslateEnabled });
+}
+
+function buildAppMenu(crmUrl) {
+  const template = [
+    {
+      label: 'GlobalCRM',
+      submenu: [
+        {
+          label: '打开今日工作台',
+          click: () => {
+            hideAllSocialViews();
+            void mainWindow?.loadURL(crmUrl);
+          },
+        },
+        {
+          label: '打开社媒工作台',
+          click: () => {
+            const target = new URL('/social-workbench', crmUrl).toString();
+            void mainWindow?.loadURL(target);
+          },
+        },
+        { type: 'separator' },
+        {
+          label: '刷新当前页面',
+          accelerator: 'CmdOrCtrl+R',
+          click: () => mainWindow?.webContents.reload(),
+        },
+        {
+          label: '切换 CRM 服务器地址…',
+          click: async () => {
+            const res = await dialog.showMessageBox(mainWindow, {
+              type: 'info',
+              title: '当前连接的 CRM 地址',
+              message: `当前地址：${crmUrl}`,
+              detail:
+                '如需连接正式域名或其他预览环境，可在启动脚本中传入网址，或设置环境变量 CRM_URL=https://你的域名 后重启桌面端。',
+              buttons: ['知道了'],
+            });
+            void res;
+          },
+        },
+        { type: 'separator' },
+        { role: 'quit', label: '退出桌面端' },
+      ],
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' },
+      ],
+    },
+    {
+      label: '视图',
+      submenu: [
+        { role: 'resetZoom', label: '重置缩放' },
+        { role: 'zoomIn', label: '放大' },
+        { role: 'zoomOut', label: '缩小' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: '切换全屏' },
+        { role: 'toggleDevTools', label: '开发者工具' },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+function createMainWindow() {
+  const saved = loadConfig();
+  const crmUrl = process.env.CRM_URL || saved.crmUrl || DEFAULT_CRM_URL;
+
+  mainWindow = new BrowserWindow({
+    title: 'GlobalCRM 桌面工作台',
+    width: saved.width || 1440,
+    height: saved.height || 920,
+    minWidth: 1080,
+    minHeight: 680,
+    backgroundColor: '#faf8f5',
+    show: false,
+    webPreferences: {
+      partition: 'persist:globalcrm-app',
+      preload: path.join(__dirname, 'crm-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+
+  mainWindow.once('ready-to-show', () => {
+    mainWindow?.show();
+  });
+
+  mainWindow.on('resize', () => {
+    if (!mainWindow || mainWindow.isMaximized()) return;
+    const [width, height] = mainWindow.getSize();
+    saveConfig({ width, height });
+  });
+
+  mainWindow.on('closed', () => {
+    socialViews.clear();
+    mainWindow = null;
+  });
+
+  // External links from CRM open safely in OS browser
+  mainWindow.webContents.setWindowOpenHandler(({ url }) => {
+    if (isSafeHttpUrl(url)) {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+
+  buildAppMenu(crmUrl);
+  void mainWindow.loadURL(crmUrl);
+}
+
+// IPC: CRM Renderer -> Main
+ipcMain.handle('social:mount', (_event, { platform, bounds }) => {
+  mountSocialView(platform, bounds);
+});
+
+ipcMain.handle('social:bounds', (_event, { bounds }) => {
+  if (!activeSocialPlatform) return;
+  const view = socialViews.get(activeSocialPlatform);
+  if (!view || !bounds) return;
+  view.setBounds({
+    x: Math.max(0, Math.round(bounds.x)),
+    y: Math.max(0, Math.round(bounds.y)),
+    width: Math.max(100, Math.round(bounds.width)),
+    height: Math.max(100, Math.round(bounds.height)),
+  });
+});
+
+ipcMain.handle('social:hide', () => {
+  hideAllSocialViews();
+});
+
+ipcMain.handle('social:reload', (_event, { platform }) => {
+  const view = socialViews.get(platform);
+  if (view) view.webContents.reload();
+});
+
+ipcMain.handle('social:open-external', (_event, { platform }) => {
+  const cfg = SOCIAL_CONFIG[platform];
+  if (cfg && isSafeHttpUrl(cfg.url)) {
+    void shell.openExternal(cfg.url);
+  }
+});
+
+ipcMain.handle('social:set-translate', (_event, { enabled }) => {
+  autoTranslateEnabled = Boolean(enabled);
+  for (const view of socialViews.values()) {
+    view.webContents.send('social:set-translate', { enabled: autoTranslateEnabled });
+  }
+});
+
+ipcMain.handle('social:inject-text', (_event, { platform, text }) => {
+  const view = socialViews.get(platform);
+  if (!view) {
+    return { ok: false, reason: '请先等待社媒页面加载完成' };
+  }
+  const reqId = randomUUID();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingInjects.delete(reqId);
+      resolve({ ok: false, reason: '填入超时，请重试' });
+    }, 3500);
+    pendingInjects.set(reqId, (result) => {
+      clearTimeout(timer);
+      resolve(result);
+    });
+    view.webContents.focus();
+    view.webContents.send('social:inject-text-req', { reqId, text });
+  });
+});
+
+ipcMain.on('social:inject-text-res', (_event, { reqId, result }) => {
+  const done = pendingInjects.get(reqId);
+  if (done) {
+    pendingInjects.delete(reqId);
+    done(result);
+  }
+});
+
+// IPC: Social Preload -> Main -> CRM Renderer
+ipcMain.on('social:chat-changed', (_event, payload) => {
+  mainWindow?.webContents.send('social:chat-changed', payload);
+});
+
+ipcMain.handle('social:translate-req', (_event, { platform, text, targetLang }) => {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    return { translated: null };
+  }
+  const reqId = randomUUID();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      pendingTranslates.delete(reqId);
+      resolve({ translated: null });
+    }, 15000);
+    pendingTranslates.set(reqId, (payload) => {
+      clearTimeout(timer);
+      resolve(payload);
+    });
+    mainWindow.webContents.send('social:translate-req', {
+      reqId,
+      platform,
+      text: String(text ?? '').slice(0, 1500),
+      targetLang: targetLang || 'zh',
+    });
+  });
+});
+
+ipcMain.on('social:translate-res', (_event, { reqId, translated, error }) => {
+  const done = pendingTranslates.get(reqId);
+  if (done) {
+    pendingTranslates.delete(reqId);
+    done({ translated, error });
+  }
+});
+
+// Single instance lock so clicking the desktop icon twice focuses the existing window
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+    }
+  });
+  app.whenReady().then(createMainWindow);
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit();
+  });
+}

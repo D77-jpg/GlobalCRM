@@ -58,6 +58,7 @@ export const ROUTES = {
   customerDetail: '/customers/:id',
   prospecting: '/prospecting',
   outreachAutomation: '/outreach-automation',
+  socialWorkbench: '/social-workbench',
   channels: '/channels',
   letters: '/letters',
   templates: '/templates',
