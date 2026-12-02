@@ -247,7 +247,6 @@
 
 .deck-3d-stack {
   position: relative;
-  perspective: 1200px;
 }
 
 .deck-3d-layer-1,
@@ -259,47 +258,53 @@
   .deck-3d-layer-2 {
     display: block;
     position: absolute;
-    inset: 0;
-    border-radius: 1.25rem;
+    left: 1.75rem;
+    right: 1.75rem;
+    bottom: -0.625rem;
+    height: 1.5rem;
+    border-radius: 0 0 1.25rem 1.25rem;
     background: var(--dk-layer-bg);
     border: 1px solid var(--dk-hero-border);
-    box-shadow: 0 12px 24px -14px var(--dk-hero-shadow);
-    transform: translate3d(16px, 8px, -80px) scale(0.945);
-    opacity: 0.36;
+    border-top: none;
+    opacity: 0.34;
     pointer-events: none;
   }
 
   .deck-3d-layer-1 {
     display: block;
     position: absolute;
-    inset: 0;
-    border-radius: 1.25rem;
+    left: 0.875rem;
+    right: 0.875rem;
+    bottom: -0.35rem;
+    height: 1.5rem;
+    border-radius: 0 0 1.25rem 1.25rem;
     background: var(--dk-layer-bg);
     border: 1px solid var(--dk-hero-border);
-    box-shadow: 0 16px 32px -16px var(--dk-hero-shadow);
-    transform: translate3d(8px, 4px, -40px) scale(0.975);
-    opacity: 0.72;
-    transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 220ms ease;
+    border-top: none;
+    opacity: 0.68;
+    transition: bottom 200ms cubic-bezier(0.22, 1, 0.36, 1), opacity 200ms ease;
   }
 
   .deck-3d-layer-1:hover {
-    transform: translate3d(12px, 3px, -32px) scale(0.98);
-    opacity: 0.9;
+    bottom: -0.45rem;
+    opacity: 0.92;
   }
 }
 
 .deck-3d-hero {
   position: relative;
   z-index: 2;
+  isolation: isolate;
   border-radius: 1.25rem;
   background: var(--dk-hero-bg);
   color: #fdfaf6;
   border: 1px solid var(--dk-hero-border);
   box-shadow:
-    0 24px 48px -20px var(--dk-hero-shadow),
+    0 20px 44px -18px var(--dk-hero-shadow),
     0 0 0 1px rgba(255, 255, 255, 0.05) inset;
   overflow: hidden;
-  animation: deckCardPop 320ms cubic-bezier(0.22, 1, 0.36, 1);
+  -webkit-mask-image: -webkit-radial-gradient(white, black);
+  animation: deckCardPop 280ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .deck-hero-photo-scrim {

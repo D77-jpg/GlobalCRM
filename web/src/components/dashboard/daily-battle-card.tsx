@@ -493,8 +493,8 @@ export function DailyBattleCard({
 
   return (
     <div className="daily-luxury-shell min-w-0" data-testid="daily-battle-card-body">
-      {/* Dynamic Multi-Workspace Editorial Stage + Hero Card + 5-Stage Progression Ribbon */}
-      <div className="deck-stage px-3.5 pb-6 pt-5 sm:px-6 sm:pb-7 sm:pt-6" data-testid="daily-3d-deck-stage">
+      {/* Dynamic Multi-Workspace Editorial Stage + Full-Width Hero Card + 5-Stage Progression Ribbon */}
+      <div className="deck-stage px-3.5 pb-6 pt-4 sm:px-5 sm:pb-7 sm:pt-5" data-testid="daily-3d-deck-stage">
         {/* Subtle Theme-Matched Silk Wave Flourish along Stage Floor */}
         <svg
           className="pointer-events-none absolute inset-x-0 bottom-0 h-20 w-full opacity-55 dark:opacity-15"
@@ -516,20 +516,20 @@ export function DailyBattleCard({
           />
         </svg>
 
-        <div className="relative z-10 mx-auto grid max-w-[980px] grid-cols-[minmax(0,1fr)] items-center gap-3 sm:grid-cols-[36px_minmax(0,1fr)_36px] sm:gap-3.5">
-          {/* Left Floating Arrow (Desktop) */}
+        <div className="relative z-10 w-full">
+          {/* Left Floating Arrow hugging the card edge (Desktop) */}
           <button
             type="button"
             disabled={!canStep}
             onClick={onPrevCard}
             aria-label={t('battleCard.prevCard')}
-            className="hidden h-9 w-9 items-center justify-center rounded-full border border-border/80 bg-white/85 text-foreground shadow-sm backdrop-blur-md transition-all hover:scale-105 hover:border-foreground hover:bg-foreground hover:text-background disabled:opacity-35 dark:border-border dark:bg-card/85 dark:text-foreground sm:inline-flex"
+            className="hidden h-9 w-9 items-center justify-center rounded-full border border-border/80 bg-white/92 text-foreground shadow-md backdrop-blur-md transition-all hover:scale-105 hover:border-foreground hover:bg-foreground hover:text-background disabled:opacity-35 dark:border-border dark:bg-card/92 dark:text-foreground sm:absolute sm:-left-3.5 sm:top-1/2 sm:z-20 sm:inline-flex sm:-translate-y-1/2"
           >
             <ChevronLeft className="h-4 w-4" aria-hidden />
           </button>
 
-          {/* 3D Perspective Espresso Card Stack */}
-          <div className="deck-3d-stack min-w-0 sm:pb-2.5 sm:pr-3.5">
+          {/* Symmetrical Stacked Card Container aligned flush with lower 2-card grid */}
+          <div className="deck-3d-stack min-w-0">
             {upcomingCount >= 2 ? <div className="deck-3d-layer-2" aria-hidden /> : null}
             {upcomingCount >= 1 ? (
               <button
@@ -560,7 +560,7 @@ export function DailyBattleCard({
               <div className="deck-hero-bottom-scrim pointer-events-none absolute inset-0" aria-hidden />
 
               {/* Top + Main Identity Area */}
-              <div className="relative z-10 px-5 pb-4 pt-5 sm:px-6 sm:pb-5 sm:pt-5">
+              <div className="relative z-10 px-5 pb-4 pt-5 sm:px-8 sm:pb-5 sm:pt-5">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0 max-w-xl flex-1 space-y-2.5">
                     {/* Eyebrow Pills */}
@@ -647,7 +647,7 @@ export function DailyBattleCard({
               </div>
 
               {/* Bottom Glass Telemetry + Illuminated 5-Stage Theme-Matched Progression Ribbon */}
-              <div className="relative z-10 grid gap-3 border-t border-white/12 bg-black/30 px-5 py-3 backdrop-blur-md lg:grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] lg:items-center sm:px-6">
+              <div className="relative z-10 grid gap-3 rounded-b-[1.2rem] border-t border-white/12 bg-black/30 px-5 py-3 backdrop-blur-md lg:grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] lg:items-center sm:px-8">
                 {/* Left 3 Commercial Metrics */}
                 <div className="grid grid-cols-3 gap-2">
                   <div className="min-w-0">
@@ -712,13 +712,13 @@ export function DailyBattleCard({
             </div>
           </div>
 
-          {/* Right Floating Arrow (Desktop) */}
+          {/* Right Floating Arrow hugging the card edge (Desktop) */}
           <button
             type="button"
             disabled={!canStep}
             onClick={onNextCard}
             aria-label={t('battleCard.nextCard')}
-            className="hidden h-9 w-9 items-center justify-center rounded-full border border-border/80 bg-white/85 text-foreground shadow-sm backdrop-blur-md transition-all hover:scale-105 hover:border-foreground hover:bg-foreground hover:text-background disabled:opacity-35 dark:border-border dark:bg-card/85 dark:text-foreground sm:inline-flex"
+            className="hidden h-9 w-9 items-center justify-center rounded-full border border-border/80 bg-white/92 text-foreground shadow-md backdrop-blur-md transition-all hover:scale-105 hover:border-foreground hover:bg-foreground hover:text-background disabled:opacity-35 dark:border-border dark:bg-card/92 dark:text-foreground sm:absolute sm:-right-3.5 sm:top-1/2 sm:z-20 sm:inline-flex sm:-translate-y-1/2"
           >
             <ChevronRight className="h-4 w-4" aria-hidden />
           </button>
