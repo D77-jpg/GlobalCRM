@@ -48,7 +48,6 @@ import { Button } from '@/components/ui/button';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { useOverviewStats } from '@/hooks/use-queries';
 import { usePageTitle } from '@/hooks/use-ui';
-import { useMetaStore } from '@/store/meta.store';
 import { useProjectStore } from '@/store/project.store';
 import { selectCanManageProjects, useAuthStore } from '@/store/auth.store';
 import { cn } from '@/lib/utils';
@@ -113,7 +112,6 @@ function OverviewDashboard(): React.JSX.Element {
   const [chartTab, setChartTab] = React.useState<'letters' | 'funnel' | 'industry'>('letters');
 
   const { data, loading, error, run } = useOverviewStats(range);
-  const mailChannel = useMetaStore((state) => state.mailChannel);
   const project = useProjectStore((state) => state.activeProject);
   const user = useAuthStore((state) => state.user);
   const canManage = useAuthStore(selectCanManageProjects);
@@ -348,11 +346,6 @@ function OverviewDashboard(): React.JSX.Element {
                 <h1 className="text-[1.0625rem] font-semibold leading-snug tracking-[-0.02em] text-foreground">
                   {language === 'zh' ? `你好，${userName}` : `Hello, ${userName}`}
                 </h1>
-                {mailChannel === 'mock' ? (
-                  <span className="inline-flex items-center rounded-full border border-amber-300/60 bg-amber-50/80 px-2 py-0.5 text-[10.5px] font-medium text-amber-800 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-200">
-                    {language === 'zh' ? '模拟发送' : 'Mock mail'}
-                  </span>
-                ) : null}
                 {canManage && onboarding && !onboarding.completedAt ? (
                   <Link
                     to={ROUTES.onboarding}

@@ -37,7 +37,6 @@ import { useAsync } from '@/hooks/use-async';
 import { useOverviewStats } from '@/hooks/use-queries';
 import { usePageTitle } from '@/hooks/use-ui';
 import { useAuthStore } from '@/store/auth.store';
-import { useMetaStore } from '@/store/meta.store';
 import { useProjectStore } from '@/store/project.store';
 import { useUiStore } from '@/store/ui.store';
 import type { Customer } from '@/types';
@@ -66,7 +65,6 @@ export function DailyWorkPage(): React.JSX.Element {
   const project = useProjectStore((s) => s.activeProject);
   const projectId = project?.id;
   const user = useAuthStore((s) => s.user);
-  const mailChannel = useMetaStore((s) => s.mailChannel);
   const openAnalysis = useUiStore((s) => s.openAgentCustomerAnalysis);
   const { openCustomers, openLetters } = useDashboardNavigation();
   const overview = useOverviewStats('30d');
@@ -422,11 +420,6 @@ export function DailyWorkPage(): React.JSX.Element {
                 <h1 className="text-[1.0625rem] font-semibold leading-snug tracking-[-0.02em] text-foreground">
                   {language === 'zh' ? `你好，${userName}` : `Hello, ${userName}`}
                 </h1>
-                {mailChannel === 'mock' ? (
-                  <span className="inline-flex items-center rounded-full border border-amber-300/60 bg-amber-50/80 px-2 py-0.5 text-[10.5px] font-medium text-amber-800 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-200">
-                    {language === 'zh' ? '模拟发送' : 'Mock mail'}
-                  </span>
-                ) : null}
               </div>
               <p className="text-xs text-muted-foreground">
                 <span>{dateLabel} · {project?.name || (language === 'zh' ? '当前项目' : 'Workspace')}</span>

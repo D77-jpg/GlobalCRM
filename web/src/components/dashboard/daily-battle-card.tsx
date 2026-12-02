@@ -181,7 +181,7 @@ function buildRescueScripts(params: {
   return {
     wa: `Hi ${firstName}, quick note from ${brand} — I sent a brief email with ${topic} for ${company}. Just wanted to check if you are the right person for sourcing or if I should reach someone else on your team?`,
     li: `Hi ${firstName} — noticed ${company}'s focus on ${params.products || 'your category'}. Sent a short note to your inbox; happy to connect here if LinkedIn is easier!`,
-    phone: `30 秒开场参考：“Hi ${firstName}, this is [Your Name] from ${brand}. I sent a short email regarding ${topic} for ${company} — just calling 20 seconds to confirm whether sourcing goes through you or your purchasing colleague?”`,
+    phone: `Hi ${firstName}, this is [Your Name] from ${brand}. I sent a short email regarding ${topic} for ${company} — just calling briefly to confirm whether sourcing goes through you or your purchasing colleague?`,
   };
 }
 
@@ -335,7 +335,7 @@ export function DailyBattleCard({
   };
 
   const quickDefer = (targetDay: string, label: string) => {
-    const noteText = draft.note.trim() || `快捷延后至 ${targetDay}（${label}）继续人工补刀。`;
+    const noteText = draft.note.trim() || `已延后至 ${targetDay}（${label}）继续跟进。`;
     void onSave('defer', { nextDay: targetDay, note: noteText, advanceNext: true });
   };
 
@@ -867,7 +867,7 @@ export function DailyBattleCard({
                       />
                     </div>
                     <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
-                      <span className="text-[11px] text-muted-foreground">补录后直接写入客户主档，自动与人工均可直接触达</span>
+                      <span className="text-[11px] text-muted-foreground">保存后将同步更新客户档案</span>
                       <Button type="submit" size="sm" className="h-7 text-xs" loading={savingContact} data-testid="coop-gate-save">
                         {t('coop.gateSave')}
                       </Button>
@@ -909,7 +909,7 @@ export function DailyBattleCard({
                         className="h-8 bg-card text-xs"
                         onClick={() => {
                           onEdit({
-                            note: (draft.note ? `${draft.note}\n` : '') + '协同策略：保持自动邮件跟进 + 人工补充社媒/实拍筹码立体配合。',
+                            note: (draft.note ? `${draft.note}\n` : '') + '跟进策略：保持自动邮件跟进，并配合社媒与实拍资料触达。',
                           });
                           toast.success(t('coop.bespokeCombo'));
                         }}
@@ -922,7 +922,7 @@ export function DailyBattleCard({
                         className="h-8 bg-card text-xs"
                         onClick={() => {
                           onEdit({
-                            note: (draft.note ? `${draft.note}\n` : '') + '协同策略：A 级重点买家转人工专攻，准备定制实拍与试单方案。',
+                            note: (draft.note ? `${draft.note}\n` : '') + '跟进策略：重点客户转为人工专攻，准备定制资料与试单方案。',
                           });
                           toast.success(t('coop.bespokeSolo'));
                         }}
