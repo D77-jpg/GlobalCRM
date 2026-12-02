@@ -6,6 +6,7 @@ export type SalesWorkVisualTheme = 'packaging' | 'industrial' | 'lifestyle' | 'g
 export interface SalesWorkVisualBackdrop {
   kind: 'product' | 'project' | 'theme';
   theme: SalesWorkVisualTheme;
+  variant?: 0 | 1 | 2;
   imageUrl?: string;
   productName?: string;
 }

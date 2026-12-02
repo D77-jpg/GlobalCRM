@@ -32,8 +32,17 @@ export type SalesWorkVisualTheme = 'packaging' | 'industrial' | 'lifestyle' | 'g
 export interface SalesWorkVisualBackdrop {
   kind: 'product' | 'project' | 'theme';
   theme: SalesWorkVisualTheme;
+  variant: 0 | 1 | 2;
   imageUrl?: string;
   productName?: string;
+}
+
+function stableVariantIndex(seed: string, modulo = 3): number {
+  let acc = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    acc = (acc * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return acc % modulo;
 }
 
 export function classifyVisualTheme(params: {
@@ -86,6 +95,7 @@ export function resolveVisualBackdrop(params: {
     brandProfile?: { brandKey?: string };
   } | null;
   customer: {
+    id?: string;
     industry?: string;
     interestedProducts?: string;
   };
@@ -98,6 +108,8 @@ export function resolveVisualBackdrop(params: {
     customerIndustry: params.customer.industry,
     interestedProducts: params.customer.interestedProducts,
   });
+  const seed = `${params.customer.id ?? ''}:${params.customer.interestedProducts ?? ''}:${params.customer.industry ?? ''}`;
+  const variant = stableVariantIndex(seed || theme, 3) as 0 | 1 | 2;
 
   const validProducts = params.productsWithImages.filter(
     (p) => typeof p.imageUrl === 'string' && p.imageUrl.trim().length > 0,
@@ -122,23 +134,24 @@ export function resolveVisualBackdrop(params: {
       }
     }
     if (best && bestScore > 0) {
-      return { kind: 'product', theme, imageUrl: best.imageUrl, productName: best.name };
+      return { kind: 'product', theme, variant, imageUrl: best.imageUrl, productName: best.name };
     }
   }
 
   // Tier 2: Project's custom uploaded coverImage from Project Settings
   const coverImage = params.project?.coverImage?.trim();
   if (coverImage) {
-    return { kind: 'project', theme, imageUrl: coverImage };
+    return { kind: 'project', theme, variant, imageUrl: coverImage };
   }
 
-  // Tier 2b: Project has active product photos even if customer hasn't filled interestedProducts yet
+  // Tier 2b: Project has active product photos — distribute distinctly across customers
   if (validProducts.length > 0) {
-    return { kind: 'product', theme, imageUrl: validProducts[0].imageUrl, productName: validProducts[0].name };
+    const picked = validProducts[stableVariantIndex(seed || '0', validProducts.length)];
+    return { kind: 'product', theme, variant, imageUrl: picked.imageUrl, productName: picked.name };
   }
 
-  // Tier 3: Industry-matched built-in luxury editorial backdrop
-  return { kind: 'theme', theme };
+  // Tier 3: Industry-matched multi-variant built-in editorial backdrop
+  return { kind: 'theme', theme, variant };
 }
 
 export function isGenericMailbox(email?: string): boolean {
@@ -713,7 +726,7 @@ export async function getSalesWork(id: string, actor: AuthUser) {
   });
   const visualBackdrop = resolveVisualBackdrop({
     project: projectDoc,
-    customer: { industry: customer.industry, interestedProducts: customer.interestedProducts },
+    customer: { id: customer.id, industry: customer.industry, interestedProducts: customer.interestedProducts },
     productsWithImages: productsWithImages.map((p) => ({
       name: p.name,
       category: p.category,

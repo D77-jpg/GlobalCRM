@@ -23,7 +23,7 @@ import {
   EmbeddedAiDock,
   publishSalesWorkBadges,
 } from '@/components/dashboard/dashboard-shared';
-import { DailyBattleCard, missionDotClass, type BattleDraft } from '@/components/dashboard/daily-battle-card';
+import { DailyBattleCard, type BattleDraft } from '@/components/dashboard/daily-battle-card';
 import { useDashboardNavigation } from '@/components/dashboard/dashboard-navigation';
 import { SendLetterDialog } from '@/components/letters/send-letter-dialog';
 import { FollowUpDialog } from '@/components/customers/follow-up-dialog';
@@ -42,42 +42,28 @@ import { useUiStore } from '@/store/ui.store';
 import type { Customer } from '@/types';
 import type {
   SalesWorkAnalysisSnapshot,
-  SalesWorkCoopMission,
   SalesWorkDetail,
   SalesWorkList,
   SalesWorkTask,
+  SalesWorkVisualTheme,
 } from '@/types/sales-work';
 import '@/components/dashboard/dashboard.css';
 
-const DOCK_MISSION_THEME: Record<
-  SalesWorkCoopMission,
-  { border: string; activeBorder: string; glow: string; halo: string }
-> = {
-  cross_channel: {
-    border: 'hover:border-purple-500 hover:text-purple-700 dark:hover:text-purple-300',
-    activeBorder: 'border-purple-400',
-    glow: 'rgba(139, 92, 246, 0.34)',
-    halo: 'rgba(139, 92, 246, 0.22)',
-  },
-  gatekeeper: {
-    border: 'hover:border-amber-500 hover:text-amber-700 dark:hover:text-amber-300',
-    activeBorder: 'border-amber-400',
-    glow: 'rgba(245, 158, 11, 0.34)',
-    halo: 'rgba(245, 158, 11, 0.22)',
-  },
-  closing: {
-    border: 'hover:border-emerald-500 hover:text-emerald-700 dark:hover:text-emerald-300',
-    activeBorder: 'border-emerald-400',
-    glow: 'rgba(16, 185, 129, 0.34)',
-    halo: 'rgba(16, 185, 129, 0.22)',
-  },
-  bespoke: {
-    border: 'hover:border-sky-500 hover:text-sky-700 dark:hover:text-sky-300',
-    activeBorder: 'border-sky-400',
-    glow: 'rgba(14, 165, 233, 0.34)',
-    halo: 'rgba(14, 165, 233, 0.22)',
-  },
-};
+function resolveWorkspaceTheme(project?: {
+  name?: string;
+  industry?: string;
+  brandProfile?: { brandKey?: string };
+} | null): SalesWorkVisualTheme {
+  const bk = (project?.brandProfile?.brandKey ?? '').toLowerCase();
+  if (bk === 'genesis') return 'packaging';
+  if (bk === 'ironhue') return 'industrial';
+  if (bk === 'velaturo') return 'lifestyle';
+  const text = `${project?.industry ?? ''} ${project?.name ?? ''}`.toLowerCase();
+  if (/(pack|bag|box|pouch|gift|tote|retail|carton|包装|礼盒|礼袋|帆布|纸袋|购物袋)/.test(text)) return 'packaging';
+  if (/(metal|hardware|cnc|steel|tool|machin|bolt|industrial|iron|cast|mold|五金|机械|工业|金属|零件|模具)/.test(text)) return 'industrial';
+  if (/(textile|fabric|apparel|fashion|home|ceramic|cosmetic|beauty|furniture|linen|服装|家居|织物|面料|美妆|饰品|日用)/.test(text)) return 'lifestyle';
+  return 'general';
+}
 
 const draftOf = (task: SalesWorkTask): BattleDraft => ({
   expectedVersion: task.version,
@@ -407,85 +393,15 @@ export function DailyWorkPage(): React.JSX.Element {
   const nextRow = items.length > 1 ? items[(Math.max(selectedIndex, 0) + 1) % items.length] : undefined;
   const nextCompanyName = nextRow ? nextRow.customer.company || nextRow.customer.name : undefined;
   const upcomingCount = Math.max(items.length - 1, 0);
-
-  const magneticDock = items.length > 0 ? (
-    <div className="flex flex-col items-center gap-2">
-      <div
-        className="deck-magnetic-dock"
-        data-testid="daily-slot-rail"
-        role="tablist"
-        aria-label={t('daily.list')}
-      >
-        {items.map((row, idx) => {
-          const isActive = row.id === selected;
-          const isDone = row.status === 'completed';
-          const isDeferredOrOverdue = row.plannedDay !== data?.day;
-          const mission: SalesWorkCoopMission = row.customer.mission ?? 'bespoke';
-          const theme = DOCK_MISSION_THEME[mission];
-          const companyName = row.customer.company || row.customer.name;
-          const cInfo = countryInfo(row.customer.country);
-          const missionLabel = t(`coop.mission.${mission}`);
-          const slotNum = (page - 1) * (data?.limit ?? 20) + idx + 1;
-          return (
-            <button
-              key={row.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              title={`#${slotNum} ${companyName}${cInfo ? ` (${cInfo.name})` : ''} · ${missionLabel}`}
-              onClick={() => {
-                setSelected(row.id);
-                setActionError('');
-                setNotice('');
-              }}
-              style={
-                {
-                  '--dot-glow': theme.glow,
-                  '--dot-halo': theme.halo,
-                } as React.CSSProperties
-              }
-              className={cn(
-                'deck-dock-dot focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                isActive
-                  ? isDone
-                    ? 'border-emerald-400 bg-emerald-600 text-white'
-                    : cn('bg-[#261c17] text-[#fdf7ef] dark:bg-amber-400 dark:text-slate-950', theme.activeBorder)
-                  : isDone
-                    ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300'
-                    : isDeferredOrOverdue
-                      ? 'border-amber-500/40 bg-amber-500/12 text-amber-800 hover:bg-card dark:text-amber-300'
-                      : cn('bg-[#f7f2ea] text-[#6d5b4b] hover:bg-white dark:bg-surface dark:text-muted-foreground', theme.border),
-              )}
-            >
-              <span className="leading-none">{isDone && !isActive ? '✓' : String(slotNum).padStart(2, '0')}</span>
-              {!isDone ? (
-                <span
-                  className={cn(
-                    'pointer-events-none absolute -bottom-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-card',
-                    missionDotClass(mission),
-                  )}
-                  aria-hidden
-                />
-              ) : null}
-              <span className="deck-dock-tip" aria-hidden>
-                {companyName}
-                {cInfo ? ` · ${cInfo.name}` : ''} · {missionLabel}
-              </span>
-            </button>
-          );
-        })}
-      </div>
-      <div className="flex flex-wrap items-center justify-center gap-x-3.5 gap-y-1 text-[10.5px] text-muted-foreground">
-        <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-purple-500" aria-hidden />{t('coop.mission.cross_channel')}</span>
-        <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-amber-500" aria-hidden />{t('coop.mission.gatekeeper')}</span>
-        <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-emerald-500" aria-hidden />{t('coop.mission.closing')}</span>
-        <span className="inline-flex items-center gap-1"><span className="h-1.5 w-1.5 rounded-full bg-sky-500" aria-hidden />{t('coop.mission.bespoke')}</span>
-      </div>
-    </div>
-  ) : null;
+  const workspaceTheme: SalesWorkVisualTheme =
+    info?.customer.visualBackdrop?.theme ?? resolveWorkspaceTheme(project);
 
   return (
-    <div className="workspace-page dashboard-page" data-testid="daily-work">
+    <div
+      className="workspace-page dashboard-page"
+      data-testid="daily-work"
+      data-deck-theme={workspaceTheme}
+    >
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_316px] xl:items-start 2xl:grid-cols-[minmax(0,1fr)_344px]">
         {/* Left Main Workspace Column — Pixel-aligned with OverviewDashboard */}
         <div className="flex min-w-0 flex-col gap-4">
@@ -529,7 +445,7 @@ export function DailyWorkPage(): React.JSX.Element {
 
             <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 px-5 py-3" data-testid="dashboard-greeting-bar">
               <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-gradient-to-br from-[#d9a66c] to-[#8c5a2b] shadow-[0_0_8px_rgba(217,166,108,0.55)]" aria-hidden />
+                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: 'var(--dk-dot-bg)' }} aria-hidden />
                 <h1 className="text-[1.0625rem] font-semibold leading-snug tracking-[-0.02em] text-foreground">
                   {language === 'zh' ? `你好，${userName}` : `Hello, ${userName}`}
                 </h1>
@@ -559,7 +475,7 @@ export function DailyWorkPage(): React.JSX.Element {
                 chip={`${completionPct}%`}
                 chipTone="chip-muted"
                 icon={CalendarDays}
-                iconClass="border-[#e5d5c0] bg-[#f7efe3] text-[#8c6438] dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300"
+                iconClass="daily-medallion"
                 onClick={() => {
                   setView('today');
                   setPage(1);
@@ -586,7 +502,7 @@ export function DailyWorkPage(): React.JSX.Element {
                 value={draftCount ?? '—'}
                 detail={t('dailyRich.draftsAction')}
                 icon={FilePenLine}
-                iconClass="border-[#e5d5c0] bg-[#f7efe3] text-[#8c6438] dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300"
+                iconClass="daily-medallion"
                 onClick={() => openLetters('draft')}
               />
               <DashboardMetricCard
@@ -594,7 +510,7 @@ export function DailyWorkPage(): React.JSX.Element {
                 value={quotingCount ?? '—'}
                 detail={t('dailyRich.quotesAction')}
                 icon={ReceiptText}
-                iconClass="border-[#e5d5c0] bg-[#f7efe3] text-[#8c6438] dark:border-amber-500/25 dark:bg-amber-500/10 dark:text-amber-300"
+                iconClass="daily-medallion"
                 onClick={() => navigate(ROUTES.quotations)}
               />
               <DashboardMetricCard
@@ -648,6 +564,48 @@ export function DailyWorkPage(): React.JSX.Element {
                   <span className="inline-flex items-center rounded-full bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-emerald-700 dark:text-emerald-300">
                     {t('battleCard.sprintProgress', { completed: todayCompleted, total: todayTotal || (data?.target ?? 15) })}
                   </span>
+
+                  {/* Sleek Minimalist Top 15-Segment Progress Rail */}
+                  {items.length > 0 ? (
+                    <div
+                      className="hidden items-center gap-0.5 sm:flex"
+                      data-testid="daily-slot-rail"
+                      role="tablist"
+                      aria-label={t('daily.list')}
+                    >
+                      {items.map((row, idx) => {
+                        const isActive = row.id === selected;
+                        const isDone = row.status === 'completed';
+                        const companyName = row.customer.company || row.customer.name;
+                        const cInfo = countryInfo(row.customer.country);
+                        const missionLabel = t(`coop.mission.${row.customer.mission ?? 'bespoke'}`);
+                        const slotNum = (page - 1) * (data?.limit ?? 20) + idx + 1;
+                        return (
+                          <button
+                            key={row.id}
+                            type="button"
+                            role="tab"
+                            aria-selected={isActive}
+                            aria-label={`#${slotNum} ${companyName}`}
+                            title={`#${slotNum} ${companyName}${cInfo ? ` (${cInfo.name})` : ''} · ${missionLabel}`}
+                            onClick={() => {
+                              setSelected(row.id);
+                              setActionError('');
+                              setNotice('');
+                            }}
+                            className={cn(
+                              'h-1.5 rounded-full transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                              isActive
+                                ? 'w-5 bg-foreground'
+                                : isDone
+                                  ? 'w-2.5 bg-emerald-500 hover:bg-emerald-600'
+                                  : 'w-2 bg-border hover:bg-foreground/45',
+                            )}
+                          />
+                        );
+                      })}
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5">
@@ -714,11 +672,8 @@ export function DailyWorkPage(): React.JSX.Element {
                 <ErrorState description={detail.error} onRetry={() => void detail.run()} />
               </div>
             ) : detail.loading && !info ? (
-              <div className="deck-stage px-4 py-8 sm:px-6">
-                <div className="py-10">
-                  <InlineLoader />
-                </div>
-                {magneticDock ? <div className="mt-4">{magneticDock}</div> : null}
+              <div className="deck-stage px-4 py-12 sm:px-6">
+                <InlineLoader />
               </div>
             ) : info && draft ? (
               <DailyBattleCard
@@ -733,7 +688,6 @@ export function DailyWorkPage(): React.JSX.Element {
                 nextCompanyName={nextCompanyName}
                 onPrevCard={() => selectCardAt(selectedIndex - 1)}
                 onNextCard={() => selectCardAt(selectedIndex + 1)}
-                dock={magneticDock}
                 today={today}
                 hasUnsavedDraft={Boolean(drafts[key])}
                 busy={busy}

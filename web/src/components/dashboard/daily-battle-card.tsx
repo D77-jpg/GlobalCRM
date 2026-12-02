@@ -273,7 +273,6 @@ export interface DailyBattleCardProps {
   nextCompanyName?: string;
   onPrevCard: () => void;
   onNextCard: () => void;
-  dock?: React.ReactNode;
   today: string;
   hasUnsavedDraft: boolean;
   busy: boolean;
@@ -301,7 +300,6 @@ export function DailyBattleCard({
   nextCompanyName,
   onPrevCard,
   onNextCard,
-  dock,
   today,
   hasUnsavedDraft,
   busy,
@@ -464,9 +462,12 @@ export function DailyBattleCard({
   const quotationsCount = customer.quotations?.length ?? 0;
   const lettersCount = customer.recentLetters?.length ?? 0;
   const backdropTheme = customer.visualBackdrop?.theme ?? 'general';
+  const backdropVariant = customer.visualBackdrop?.variant ?? (((cardNumber - 1) % 3 + 3) % 3);
   const customImageUrl = customer.visualBackdrop?.imageUrl;
   const isCustomPhoto = Boolean(customImageUrl) && !backdropFailed;
-  const backdropSrc = backdropFailed ? '' : customImageUrl || `/assets/deck/${backdropTheme}.jpg`;
+  const backdropSrc = backdropFailed
+    ? ''
+    : customImageUrl || `/assets/deck/${backdropTheme}-${backdropVariant}.jpg`;
 
   const dealStageIdx = resolveDealStageIndex(customer.status || 'pending', quotationsCount, lettersCount);
   const stageLabel = CUSTOMER_STAGE_LABEL[customer.status || 'pending'] ?? '待开发';
@@ -492,9 +493,9 @@ export function DailyBattleCard({
 
   return (
     <div className="daily-luxury-shell min-w-0" data-testid="daily-battle-card-body">
-      {/* Warm Champagne Editorial Stage + Espresso Hero Card + 5-Stage Golden Stepper */}
-      <div className="deck-stage px-3.5 pb-4 pt-5 sm:px-6 sm:pb-5 sm:pt-6" data-testid="daily-3d-deck-stage">
-        {/* Subtle Champagne Silk Wave Flourish along Stage Floor */}
+      {/* Dynamic Multi-Workspace Editorial Stage + Hero Card + 5-Stage Progression Ribbon */}
+      <div className="deck-stage px-3.5 pb-6 pt-5 sm:px-6 sm:pb-7 sm:pt-6" data-testid="daily-3d-deck-stage">
+        {/* Subtle Theme-Matched Silk Wave Flourish along Stage Floor */}
         <svg
           className="pointer-events-none absolute inset-x-0 bottom-0 h-20 w-full opacity-55 dark:opacity-15"
           viewBox="0 0 1200 120"
@@ -504,13 +505,13 @@ export function DailyBattleCard({
           <path
             d="M0,78 C240,122 440,26 700,72 C930,112 1080,44 1200,66"
             fill="none"
-            stroke="#d8b992"
+            stroke="var(--dk-wave-1)"
             strokeWidth="1.5"
           />
           <path
             d="M0,96 C290,46 530,118 820,76 C1000,50 1120,92 1200,82"
             fill="none"
-            stroke="#e4ccb0"
+            stroke="var(--dk-wave-2)"
             strokeWidth="1"
           />
         </svg>
@@ -522,7 +523,7 @@ export function DailyBattleCard({
             disabled={!canStep}
             onClick={onPrevCard}
             aria-label={t('battleCard.prevCard')}
-            className="hidden h-9 w-9 items-center justify-center rounded-full border border-[#dfd2c2] bg-white/85 text-[#4a3a2f] shadow-sm backdrop-blur-md transition-all hover:scale-105 hover:border-[#2a1f1a] hover:bg-[#2a1f1a] hover:text-white disabled:opacity-35 dark:border-border dark:bg-card/85 dark:text-foreground sm:inline-flex"
+            className="hidden h-9 w-9 items-center justify-center rounded-full border border-border/80 bg-white/85 text-foreground shadow-sm backdrop-blur-md transition-all hover:scale-105 hover:border-foreground hover:bg-foreground hover:text-background disabled:opacity-35 dark:border-border dark:bg-card/85 dark:text-foreground sm:inline-flex"
           >
             <ChevronLeft className="h-4 w-4" aria-hidden />
           </button>
@@ -645,37 +646,37 @@ export function DailyBattleCard({
                 </div>
               </div>
 
-              {/* Bottom Glass Telemetry + Illuminated 5-Stage Golden Progression Ribbon */}
+              {/* Bottom Glass Telemetry + Illuminated 5-Stage Theme-Matched Progression Ribbon */}
               <div className="relative z-10 grid gap-3 border-t border-white/12 bg-black/30 px-5 py-3 backdrop-blur-md lg:grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] lg:items-center sm:px-6">
                 {/* Left 3 Commercial Metrics */}
                 <div className="grid grid-cols-3 gap-2">
                   <div className="min-w-0">
                     <p className="flex items-center gap-1 text-[10px] text-stone-300/85">
-                      <Target className="h-3 w-3 shrink-0 text-amber-300/90" aria-hidden />
+                      <Target className="h-3 w-3 shrink-0" style={{ color: 'var(--dk-accent-icon)' }} aria-hidden />
                       <span>当前阶段</span>
                     </p>
                     <p className="mt-0.5 truncate text-xs font-semibold text-white">{stageLabel}</p>
                   </div>
                   <div className="min-w-0">
                     <p className="flex items-center gap-1 text-[10px] text-stone-300/85">
-                      <Calendar className="h-3 w-3 shrink-0 text-amber-300/90" aria-hidden />
+                      <Calendar className="h-3 w-3 shrink-0" style={{ color: 'var(--dk-accent-icon)' }} aria-hidden />
                       <span>计划跟进</span>
                     </p>
                     <p className="mt-0.5 truncate text-xs font-semibold tabular-nums text-white">{plannedLabel}</p>
                   </div>
                   <div className="min-w-0">
                     <p className="flex items-center gap-1 text-[10px] text-stone-300/85">
-                      <BarChart3 className="h-3 w-3 shrink-0 text-amber-300/90" aria-hidden />
+                      <BarChart3 className="h-3 w-3 shrink-0" style={{ color: 'var(--dk-accent-icon)' }} aria-hidden />
                       <span>客户潜力</span>
                     </p>
                     <p className="mt-0.5 truncate text-xs font-semibold text-white">{potentialLabel}</p>
                   </div>
                 </div>
 
-                {/* Right 5-Stage Champagne-Gold Stepper */}
+                {/* Right 5-Stage Dynamic Accent Stepper */}
                 <div className="relative flex items-center justify-between pt-1 lg:pl-4 lg:pt-0" aria-label="商机推进阶段">
                   <div
-                    className="pointer-events-none absolute left-4 right-4 top-[11px] h-px bg-gradient-to-r from-amber-300/45 via-amber-200/40 to-white/20 lg:left-8"
+                    className="pointer-events-none absolute left-4 right-4 top-[11px] h-px bg-gradient-to-r from-white/45 via-white/30 to-white/15 lg:left-8"
                     aria-hidden
                   />
                   {DEAL_STAGES.map((label, idx) => {
@@ -687,10 +688,10 @@ export function DailyBattleCard({
                           className={cn(
                             'flex h-3.5 w-3.5 items-center justify-center rounded-full border transition-all',
                             current
-                              ? 'deck-stage-orb-active border-amber-200 bg-amber-400'
+                              ? 'deck-stage-orb-active'
                               : reached
-                                ? 'border-amber-300/80 bg-amber-400/75'
-                                : 'border-white/35 bg-[#2a201b]',
+                                ? 'deck-stage-orb-reached'
+                                : 'border-white/35 bg-black/45',
                           )}
                         >
                           {current ? <span className="h-1.5 w-1.5 rounded-full bg-white" /> : null}
@@ -698,7 +699,7 @@ export function DailyBattleCard({
                         <span
                           className={cn(
                             'whitespace-nowrap text-[10px] leading-none',
-                            current ? 'font-semibold text-amber-100' : reached ? 'text-stone-200/85' : 'text-stone-400/85',
+                            current ? 'font-semibold text-white' : reached ? 'text-stone-200/85' : 'text-stone-400/85',
                           )}
                         >
                           {label}
@@ -717,14 +718,11 @@ export function DailyBattleCard({
             disabled={!canStep}
             onClick={onNextCard}
             aria-label={t('battleCard.nextCard')}
-            className="hidden h-9 w-9 items-center justify-center rounded-full border border-[#dfd2c2] bg-white/85 text-[#4a3a2f] shadow-sm backdrop-blur-md transition-all hover:scale-105 hover:border-[#2a1f1a] hover:bg-[#2a1f1a] hover:text-white disabled:opacity-35 dark:border-border dark:bg-card/85 dark:text-foreground sm:inline-flex"
+            className="hidden h-9 w-9 items-center justify-center rounded-full border border-border/80 bg-white/85 text-foreground shadow-sm backdrop-blur-md transition-all hover:scale-105 hover:border-foreground hover:bg-foreground hover:text-background disabled:opacity-35 dark:border-border dark:bg-card/85 dark:text-foreground sm:inline-flex"
           >
             <ChevronRight className="h-4 w-4" aria-hidden />
           </button>
         </div>
-
-        {/* Slim Warm-Gold Magnetic Hover Dock */}
-        {dock ? <div className="relative z-10 mt-3.5">{dock}</div> : null}
       </div>
 
       {/* Main 2-Card Floating Action Workbench */}
@@ -948,22 +946,22 @@ export function DailyBattleCard({
 
         {/* RIGHT LUXURY WHITE CARD: Synergy Strip -> Tailored Mission Toolkit -> Milestones -> Closeout */}
         <div className="daily-luxury-card flex min-w-0 flex-col gap-3.5 p-4 sm:p-5" data-testid="daily-detail-body">
-          {/* Compact Warm Auto x Human Synergy Strip */}
+          {/* Compact Theme-Matched Auto x Human Synergy Strip */}
           <div
-            className="grid gap-2.5 rounded-xl border border-[#e9dfd2] bg-[#faf6f0] px-3 py-2.5 text-xs dark:border-border dark:bg-surface/60 sm:grid-cols-2"
+            className="daily-synergy-strip grid gap-2.5 rounded-xl border px-3 py-2.5 text-xs sm:grid-cols-2"
             data-testid="battle-card-coop-banner"
           >
             <div className="flex items-start gap-2 min-w-0">
-              <Bot className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8b6d4b] dark:text-muted-foreground" aria-hidden />
+              <Bot className="daily-synergy-accent mt-0.5 h-3.5 w-3.5 shrink-0 opacity-80" aria-hidden />
               <div className="min-w-0">
-                <p className="text-[10.5px] font-semibold text-[#7c6348] dark:text-muted-foreground">{t('coop.autoLabel')}</p>
+                <p className="daily-synergy-accent text-[10.5px] font-semibold opacity-80">{t('coop.autoLabel')}</p>
                 <p className="mt-0.5 leading-5 text-foreground/90">{customer.coop?.autoSummary || t('daily.autoWaiting')}</p>
               </div>
             </div>
-            <div className="flex items-start gap-2 min-w-0 border-t border-[#e9dfd2] pt-2 dark:border-border sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0">
-              <UserCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[#8b5e34] dark:text-amber-300" aria-hidden />
+            <div className="flex items-start gap-2 min-w-0 border-t border-border/60 pt-2 sm:border-l sm:border-t-0 sm:pl-3 sm:pt-0">
+              <UserCheck className="daily-synergy-accent mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
               <div className="min-w-0">
-                <p className="text-[10.5px] font-semibold text-[#7a4f28] dark:text-amber-300">{t('coop.humanLabel')}</p>
+                <p className="daily-synergy-accent text-[10.5px] font-semibold">{t('coop.humanLabel')}</p>
                 <p className="mt-0.5 font-medium leading-5 text-foreground">{customer.coop?.humanGuidance || info.task.reason}</p>
               </div>
             </div>
@@ -1025,7 +1023,7 @@ export function DailyBattleCard({
               <Button
                 variant="outline"
                 size="sm"
-                className="mb-1.5 h-7 border-[#e2d2be] bg-[#faf5ee] px-2.5 text-xs text-[#6f4e2b] hover:border-[#cfa97c] hover:bg-[#f5ebd9] dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200"
+                className="daily-medallion mb-1.5 h-7 px-2.5 text-xs hover:opacity-90"
                 loading={aiState?.loading}
                 disabled={isCompleted}
                 onClick={() => {
@@ -1033,7 +1031,7 @@ export function DailyBattleCard({
                   void onRunAi();
                 }}
               >
-                {!aiState?.loading ? <Sparkles className="h-3 w-3 text-amber-600 dark:text-amber-300" aria-hidden /> : null}
+                {!aiState?.loading ? <Sparkles className="h-3 w-3" aria-hidden /> : null}
                 {t('daily.ai')}
               </Button>
             </div>
@@ -1325,7 +1323,7 @@ export function DailyBattleCard({
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
                 size="sm"
-                className="h-8 bg-[#261c17] text-xs text-white hover:bg-[#3a2b23] dark:bg-amber-500 dark:text-slate-950 dark:hover:bg-amber-400"
+                className="daily-theme-cta h-8 text-xs dark:bg-foreground dark:text-background"
                 onClick={onOpenFollowUpDialog}
                 data-testid="battle-card-log-touch"
               >
