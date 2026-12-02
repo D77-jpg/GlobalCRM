@@ -682,9 +682,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
 
           <span className="hidden items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 xl:inline-flex">
             <span className={cn('h-1.5 w-1.5 rounded-full', isDesktop ? 'bg-emerald-500' : 'bg-amber-500')} />
-            {isDesktop
-              ? `${viewStatus === 'loading' ? '加载中…' : '已连接 · 持久登录'}`
-              : '网页模式 · 桌面端可内置窗口'}
+            {isDesktop ? (viewStatus === 'loading' ? '连接中…' : '已连接') : '网页版'}
           </span>
         </div>
 
@@ -702,7 +700,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
             )}
           >
             <Languages className="h-3.5 w-3.5" aria-hidden />
-            <span>翻译助手：{autoTranslate ? '开' : '关'}</span>
+            <span>实时翻译：{autoTranslate ? '开' : '关'}</span>
           </button>
 
           {bridge ? (
@@ -758,8 +756,8 @@ export function SocialWorkbenchPage(): React.JSX.Element {
               ) : (
                 <>
                   <Loader2 className="h-5 w-5 animate-spin text-muted-foreground/70" aria-hidden />
-                  <p>正在连接 {currentPlatformMeta.label}（本地独立隔离会话）…</p>
-                  <p className="text-[11px] opacity-80">首次使用请使用手机扫码登录，登录态将自动安全保存在本机</p>
+                  <p>正在打开 {currentPlatformMeta.label}…</p>
+                  <p className="text-[11px] opacity-80">首次使用请用手机扫码登录</p>
                 </>
               )}
             </div>
@@ -952,18 +950,30 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                 </div>
               )}
 
-              {/* WhatsApp Translator v4.0 Controls (Synced Live With Embedded WhatsApp) */}
-              <div className="space-y-2 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.04] p-3" data-testid="social-translator-v4-panel">
+              {/* Unified Live Translation + Quick Opener Card */}
+              <div className="space-y-2.5 rounded-xl border border-emerald-500/25 bg-emerald-500/[0.03] p-3" data-testid="social-translator-v4-panel">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1.5 text-xs font-semibold text-emerald-800 dark:text-emerald-300">
-                    <Languages className="h-3.5 w-3.5" aria-hidden />
-                    <span>翻译助手 v4.0</span>
-                  </span>
-                  <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-semibold text-emerald-800 dark:text-emerald-300">
-                    {activeChat?.chatLang
-                      ? `${LANG_LABEL_MAP[activeChat.chatLang] || activeChat.chatLang}${activeChat.chatLangSource === 'manual' ? '（手动）' : activeChat.chatLangSource === 'detected' ? '（自动识别）' : '（默认）'}`
-                      : '自动识别语言'}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <Languages className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" aria-hidden />
+                    <span className="text-xs font-semibold text-foreground">实时翻译</span>
+                    <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10.5px] font-medium text-emerald-800 dark:text-emerald-300">
+                      {activeChat?.chatLang
+                        ? `${LANG_LABEL_MAP[activeChat.chatLang] || activeChat.chatLang}`
+                        : '自动识别'}
+                    </span>
+                  </div>
+                  {bridge?.scanTranslations ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void bridge.scanTranslations?.(platform);
+                        toast.success('已刷新当前消息译文');
+                      }}
+                      className="rounded-md border border-border bg-card px-2 py-0.5 text-[11px] font-medium text-foreground/85 transition-colors hover:border-emerald-500/50 hover:text-emerald-700 dark:hover:text-emerald-300"
+                    >
+                      重译当前消息
+                    </button>
+                  ) : null}
                 </div>
 
                 <div className="grid grid-cols-2 gap-1.5">
@@ -973,11 +983,11 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                     onChange={(e) => updateTrSettings({ manualLang: e.target.value })}
                     className="h-7 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-foreground"
                   >
-                    <option value="auto">客户语言：自动识别</option>
+                    <option value="auto">语言：自动识别</option>
                     <option value="zh">中文客户（不翻译）</option>
                     {TARGET_LANGS.map((l) => (
                       <option key={l.code} value={l.code}>
-                        手动：{l.label}
+                        {l.label}
                       </option>
                     ))}
                   </select>
@@ -988,8 +998,8 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                     onChange={(e) => updateTrSettings({ scope: e.target.value === 'incoming' ? 'incoming' : 'both' })}
                     className="h-7 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-foreground"
                   >
-                    <option value="both">收发消息都翻译</option>
-                    <option value="incoming">仅翻译客户消息</option>
+                    <option value="both">收发都翻译</option>
+                    <option value="incoming">仅翻客户消息</option>
                   </select>
                 </div>
 
@@ -1001,7 +1011,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                       onChange={(e) => updateTrSettings({ auto: e.target.checked })}
                       className="h-3.5 w-3.5 rounded border-border accent-emerald-600"
                     />
-                    <span>收到外语消息自动识别语言并译成中文</span>
+                    <span>收到外语自动译成中文</span>
                   </label>
                   <label className="flex cursor-pointer items-center gap-1.5">
                     <input
@@ -1010,7 +1020,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                       onChange={(e) => updateTrSettings({ live: e.target.checked })}
                       className="h-3.5 w-3.5 rounded border-border accent-emerald-600"
                     />
-                    <span>在 WhatsApp 输入框打中文，实时出译文预览条</span>
+                    <span>输入框打中文实时显示外语预览</span>
                   </label>
                   <label className="flex cursor-pointer items-center gap-1.5">
                     <input
@@ -1019,86 +1029,11 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                       onChange={(e) => updateTrSettings({ intercept: e.target.checked })}
                       className="h-3.5 w-3.5 rounded border-border accent-emerald-600"
                     />
-                    <span>按回车前自动把中文替换为外语（再按回车发送）</span>
+                    <span>按回车先译成外语，核对后再按回车发送</span>
                   </label>
                 </div>
 
-                <div className="flex items-center justify-between gap-2 pt-0.5">
-                  <span className="text-[10.5px] text-muted-foreground">快捷键 Alt+Enter 立即替换</span>
-                  {bridge?.scanTranslations ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        void bridge.scanTranslations?.(platform);
-                        toast.success('已触发翻译当前可见消息');
-                      }}
-                      className="h-6 border-emerald-500/40 bg-card px-2 text-[11px] text-emerald-800 hover:bg-emerald-500/10 dark:text-emerald-300"
-                    >
-                      立即翻译当前消息
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-
-              {/* Bilingual Outbound Translator + Direct Fill */}
-              <div className="space-y-2 rounded-xl border border-border bg-surface/35 p-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="flex items-center gap-1 text-xs font-semibold text-foreground">
-                    <Languages className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400" aria-hidden />
-                    中文写消息 → 译成外语填入
-                  </span>
-                  <select
-                    aria-label="目标语言"
-                    value={targetLang}
-                    onChange={(e) => setTargetLang(e.target.value as (typeof TARGET_LANGS)[number]['code'])}
-                    className="h-6 rounded border border-border bg-card px-1.5 text-[11px] font-medium text-foreground"
-                  >
-                    {TARGET_LANGS.map((l) => (
-                      <option key={l.code} value={l.code}>{l.label}</option>
-                    ))}
-                  </select>
-                </div>
-
-                <Textarea
-                  rows={2}
-                  value={cnDraft}
-                  onChange={(e) => setCnDraft(e.target.value)}
-                  placeholder="输入中文（如：我们支持 500 个小单试销，5 天可以出定制样）"
-                  className="min-h-14 resize-none bg-card text-xs"
-                />
-
-                <div className="flex items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    loading={translating}
-                    onClick={() => void handleTranslateOutbound()}
-                    className="h-7 flex-1 text-xs"
-                  >
-                    翻译成{TARGET_LANGS.find((l) => l.code === targetLang)?.label}
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={!translatedDraft.trim()}
-                    onClick={() => void handleInjectText(translatedDraft)}
-                    className="h-7 bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700"
-                  >
-                    <Send className="h-3 w-3" aria-hidden />
-                    填入聊天框
-                  </Button>
-                </div>
-
-                {translatedDraft ? (
-                  <div className="rounded-lg border border-emerald-500/30 bg-card p-2 text-xs leading-5 text-foreground">
-                    {translatedDraft}
-                  </div>
-                ) : null}
-
-                {/* 1-Click Preset Opener */}
+                {/* Compact 1-Click Opener */}
                 <div className="border-t border-border/60 pt-2">
                   <div className="mb-1 flex items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-muted-foreground">快捷跟进开场白</span>
@@ -1112,6 +1047,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                       </button>
                       <button
                         type="button"
+                        aria-label="复制开场白"
                         onClick={() => {
                           void navigator.clipboard?.writeText(quickOpener);
                           toast.success('已复制开场白');
@@ -1126,6 +1062,62 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                     {quickOpener}
                   </p>
                 </div>
+
+                {/* Optional Collapsed Manual Translator (for Instagram/LinkedIn or pasted text) */}
+                <details className="border-t border-border/60 pt-2">
+                  <summary className="cursor-pointer select-none text-[11px] font-medium text-muted-foreground hover:text-foreground">
+                    手动翻译备用
+                  </summary>
+                  <div className="mt-2 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-muted-foreground">目标语言</span>
+                      <select
+                        aria-label="目标语言"
+                        value={targetLang}
+                        onChange={(e) => setTargetLang(e.target.value as (typeof TARGET_LANGS)[number]['code'])}
+                        className="h-6 rounded border border-border bg-card px-1.5 text-[11px] font-medium text-foreground"
+                      >
+                        {TARGET_LANGS.map((l) => (
+                          <option key={l.code} value={l.code}>{l.label}</option>
+                        ))}
+                      </select>
+                    </div>
+                    <Textarea
+                      rows={2}
+                      value={cnDraft}
+                      onChange={(e) => setCnDraft(e.target.value)}
+                      placeholder="粘贴或输入需要翻译的文字…"
+                      className="min-h-14 resize-none bg-card text-xs"
+                    />
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        loading={translating}
+                        onClick={() => void handleTranslateOutbound()}
+                        className="h-7 flex-1 text-xs"
+                      >
+                        翻译成{TARGET_LANGS.find((l) => l.code === targetLang)?.label}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={!translatedDraft.trim()}
+                        onClick={() => void handleInjectText(translatedDraft)}
+                        className="h-7 bg-emerald-600 px-2.5 text-xs text-white hover:bg-emerald-700"
+                      >
+                        <Send className="h-3 w-3" aria-hidden />
+                        填入
+                      </Button>
+                    </div>
+                    {translatedDraft ? (
+                      <div className="rounded-lg border border-emerald-500/30 bg-card p-2 text-xs leading-5 text-foreground">
+                        {translatedDraft}
+                      </div>
+                    ) : null}
+                  </div>
+                </details>
               </div>
 
               {/* 1-Click Sync Follow-up back to CRM */}
@@ -1133,7 +1125,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex items-center gap-1 text-xs font-semibold text-foreground">
                     <NotebookPen className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-                    聊完同步跟进记录
+                    记录跟进
                   </span>
                 </div>
 
@@ -1186,7 +1178,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                   rows={2}
                   value={followUpNote}
                   onChange={(e) => setFollowUpNote(e.target.value)}
-                  placeholder="记录沟通要点（例如：客户需要 2000 个报价，要求看环保认证）"
+                  placeholder="记录沟通要点，如意向数量、目标价或打样要求"
                   className="min-h-14 resize-none bg-card text-xs"
                 />
 
@@ -1198,7 +1190,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                     className="h-3.5 w-3.5 rounded border-border accent-foreground"
                   />
                   <PauseCircle className="h-3 w-3 text-rose-500" aria-hidden />
-                  <span>同步暂停该客户的冷开发信（防撞车）</span>
+                  <span>同时暂停该客户的自动开发信</span>
                 </label>
 
                 <Button
@@ -1210,7 +1202,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                   data-testid="social-sync-followup-btn"
                 >
                   <Check className="h-3.5 w-3.5" aria-hidden />
-                  保存到 CRM 跟进记录
+                  保存跟进记录
                 </Button>
 
                 {matched && matched.recentFollowUps.length > 0 ? (
