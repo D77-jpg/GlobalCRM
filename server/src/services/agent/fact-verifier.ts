@@ -250,7 +250,9 @@ const askOnly=(s:string)=>{
  // not a promise that Genesis provides free shipping. Keep real commercial
  // words such as "our free shipping" blocked above.
  if(/\bi\b/i.test(value)&&!/\bso\s+i\s+can\s+(?:suggest|recommend|prepare|share)\b/i.test(value))return false;
- const customerUse=value.normalize('NFKC').replace(/\bshipping\s+(?:protection|packaging)\b/gi,' ');
+ const customerUse=value.normalize('NFKC')
+  .replace(/\bshipping\s+(?:protection|packaging|destination|address|port)\b/gi,' ')
+  .replace(/\b(?:target\s+)?delivery\s+(?:window|date|schedule|timeline|address)\b/gi,' ');
  if(COMMITMENT_WORDS.test(customerUse))return false;
  return /^(?:could|can|would|will|do|does|did|is|are|may|might|shall|should|what|when|where|which|who|how|any|have|has|please|kindly|let me know|would you mind)\b/i.test(value);
 };
