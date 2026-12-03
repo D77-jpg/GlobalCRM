@@ -37,6 +37,7 @@ import {
 } from '../src/services/outreach-automation.service';
 import { computeMailboxWarmupLimit } from '../src/services/mail-account.service';
 import { renderLetter, resendLetter, reviewLetter, sendLetter } from '../src/services/letter.service';
+import env from '../src/config/env';
 import { prepareTrackedHtml, recordOpen, trackingSummary } from '../src/services/mail-tracking.service';
 import { campaignResults, classifyReplySignal } from '../src/services/outreach-results.service';
 import {
@@ -353,27 +354,37 @@ test('Section 3: buyer timezone/DST/workdays, randomized pacing, per-mailbox war
       email: 'nadia@horizon.example.test',
       status: 'replied',
     });
-    const replyRendered = await renderLetter(
-      customer,
-      'Re: Your packaging inquiry',
-      '<p>Hi Nadia, attached is the dieline for your ring box.</p>',
-      undefined,
-      'Alex Fixture',
-      { mailKind: 'inbound_reply' },
-    );
-    const outreachRendered = await renderLetter(
-      customer,
-      'Ring box insert options',
-      '<p>Hi Nadia, we produce rigid boxes with EVA foam trays.</p>',
-      undefined,
-      'Alex Fixture',
-      { mailKind: 'outreach' },
-    );
-    assert.ok(!/unsubscribe|opt out|不再接收/i.test(replyRendered.html));
-    assert.ok(/unsubscribe|opt out|不再接收/i.test(outreachRendered.html));
+    const prevPublicBaseUrl = env.PUBLIC_BASE_URL;
+    const prevTrackingBaseUrl = env.TRACKING_BASE_URL;
+    (env as { PUBLIC_BASE_URL?: string }).PUBLIC_BASE_URL = 'https://crm.example.test';
+    (env as { TRACKING_BASE_URL?: string }).TRACKING_BASE_URL = 'https://crm.example.test';
+    let prepared: ReturnType<typeof prepareTrackedHtml>;
+    try {
+      const replyRendered = await renderLetter(
+        customer,
+        'Re: Your packaging inquiry',
+        '<p>Hi Nadia, attached is the dieline for your ring box.</p>',
+        undefined,
+        'Alex Fixture',
+        { mailKind: 'inbound_reply' },
+      );
+      const outreachRendered = await renderLetter(
+        customer,
+        'Ring box insert options',
+        '<p>Hi Nadia, we produce rigid boxes with EVA foam trays.</p>',
+        undefined,
+        'Alex Fixture',
+        { mailKind: 'outreach' },
+      );
+      assert.ok(!/unsubscribe|opt out|不再接收/i.test(replyRendered.html));
+      assert.ok(/unsubscribe|opt out|不再接收/i.test(outreachRendered.html));
 
-    // Tracking dedup & uncertainty classification
-    const prepared = prepareTrackedHtml('<p>Hello <a href="https://example.test/catalog">Catalog</a></p>');
+      // Tracking dedup & uncertainty classification
+      prepared = prepareTrackedHtml('<p>Hello <a href="https://example.test/catalog">Catalog</a></p>');
+    } finally {
+      (env as { PUBLIC_BASE_URL?: string }).PUBLIC_BASE_URL = prevPublicBaseUrl;
+      (env as { TRACKING_BASE_URL?: string }).TRACKING_BASE_URL = prevTrackingBaseUrl;
+    }
     assert.ok(prepared.tracking?.openTokenHash);
     const openTokenMatch = prepared.deliveryHtml.match(/\/api\/tracking\/o\/([A-Za-z0-9_-]+)/);
     assert.ok(openTokenMatch?.[1]);
