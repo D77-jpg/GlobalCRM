@@ -691,10 +691,10 @@ export function LiveNeuralStage({
   return (
     <section
       aria-label="自动开发实时运行视图"
-      className={`relative overflow-hidden rounded-2xl border transition-colors duration-500 ${
+      className={`relative flex min-h-[calc(100dvh-134px)] flex-col justify-between overflow-hidden border-b transition-colors duration-500 ${
         isDark
-          ? 'border-slate-800/90 bg-[#090d18] text-slate-100 shadow-[0_24px_60px_-24px_rgba(2,6,23,0.9)]'
-          : 'border-[#e6ddd0] bg-gradient-to-b from-[#fffdf9] via-[#fbf7f0] to-[#f7f2e8] text-zinc-900 shadow-[0_14px_40px_-22px_rgba(120,98,68,0.22)]'
+          ? 'border-slate-800/90 bg-[#090d18] text-slate-100'
+          : 'border-[#e6ddd0] bg-gradient-to-b from-[#fffdf9] via-[#fbf7f0] to-[#f7f2e8] text-zinc-900'
       }`}
     >
       {/* Inline Keyframes for GPU-Accelerated Living Animations */}
@@ -1132,7 +1132,7 @@ export function LiveNeuralStage({
       </div>
 
       {/* ==================== 3. ULTRA-DENSE 36-STRAND BRAIDED NEURAL FIBER MATRIX ==================== */}
-      <div className="relative z-10 px-4 py-3">
+      <div className="relative z-10 flex flex-1 flex-col justify-center px-5 py-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
           <div className="flex flex-wrap items-center gap-2">
             <span className={`inline-flex items-center gap-1.5 font-mono text-[10px] font-bold tracking-widest ${isDark ? 'text-cyan-300' : 'text-sky-700'}`}>
@@ -1154,9 +1154,9 @@ export function LiveNeuralStage({
           </span>
         </div>
 
-        {/* Responsive Matrix Stage (Min Width 980px so Fibers Align Pixel-Perfectly) */}
-        <div className="relative overflow-x-auto pb-1">
-          <div className="relative min-w-[980px]" style={{ height: 344 }}>
+        {/* Responsive Full-Width Centered Matrix Stage (Exact 1120fr Lockstep with viewBox 0 0 1120 344!) */}
+        <div className="relative overflow-x-auto py-4">
+          <div className="relative mx-auto w-full min-w-[960px] max-w-[1380px]" style={{ height: 364 }}>
             {/* Ultra-Dense Braided Multi-Color SVG Fiber Canvas (15 routes × 3 braided strands = 45 glowing fibers!) */}
             <svg
               viewBox="0 0 1120 344"
@@ -1283,8 +1283,8 @@ export function LiveNeuralStage({
               })}
             </svg>
 
-            {/* ==================== 5-COLUMN NEURAL NODE GRID ==================== */}
-            <div className="relative z-10 grid h-full grid-cols-[178px_98px_156px_46px_156px_46px_156px_66px_188px] items-start pt-2">
+            {/* ==================== 5-COLUMN NEURAL NODE GRID (Exact 1120fr Proportional Lockstep) ==================== */}
+            <div className="relative z-10 grid h-full grid-cols-[182fr_108fr_156fr_50fr_156fr_50fr_156fr_66fr_196fr] items-start pt-2">
               {/* Column 1: Data & Intelligence Sources */}
               <div className="space-y-3">
                 {renderNodeCard({

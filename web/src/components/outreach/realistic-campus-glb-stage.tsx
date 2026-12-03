@@ -264,6 +264,7 @@ function retargetClipToAvatar(
 
 const CHAR_AXIS_X = new THREE.Vector3(1, 0, 0);
 const CHAR_AXIS_Y = new THREE.Vector3(0, 1, 0);
+const CHAR_AXIS_Z = new THREE.Vector3(0, 0, 1);
 const _tmpRootQ = new THREE.Quaternion();
 const _tmpParentQ = new THREE.Quaternion();
 const _tmpAxis = new THREE.Vector3();
@@ -326,6 +327,22 @@ function lerpAngle(current: number, target: number, alpha: number): number {
   return current + diff * alpha;
 }
 
+function createContactShadowTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
+  grad.addColorStop(0, 'rgba(15, 23, 42, 0.44)');
+  grad.addColorStop(0.55, 'rgba(15, 23, 42, 0.22)');
+  grad.addColorStop(1, 'rgba(15, 23, 42, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 function applySeatedTypingPose(
   bones: KeyBones,
   root: THREE.Object3D,
@@ -339,15 +356,18 @@ function applySeatedTypingPose(
   applyCharacterAxisDelta(bones.rightUpLeg, root, CHAR_AXIS_X, -1.42 * weight);
   applyCharacterAxisDelta(bones.leftLeg, root, CHAR_AXIS_X, 1.4 * weight);
   applyCharacterAxisDelta(bones.rightLeg, root, CHAR_AXIS_X, 1.4 * weight);
-  applyCharacterAxisDelta(bones.spine, root, CHAR_AXIS_X, (0.08 + Math.sin(t * 1.4) * 0.015) * weight);
-  const typeL = Math.sin(t * 9.2) * 0.042;
-  const typeR = Math.sin(t * 9.2 + 1.85) * 0.042;
-  applyCharacterAxisDelta(bones.leftArm, root, CHAR_AXIS_X, (-0.56 + typeL * 0.4) * weight);
-  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, (-0.56 + typeR * 0.4) * weight);
-  applyCharacterAxisDelta(bones.leftForeArm, root, CHAR_AXIS_X, (-0.82 + typeL) * weight);
-  applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, (-0.82 + typeR) * weight);
-  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_X, 0.13 * weight);
-  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_Y, Math.sin(t * 0.65) * 0.15 * weight);
+  applyCharacterAxisDelta(bones.spine, root, CHAR_AXIS_X, (0.09 + Math.sin(t * 1.3) * 0.012) * weight);
+  // Keep arms tucked naturally down at laptop keyboard level (ZERO midair hovering hands!)
+  const typeL = Math.sin(t * 8.4) * 0.018;
+  const typeR = Math.sin(t * 8.4 + 1.8) * 0.018;
+  applyCharacterAxisDelta(bones.leftArm, root, CHAR_AXIS_X, (-0.34 + typeL * 0.35) * weight);
+  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, (-0.34 + typeR * 0.35) * weight);
+  applyCharacterAxisDelta(bones.leftArm, root, CHAR_AXIS_Z, 0.16 * weight);
+  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_Z, -0.16 * weight);
+  applyCharacterAxisDelta(bones.leftForeArm, root, CHAR_AXIS_X, (-0.54 + typeL) * weight);
+  applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, (-0.54 + typeR) * weight);
+  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_X, 0.16 * weight);
+  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_Y, Math.sin(t * 0.55) * 0.12 * weight);
 }
 
 function applyCarryDossierPose(
@@ -357,13 +377,13 @@ function applyCarryDossierPose(
   reachForward: number
 ) {
   if (weight <= 0.01) return;
-  // Natural arm cradle holding the client folder firmly in the right hand (ZERO floating!)
-  const armPitch = THREE.MathUtils.lerp(-0.42, -0.92, reachForward);
-  const forePitch = THREE.MathUtils.lerp(-1.12, -0.42, reachForward);
+  const armPitch = THREE.MathUtils.lerp(-0.28, -0.68, reachForward);
+  const forePitch = THREE.MathUtils.lerp(-0.88, -0.35, reachForward);
   applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, armPitch * weight);
+  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_Z, -0.14 * weight);
   applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, forePitch * weight);
   if (reachForward > 0.05) {
-    applyCharacterAxisDelta(bones.spine, root, CHAR_AXIS_X, 0.12 * reachForward * weight);
+    applyCharacterAxisDelta(bones.spine, root, CHAR_AXIS_X, 0.09 * reachForward * weight);
   }
 }
 
@@ -371,16 +391,20 @@ function applySofaRelaxPose(bones: KeyBones, root: THREE.Object3D, elapsed: numb
   if (weight <= 0.01) return;
   applyCharacterAxisDelta(bones.leftUpLeg, root, CHAR_AXIS_X, -1.34 * weight);
   applyCharacterAxisDelta(bones.rightUpLeg, root, CHAR_AXIS_X, -1.34 * weight);
-  applyCharacterAxisDelta(bones.leftLeg, root, CHAR_AXIS_X, 1.18 * weight);
-  applyCharacterAxisDelta(bones.rightLeg, root, CHAR_AXIS_X, 1.18 * weight);
+  applyCharacterAxisDelta(bones.leftLeg, root, CHAR_AXIS_X, 1.2 * weight);
+  applyCharacterAxisDelta(bones.rightLeg, root, CHAR_AXIS_X, 1.2 * weight);
   applyCharacterAxisDelta(bones.spine, root, CHAR_AXIS_X, -0.14 * weight);
-  const sipCycle = Math.max(0, Math.sin(elapsed * 0.85 - 0.5));
-  const sipLift = sipCycle * sipCycle * 0.36;
-  applyCharacterAxisDelta(bones.leftArm, root, CHAR_AXIS_X, -0.22 * weight);
-  applyCharacterAxisDelta(bones.leftForeArm, root, CHAR_AXIS_X, -0.48 * weight);
-  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, (-0.46 - sipLift * 0.42) * weight);
-  applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, (-0.96 - sipLift * 0.68) * weight);
-  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_Y, Math.sin(elapsed * 0.45) * 0.16 * weight);
+  // Tuck left arm comfortably down onto lap/armrest (fixes stiff outstretched arm!)
+  applyCharacterAxisDelta(bones.leftArm, root, CHAR_AXIS_Z, 0.42 * weight);
+  applyCharacterAxisDelta(bones.leftArm, root, CHAR_AXIS_X, -0.12 * weight);
+  applyCharacterAxisDelta(bones.leftForeArm, root, CHAR_AXIS_X, -0.58 * weight);
+  // Right arm holds warm coffee mug gently near lap/chest with subtle sipping motion
+  const sipCycle = Math.max(0, Math.sin(elapsed * 0.78 - 0.5));
+  const sipLift = sipCycle * sipCycle * 0.3;
+  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_Z, -0.26 * weight);
+  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, (-0.34 - sipLift * 0.38) * weight);
+  applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, (-0.82 - sipLift * 0.55) * weight);
+  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_Y, Math.sin(elapsed * 0.42) * 0.14 * weight);
 }
 
 function applyCoffeeSipStandingPose(bones: KeyBones, root: THREE.Object3D, elapsed: number, weight: number) {
@@ -1144,24 +1168,38 @@ export default function RealisticCampusGlbStage({
     // Warm Ceramic Coffee Mug prop carried during Coffee Cart & Lounge Sofa break!
     const mugGroup = new THREE.Group();
     const mugBody = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.044, 0.038, 0.1, 16),
+      new THREE.CylinderGeometry(0.056, 0.048, 0.125, 16),
       new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25, metalness: 0.05 })
     );
+    const mugBand = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.057, 0.054, 0.036, 16),
+      new THREE.MeshStandardMaterial({ color: 0xb45309, roughness: 0.38 })
+    );
     const mugCoffee = new THREE.Mesh(
-      new THREE.CircleGeometry(0.038, 14),
+      new THREE.CircleGeometry(0.048, 14),
       new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.18 })
     );
     mugCoffee.rotation.x = -Math.PI / 2;
-    mugCoffee.position.y = 0.046;
+    mugCoffee.position.y = 0.058;
     const mugHandle = new THREE.Mesh(
-      new THREE.TorusGeometry(0.028, 0.008, 8, 14, Math.PI),
+      new THREE.TorusGeometry(0.035, 0.01, 8, 14, Math.PI),
       new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 })
     );
     mugHandle.rotation.z = -Math.PI / 2;
-    mugHandle.position.set(0.042, 0.0, 0);
-    mugGroup.add(mugBody, mugCoffee, mugHandle);
+    mugHandle.position.set(0.052, 0.0, 0);
+    mugGroup.add(mugBody, mugBand, mugCoffee, mugHandle);
     mugGroup.visible = false;
     scene.add(mugGroup);
+
+    // Real soft ambient-occlusion ground contact shadow texture (eliminates floating-feet feel!)
+    const contactShadowTex = createContactShadowTexture();
+    const contactShadowGeo = new THREE.PlaneGeometry(0.82, 0.62);
+    const contactShadowMat = new THREE.MeshBasicMaterial({
+      map: contactShadowTex,
+      transparent: true,
+      depthWrite: false,
+      opacity: 0.9,
+    });
 
     // Dispatch pulse flying from Desk ④ up into the live Wall Command Screen on step 3->4 completion
     const dispatchBeam = new THREE.Mesh(
@@ -1238,6 +1276,7 @@ export default function RealisticCampusGlbStage({
       meta: StationMeta;
       spec: AvatarSpec;
       root: THREE.Object3D;
+      shadowDecal: THREE.Mesh;
       bones: KeyBones;
       mixer: THREE.AnimationMixer;
       actions: Record<string, THREE.AnimationAction>;
@@ -1467,9 +1506,9 @@ export default function RealisticCampusGlbStage({
           const spec = AVATAR_SPECS[idx];
           const root = avatarGltfs[idx].scene;
           root.scale.setScalar(spec.scale);
-          // Exact calibrated seated position inside chair behind desk + generous side walkway clearance!
-          const seatPos = new THREE.Vector3(st.deskX, spec.seatY, st.deskZ - 0.78);
-          const aisleExitPos = new THREE.Vector3(st.deskX + 1.42, 0, st.deskZ - 0.15);
+          // Seat closer to desk so knees tuck under and hands rest naturally on keyboard; wide clearance walkway!
+          const seatPos = new THREE.Vector3(st.deskX, spec.seatY, st.deskZ - 0.65);
+          const aisleExitPos = new THREE.Vector3(st.deskX + 1.48, 0, st.deskZ - 0.15);
           const standFrontPos = new THREE.Vector3(st.deskX, 0, -0.68);
           const homeRotY = idx === 3 ? -0.18 : 0.0;
 
@@ -1536,11 +1575,16 @@ export default function RealisticCampusGlbStage({
             root.rotation.y = Math.PI - 0.28; // Natural relaxed 3/4 angle facing coffee table & colleagues!
           }
 
+          const shadowDecal = new THREE.Mesh(contactShadowGeo, contactShadowMat);
+          shadowDecal.rotation.x = -Math.PI / 2;
+          shadowDecal.position.set(root.position.x, 0.006, root.position.z);
+          teamGroup.add(shadowDecal);
           teamGroup.add(root);
           workers.push({
             meta: st,
             spec,
             root,
+            shadowDecal,
             bones,
             mixer,
             actions,
@@ -1665,11 +1709,12 @@ export default function RealisticCampusGlbStage({
         });
 
         const standBesideChair = new THREE.Vector3(sender.aisleExitPos.x, 0, sender.seatPos.z + 0.05);
-        const meetPt = new THREE.Vector3(receiver.meta.deskX - 0.15, 0, -0.78);
+        // Stop cleanly 56cm clear in front of target desk (desk front edge is -1.52 -> stop at -0.96, ZERO clipping!)
+        const meetPt = new THREE.Vector3(receiver.meta.deskX + 0.35, 0, -0.96);
         const outPath = [
           standBesideChair,
-          new THREE.Vector3(sender.aisleExitPos.x, 0, -0.35),
-          new THREE.Vector3((sender.aisleExitPos.x + meetPt.x) * 0.5, 0, -0.18),
+          new THREE.Vector3(sender.aisleExitPos.x, 0, -0.32),
+          new THREE.Vector3((sender.aisleExitPos.x + meetPt.x) * 0.5, 0, -0.22),
           meetPt,
         ];
         const backPath = [...outPath].reverse();
@@ -1758,7 +1803,8 @@ export default function RealisticCampusGlbStage({
             dossierHolder = sender;
           } else {
             dossierPlacedOnDesk = true;
-            deskDropPos = new THREE.Vector3(receiver.meta.deskX + 0.14, 0.806, receiver.meta.deskZ + 0.16);
+            // Place cleanly on the open front-right corner of the desk, completely clear of the laptop!
+            deskDropPos = new THREE.Vector3(receiver.meta.deskX + 0.48, 0.806, receiver.meta.deskZ + 0.24);
           }
 
           if (choreo.stageIdx === 2 && placeProgress > 0.48 && choreo.dispatchFlash <= 0) {
@@ -1953,9 +1999,14 @@ export default function RealisticCampusGlbStage({
           if (w.sofaBlend > 0.35 || w.coffeeBlend > 0.35) {
             mugHeldBy = w;
           }
+
+          // Update real ground contact shadow directly beneath each specialist's feet!
+          const isGroundedStanding = w.sitBlend < 0.5 && w.sofaBlend < 0.5;
+          w.shadowDecal.visible = isGroundedStanding;
+          w.shadowDecal.position.set(w.root.position.x, 0.006, w.root.position.z);
         });
 
-        // --- D. HAND-LOCKED DOSSIER FOLDER (ZERO FLOATING IN MIDAIR!) ---
+        // --- D. HAND-LOCKED DOSSIER FOLDER (Clean upright palm carry, ZERO clipping/floating!) ---
         if (dossierHolder) {
           const h = dossierHolder as WorkerAgent;
           h.root.updateMatrixWorld(true);
@@ -1963,14 +2014,10 @@ export default function RealisticCampusGlbStage({
           dossierBodyMat.emissive.setHex(script.color);
           if (h.bones.rightHand) {
             const handPos = new THREE.Vector3();
-            const handQuat = new THREE.Quaternion();
             h.bones.rightHand.getWorldPosition(handPos);
-            h.bones.rightHand.getWorldQuaternion(handQuat);
             dossierGroup.visible = true;
-            // Anchor folder flush against the specialist's palm & fingers!
-            const palmOffset = new THREE.Vector3(0.02, -0.04, 0.08).applyQuaternion(handQuat);
-            dossierGroup.position.copy(handPos).add(palmOffset);
-            dossierGroup.quaternion.copy(handQuat);
+            dossierGroup.position.set(handPos.x, Math.max(0.82, handPos.y - 0.03), handPos.z);
+            dossierGroup.rotation.set(0.18, h.root.rotation.y, 0.06);
           }
         } else if (dossierPlacedOnDesk && deskDropPos) {
           dossierBodyMat.color.setHex(script.color);
@@ -2051,6 +2098,9 @@ export default function RealisticCampusGlbStage({
       if (activeOfficeGroup) disposeObject(activeOfficeGroup);
       wallSignTex.dispose();
       screenTex.dispose();
+      contactShadowTex.dispose();
+      contactShadowGeo.dispose();
+      contactShadowMat.dispose();
       hdriCache.forEach(({ env, bg }) => {
         env.dispose();
         bg.dispose();
