@@ -407,6 +407,7 @@ export function MailPage(): React.JSX.Element {
     {/* Ultra-Compact 46px Single-Row Mail Toolbar (replaces 3 stacked headers to maximize reading area) */}
     <div className="panel flex min-h-[46px] flex-wrap items-center justify-between gap-2 px-3 py-1.5" aria-label="邮件中心工具栏">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <h1 className="shrink-0 pr-1 text-sm font-semibold tracking-tight text-foreground">邮件中心</h1>
         <MailFolders active={folder} total={total} onNavigate={() => { setPage(1); setCopilotOpen(false); }} />
       </div>
       <div className="flex flex-wrap items-center gap-1.5">
