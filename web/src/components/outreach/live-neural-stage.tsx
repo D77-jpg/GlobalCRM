@@ -2,6 +2,7 @@ import * as React from 'react';
 import {
   Activity,
   Bot,
+  Building2,
   CheckCircle2,
   Globe2,
   Loader2,
@@ -21,6 +22,7 @@ import {
 } from 'lucide-react';
 import type { OutreachLiveTelemetry } from '@/types/models';
 
+const RealisticCampusGlbStage = React.lazy(() => import('./realistic-campus-glb-stage'));
 const TradeCampus3DStage = React.lazy(() => import('./trade-campus-3d-stage'));
 
 export interface LiveNeuralStageProps {
@@ -57,7 +59,7 @@ type NodeId =
   | 'crm';
 
 type AccentKey = 'cyan' | 'indigo' | 'violet' | 'amber' | 'emerald' | 'rose';
-type StageTheme = 'light' | 'dark' | 'campus3d';
+type StageTheme = 'light' | 'dark' | 'campus3d' | 'earth3d';
 
 interface FiberRoute {
   id: string;
@@ -254,7 +256,7 @@ export function LiveNeuralStage({
   const [skin, setSkin] = React.useState<StageTheme>(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_SKIN_KEY);
-      if (saved === 'dark' || saved === 'campus3d') return saved;
+      if (saved === 'dark' || saved === 'campus3d' || saved === 'earth3d') return saved;
       if (saved === 'gta') return 'campus3d';
       return 'light';
     } catch {
@@ -274,11 +276,12 @@ export function LiveNeuralStage({
   };
 
   const isDark = skin === 'dark';
+  const isDarkChrome = skin === 'dark' || skin === 'campus3d' || skin === 'earth3d';
 
   const viewSwitcher = (
     <div
       className={`inline-flex items-center rounded-lg border p-0.5 text-[11px] font-medium ${
-        skin === 'dark'
+        isDarkChrome
           ? 'border-white/15 bg-white/5 text-slate-300'
           : 'border-stone-200 bg-stone-100/85 text-zinc-600'
       }`}
@@ -292,7 +295,7 @@ export function LiveNeuralStage({
         className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition-all ${
           skin === 'light'
             ? 'bg-white text-zinc-900 shadow-xs'
-            : skin === 'dark'
+            : isDarkChrome
               ? 'hover:text-white'
               : 'hover:text-zinc-900'
         }`}
@@ -307,7 +310,9 @@ export function LiveNeuralStage({
         className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition-all ${
           skin === 'dark'
             ? 'bg-slate-800 text-sky-200 shadow-xs'
-            : 'hover:text-zinc-900'
+            : isDarkChrome
+              ? 'hover:text-white'
+              : 'hover:text-zinc-900'
         }`}
       >
         <Moon className="h-3 w-3" />
@@ -316,11 +321,26 @@ export function LiveNeuralStage({
       <button
         type="button"
         onClick={() => selectSkin('campus3d')}
-        title="全球 3D 卫星地球 · 买方昼夜与外贸航线沙盘"
+        title="3D 写实园区 · Blender GLB 建筑精模与实拍 HDRI"
         className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition-all ${
           skin === 'campus3d'
             ? 'bg-sky-600 text-white shadow-xs'
-            : skin === 'dark'
+            : isDarkChrome
+              ? 'text-sky-200 hover:bg-white/10'
+              : 'text-zinc-800 hover:bg-white/80'
+        }`}
+      >
+        <Building2 className="h-3 w-3" />
+        <span>3D 园区</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => selectSkin('earth3d')}
+        title="全球 3D 卫星地球 · 买方昼夜与外贸航线沙盘"
+        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition-all ${
+          skin === 'earth3d'
+            ? 'bg-sky-600 text-white shadow-xs'
+            : isDarkChrome
               ? 'text-sky-200 hover:bg-white/10'
               : 'text-zinc-800 hover:bg-white/80'
         }`}
@@ -332,6 +352,39 @@ export function LiveNeuralStage({
   );
 
   if (skin === 'campus3d') {
+    return (
+      <React.Suspense
+        fallback={
+          <div className="flex h-[540px] items-center justify-center gap-2 rounded-2xl border border-slate-800 bg-[#040814] text-sm text-slate-300">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            正在初始化 3D 写实园区精模…
+          </div>
+        }
+      >
+        <RealisticCampusGlbStage
+          telemetry={telemetry}
+          loading={loading}
+          pulling={pulling}
+          togglingAutoPull={togglingAutoPull}
+          mailboxEmail={mailboxEmail}
+          mailboxReady={mailboxReady}
+          mailboxWarmupText={mailboxWarmupText}
+          actionNeededCount={actionNeededCount}
+          eligibleCount={eligibleCount}
+          viewSwitcher={viewSwitcher}
+          onPullProspects={onPullProspects}
+          onToggleAutoPull={onToggleAutoPull}
+          onForceResumePaused={onForceResumePaused}
+          onToggleRunning={onToggleRunning}
+          onOpenSettings={onOpenSettings}
+          onSelectQueueFilter={onSelectQueueFilter}
+          onRefresh={onRefresh}
+        />
+      </React.Suspense>
+    );
+  }
+
+  if (skin === 'earth3d') {
     return (
       <React.Suspense
         fallback={
