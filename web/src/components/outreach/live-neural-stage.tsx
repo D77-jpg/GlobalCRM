@@ -3,6 +3,7 @@ import {
   Activity,
   Bot,
   CheckCircle2,
+  Gamepad2,
   MailCheck,
   Moon,
   Pause,
@@ -18,6 +19,7 @@ import {
   Zap,
 } from 'lucide-react';
 import type { OutreachLiveTelemetry } from '@/types/models';
+import { GtaTradeCityStage } from './gta-trade-city-stage';
 
 export interface LiveNeuralStageProps {
   telemetry: OutreachLiveTelemetry | null;
@@ -53,7 +55,7 @@ type NodeId =
   | 'crm';
 
 type AccentKey = 'cyan' | 'indigo' | 'violet' | 'amber' | 'emerald' | 'rose';
-type StageTheme = 'light' | 'dark';
+type StageTheme = 'light' | 'dark' | 'gta';
 
 interface FiberRoute {
   id: string;
@@ -250,7 +252,8 @@ export function LiveNeuralStage({
   const [skin, setSkin] = React.useState<StageTheme>(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_SKIN_KEY);
-      return saved === 'dark' ? 'dark' : 'light';
+      if (saved === 'dark' || saved === 'gta') return saved;
+      return 'light';
     } catch {
       return 'light';
     }
@@ -258,8 +261,7 @@ export function LiveNeuralStage({
   const [selectedNode, setSelectedNode] = React.useState<NodeId>('scout');
   const [hoveredNode, setHoveredNode] = React.useState<NodeId | null>(null);
 
-  const toggleSkin = () => {
-    const next: StageTheme = skin === 'light' ? 'dark' : 'light';
+  const selectSkin = (next: StageTheme) => {
     setSkin(next);
     try {
       window.localStorage.setItem(STORAGE_SKIN_KEY, next);
@@ -269,6 +271,86 @@ export function LiveNeuralStage({
   };
 
   const isDark = skin === 'dark';
+
+  const skinSwitcher = (
+    <div
+      className={`inline-flex items-center rounded-lg border p-0.5 text-[11px] font-medium ${
+        skin === 'light'
+          ? 'border-stone-200 bg-stone-100/80 text-zinc-600'
+          : 'border-white/15 bg-white/5 text-slate-300'
+      }`}
+      role="group"
+      aria-label="切换舞台视觉模式"
+    >
+      <button
+        type="button"
+        onClick={() => selectSkin('light')}
+        title="暖白瓷釉 · 光缆玻璃"
+        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition-all ${
+          skin === 'light'
+            ? 'bg-white text-zinc-900 shadow-xs'
+            : 'hover:text-white'
+        }`}
+      >
+        <Sun className="h-3 w-3" />
+        <span className="hidden xl:inline">暖白</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => selectSkin('dark')}
+        title="深曜暗夜 · 神经指挥舱"
+        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition-all ${
+          skin === 'dark'
+            ? 'bg-slate-800 text-cyan-200 shadow-xs'
+            : skin === 'light'
+              ? 'hover:text-zinc-900'
+              : 'hover:text-white'
+        }`}
+      >
+        <Moon className="h-3 w-3" />
+        <span className="hidden xl:inline">暗夜</span>
+      </button>
+      <button
+        type="button"
+        onClick={() => selectSkin('gta')}
+        title="GTA 外贸城 · 沉浸式实景剧场"
+        className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition-all ${
+          skin === 'gta'
+            ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-zinc-950 shadow-xs'
+            : skin === 'light'
+              ? 'text-amber-800 hover:bg-amber-100/70'
+              : 'text-amber-300 hover:bg-amber-500/20'
+        }`}
+      >
+        <Gamepad2 className="h-3 w-3" />
+        <span>GTA城</span>
+      </button>
+    </div>
+  );
+
+  if (skin === 'gta') {
+    return (
+      <GtaTradeCityStage
+        telemetry={telemetry}
+        loading={loading}
+        pulling={pulling}
+        togglingAutoPull={togglingAutoPull}
+        mailboxEmail={mailboxEmail}
+        mailboxReady={mailboxReady}
+        mailboxWarmupText={mailboxWarmupText}
+        actionNeededCount={actionNeededCount}
+        eligibleCount={eligibleCount}
+        skinSwitcher={skinSwitcher}
+        onPullProspects={onPullProspects}
+        onToggleAutoPull={onToggleAutoPull}
+        onForceResumePaused={onForceResumePaused}
+        onToggleRunning={onToggleRunning}
+        onOpenSettings={onOpenSettings}
+        onSelectQueueFilter={onSelectQueueFilter}
+        onRefresh={onRefresh}
+      />
+    );
+  }
   const enabled = telemetry?.config.enabled ?? false;
   const autoPull = telemetry?.config.autoPullFromProspects ?? true;
   const minScore = telemetry?.config.autoPullMinScore ?? 60;
@@ -772,20 +854,8 @@ export function LiveNeuralStage({
             发送设置
           </button>
 
-          {/* Skin Toggle: Porcelain Prism vs Obsidian Neon */}
-          <button
-            type="button"
-            onClick={toggleSkin}
-            title={isDark ? '切换为暖白瓷釉皮肤（融入系统）' : '切换为深曜暗夜指挥舱皮肤'}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2 py-1.5 text-[11px] font-medium transition-all ${
-              isDark
-                ? 'border-amber-400/35 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                : 'border-stone-200 bg-white text-zinc-600 hover:border-stone-400 hover:text-zinc-900'
-            }`}
-          >
-            {isDark ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
-            <span className="hidden md:inline">{isDark ? '暖白瓷釉' : '暗夜舱'}</span>
-          </button>
+          {/* 3-Skin Segmented Switcher: Porcelain Prism | Obsidian Neon | GTA Trade City */}
+          {skinSwitcher}
 
           {/* Refresh */}
           <button
