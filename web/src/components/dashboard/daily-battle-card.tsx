@@ -464,6 +464,7 @@ export function DailyBattleCard({
 }: DailyBattleCardProps): React.JSX.Element {
   const { t } = useI18n();
   const [rightTab, setRightTab] = React.useState<'toolkit' | 'intel' | 'draft'>('toolkit');
+  const [activeTool, setActiveTool] = React.useState<SalesWorkCoopMission>(info.customer.mission ?? 'bespoke');
   const [scriptCh, setScriptCh] = React.useState<'wa' | 'li' | 'phone'>('wa');
   const [scriptRole, setScriptRole] = React.useState<ScriptRole>('buyer');
   const [scriptLang, setScriptLang] = React.useState<ScriptLang>('en');
@@ -481,6 +482,7 @@ export function DailyBattleCard({
 
   React.useEffect(() => {
     setRightTab('toolkit');
+    setActiveTool(info.customer.mission ?? 'bespoke');
     setScriptCh('wa');
     setScriptRole('buyer');
     setScriptLang('en');
@@ -491,11 +493,12 @@ export function DailyBattleCard({
     setEnrichEmail('');
     setEnrichSocial('');
     setLocalFocusTags(info.customer.focusTags ?? []);
-  }, [info.task.id, info.customer.email, info.customer.isGenericEmail, info.customer.focusTags]);
+  }, [info.task.id, info.customer.mission, info.customer.email, info.customer.isGenericEmail, info.customer.focusTags]);
 
   const customer = info.customer;
   const mission: SalesWorkCoopMission = customer.mission ?? 'bespoke';
   const mStyle = MISSION_STYLE[mission];
+  const activeToolStyle = MISSION_STYLE[activeTool];
   const activeAnalysis: SalesWorkAnalysisSnapshot | null = aiState?.result ?? customer.latestAnalysis ?? null;
   const websiteHref = safeExternalUrl(customer.website);
   const linkedinHref = safeExternalUrl(customer.linkedin);
@@ -1315,10 +1318,61 @@ export function DailyBattleCard({
             <div className="pt-3 space-y-2.5" data-testid="battle-card-mission-toolkit">
               {rightTab === 'toolkit' ? (
                 <>
-                {mission === 'cross_channel' ? (
-                  <div className={cn('rounded-lg border p-3', mStyle.box)}>
+                {/* Switchable Tool Selector — defaults to recommended mission, all 4 tools always accessible */}
+                <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="跟进工具切换">
+                  {(
+                    [
+                      ['closing', '商机推进'],
+                      ['cross_channel', '社媒话术'],
+                      ['gatekeeper', '补充联系人'],
+                      ['bespoke', '重点策略'],
+                    ] as const
+                  ).map(([toolKey, label]) => {
+                    const selected = activeTool === toolKey;
+                    const recommended = mission === toolKey;
+                    return (
+                      <button
+                        key={toolKey}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        onClick={() => setActiveTool(toolKey)}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11.5px] font-medium transition-colors',
+                          selected
+                            ? 'border-foreground bg-foreground text-background shadow-xs'
+                            : 'border-border/80 bg-surface/65 text-muted-foreground hover:border-foreground/35 hover:bg-card hover:text-foreground',
+                        )}
+                      >
+                        {recommended ? (
+                          <span
+                            className={cn(
+                              'h-1.5 w-1.5 rounded-full',
+                              selected ? 'bg-emerald-400' : 'bg-emerald-500',
+                            )}
+                            aria-hidden
+                          />
+                        ) : null}
+                        <span>{label}</span>
+                        {recommended ? (
+                          <span
+                            className={cn(
+                              'text-[10px] font-normal',
+                              selected ? 'text-background/75' : 'text-emerald-700 dark:text-emerald-400',
+                            )}
+                          >
+                            推荐
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {activeTool === 'cross_channel' ? (
+                  <div className={cn('rounded-lg border p-3', activeToolStyle.box)}>
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                      <p className={cn('text-xs font-semibold', mStyle.accent)}>{t('coop.crossTitle')}</p>
+                      <p className={cn('text-xs font-semibold', activeToolStyle.accent)}>{t('coop.crossTitle')}</p>
                       <div className="flex flex-wrap items-center gap-1.5">
                         <a
                           href={linkedInSearchHref}
@@ -1464,11 +1518,11 @@ export function DailyBattleCard({
                       </div>
                     ) : null}
                   </div>
-                ) : mission === 'gatekeeper' ? (
-                  <form onSubmit={(e) => void handleSaveDecisionMaker(e)} className={cn('rounded-lg border p-3', mStyle.box)}>
+                ) : activeTool === 'gatekeeper' ? (
+                  <form onSubmit={(e) => void handleSaveDecisionMaker(e)} className={cn('rounded-lg border p-3', activeToolStyle.box)}>
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
                       <div className="flex flex-wrap items-center gap-2">
-                        <p className={cn('text-xs font-semibold', mStyle.accent)}>{t('coop.gateTitle')}</p>
+                        <p className={cn('text-xs font-semibold', activeToolStyle.accent)}>{t('coop.gateTitle')}</p>
                         <div className="inline-flex rounded-md border border-border bg-card p-0.5 text-[10.5px]">
                           <button
                             type="button"
@@ -1558,11 +1612,11 @@ export function DailyBattleCard({
                       </Button>
                     </div>
                   </form>
-                ) : mission === 'closing' ? (
-                  <div className={cn('rounded-lg border p-3', mStyle.box)}>
-                    <p className={cn('mb-1 text-xs font-semibold', mStyle.accent)}>{t('coop.closeTitle')}</p>
+                ) : activeTool === 'closing' ? (
+                  <div className={cn('rounded-lg border p-3', activeToolStyle.box)}>
+                    <p className={cn('mb-1 text-xs font-semibold', activeToolStyle.accent)}>{t('coop.closeTitle')}</p>
                     <p className="mb-2.5 text-xs leading-5 text-muted-foreground">
-                      {customer.coop?.humanGuidance}
+                      {customer.coop?.humanGuidance || '直接推进报价确认、打样、交期或商务条款沟通。'}
                     </p>
                     <div className="flex flex-wrap gap-2">
                       <Button asChild size="sm" className="h-8 text-xs">
@@ -1592,9 +1646,9 @@ export function DailyBattleCard({
                     </div>
                   </div>
                 ) : (
-                  <div className={cn('rounded-lg border p-3', mStyle.box)}>
+                  <div className={cn('rounded-lg border p-3', activeToolStyle.box)}>
                     <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                      <p className={cn('text-xs font-semibold', mStyle.accent)}>{t('coop.bespokeTitle')}</p>
+                      <p className={cn('text-xs font-semibold', activeToolStyle.accent)}>{t('coop.bespokeTitle')}</p>
                       <a
                         href={linkedInSearchHref}
                         target="_blank"
@@ -1664,13 +1718,13 @@ export function DailyBattleCard({
                           aria-pressed={selected}
                           onClick={() => void handleToggleFocusTag(tag)}
                           className={cn(
-                            'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50',
+                            'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50',
                             selected
                               ? 'border-foreground bg-foreground text-background'
-                              : 'border-border bg-card text-foreground/80 hover:border-foreground/45 hover:text-foreground',
+                              : 'border-border/85 bg-card text-foreground/80 hover:border-foreground/45 hover:bg-surface/80 hover:text-foreground',
                           )}
                         >
-                          <span>{selected ? '✓' : '+'}</span>
+                          {selected ? <Check className="h-3 w-3 shrink-0" aria-hidden /> : null}
                           <span>{tag}</span>
                         </button>
                       );
@@ -1844,13 +1898,23 @@ export function DailyBattleCard({
                       })
                     }
                     className={cn(
-                      'inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50',
+                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors disabled:opacity-50',
                       checked
                         ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
-                        : 'border-border bg-card text-muted-foreground hover:text-foreground',
+                        : 'border-border/85 bg-card text-muted-foreground hover:border-foreground/35 hover:text-foreground',
                     )}
                   >
-                    <span>{checked ? '✓' : '+'}</span>
+                    <span
+                      className={cn(
+                        'inline-flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border transition-colors',
+                        checked
+                          ? 'border-emerald-600 bg-emerald-600 text-white'
+                          : 'border-muted-foreground/40 bg-transparent',
+                      )}
+                      aria-hidden
+                    >
+                      {checked ? <Check className="h-2.5 w-2.5 stroke-[3]" /> : null}
+                    </span>
                     <span>{t(`coop.ms.${check}`)}</span>
                   </button>
                 );
@@ -1871,7 +1935,7 @@ export function DailyBattleCard({
                     type="button"
                     disabled={busy}
                     onClick={() => quickDefer(addDays(today, 1), t('battleCard.deferTomorrow'))}
-                    className="rounded border border-dashed border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-foreground hover:bg-card hover:text-foreground disabled:opacity-50"
+                    className="rounded-md border border-border/80 bg-surface/75 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-foreground/40 hover:bg-card hover:text-foreground disabled:opacity-50"
                   >
                     {t('battleCard.deferTomorrow')}
                   </button>
@@ -1879,7 +1943,7 @@ export function DailyBattleCard({
                     type="button"
                     disabled={busy}
                     onClick={() => quickDefer(addDays(today, 3), t('battleCard.defer3d'))}
-                    className="rounded border border-dashed border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-foreground hover:bg-card hover:text-foreground disabled:opacity-50"
+                    className="rounded-md border border-border/80 bg-surface/75 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-foreground/40 hover:bg-card hover:text-foreground disabled:opacity-50"
                   >
                     {t('battleCard.defer3d')}
                   </button>
@@ -1887,7 +1951,7 @@ export function DailyBattleCard({
                     type="button"
                     disabled={busy}
                     onClick={() => quickDefer(nextMonday(today), t('battleCard.deferNextMon'))}
-                    className="rounded border border-dashed border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-foreground hover:bg-card hover:text-foreground disabled:opacity-50"
+                    className="rounded-md border border-border/80 bg-surface/75 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-foreground/40 hover:bg-card hover:text-foreground disabled:opacity-50"
                   >
                     {t('battleCard.deferNextMon')}
                   </button>
@@ -1896,7 +1960,8 @@ export function DailyBattleCard({
             </div>
 
             {!isCompleted ? (
-              <div className="flex flex-wrap gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-muted-foreground">快捷填入：</span>
                 {(
                   [
                     ['coop.preSocialLabel', 'coop.preSocial'],
@@ -1910,7 +1975,7 @@ export function DailyBattleCard({
                     type="button"
                     disabled={busy}
                     onClick={() => onEdit({ note: draft.note ? `${draft.note}\n${t(textKey)}` : t(textKey) })}
-                    className="rounded-md border border-dashed border-border bg-surface px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-foreground/50 hover:bg-card hover:text-foreground"
+                    className="rounded-md border border-border/80 bg-surface/75 px-2.5 py-0.5 text-[11px] font-medium text-foreground/80 transition-colors hover:border-foreground/40 hover:bg-card hover:text-foreground"
                   >
                     {t(labelKey)}
                   </button>

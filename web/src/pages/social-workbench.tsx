@@ -1161,14 +1161,14 @@ export function SocialWorkbenchPage(): React.JSX.Element {
                           )
                         }
                         className={cn(
-                          'rounded-full border px-2 py-0.5 text-[10.5px] transition-colors',
+                          'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[10.5px] transition-colors',
                           active
                             ? 'border-emerald-600 bg-emerald-600/15 font-semibold text-emerald-800 dark:text-emerald-300'
-                            : 'border-border bg-card text-muted-foreground hover:text-foreground',
+                            : 'border-border bg-card text-muted-foreground hover:border-foreground/35 hover:text-foreground',
                         )}
                       >
-                        {active ? '✓ ' : '+ '}
-                        {tag}
+                        {active ? <Check className="h-2.5 w-2.5 shrink-0" aria-hidden /> : null}
+                        <span>{tag}</span>
                       </button>
                     );
                   })}
