@@ -1989,4 +1989,14 @@ export interface OutreachLiveTelemetry {
     message: string;
     at: string;
   }>;
+  geoTargets?: Array<{
+    country: string;
+    timezone: string;
+    totalCount: number;
+    activeCount: number;
+    pausedCount: number;
+    sentCount: number;
+    repliedCount: number;
+    sampleCompany: string;
+  }>;
 }

@@ -2,8 +2,8 @@ import * as React from 'react';
 import {
   Activity,
   Bot,
-  Box,
   CheckCircle2,
+  Globe2,
   Loader2,
   MailCheck,
   Moon,
@@ -316,17 +316,17 @@ export function LiveNeuralStage({
       <button
         type="button"
         onClick={() => selectSkin('campus3d')}
-        title="3D 园区沙盘（Three.js 实时数字孪生）"
+        title="全球 3D 卫星地球 · 买方昼夜与外贸航线沙盘"
         className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition-all ${
           skin === 'campus3d'
-            ? 'bg-zinc-900 text-white shadow-xs dark:bg-sky-600'
+            ? 'bg-sky-600 text-white shadow-xs'
             : skin === 'dark'
               ? 'text-sky-200 hover:bg-white/10'
               : 'text-zinc-800 hover:bg-white/80'
         }`}
       >
-        <Box className="h-3 w-3" />
-        <span>3D 沙盘</span>
+        <Globe2 className="h-3 w-3" />
+        <span>3D 地球</span>
       </button>
     </div>
   );
@@ -335,9 +335,9 @@ export function LiveNeuralStage({
     return (
       <React.Suspense
         fallback={
-          <div className="flex h-[540px] items-center justify-center gap-2 rounded-2xl border border-[#e6ddd0] bg-[#f7f2e9] text-sm text-zinc-600">
+          <div className="flex h-[540px] items-center justify-center gap-2 rounded-2xl border border-slate-800 bg-[#040814] text-sm text-slate-300">
             <Loader2 className="h-4 w-4 animate-spin" />
-            正在初始化 Three.js 3D 园区沙盘…
+            正在初始化全球 3D 卫星地球…
           </div>
         }
       >

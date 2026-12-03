@@ -4615,7 +4615,7 @@ export async function getOutreachLiveTelemetry(actor: AuthUser, targetUserId?: s
 
   const relatedCustomerIds = [
     ...new Set([
-      ...activeEnrollments.slice(0, 6).map((e) => String(e.customerId)),
+      ...enrollments.slice(0, 150).map((e) => String(e.customerId)),
       ...recentLetters.map((l) => String(l.customerId)),
       ...recentReplies.filter((m) => m.customerId).map((m) => String(m.customerId)),
       ...recentTasks.filter((t) => t.customerId).map((t) => String(t.customerId)),
@@ -4627,6 +4627,65 @@ export async function getOutreachLiveTelemetry(actor: AuthUser, targetUserId?: s
         .lean()
     : [];
   const custMap = new Map(customerRows.map((c) => [String(c._id), c]));
+
+  // Aggregate real buyer countries & timezones for the 3D Global Earth stage
+  const geoAgg = new Map<
+    string,
+    {
+      country: string;
+      timezone: string;
+      totalCount: number;
+      activeCount: number;
+      pausedCount: number;
+      sentCount: number;
+      repliedCount: number;
+      sampleCompany: string;
+    }
+  >();
+  const touchGeo = (countryRaw?: string, tzRaw?: string, companyRaw?: string) => {
+    const country = (countryRaw || '').trim();
+    if (!country) return null;
+    const key = country.toLowerCase();
+    let row = geoAgg.get(key);
+    if (!row) {
+      row = {
+        country,
+        timezone: (tzRaw || '').trim(),
+        totalCount: 0,
+        activeCount: 0,
+        pausedCount: 0,
+        sentCount: 0,
+        repliedCount: 0,
+        sampleCompany: (companyRaw || '').trim(),
+      };
+      geoAgg.set(key, row);
+    } else {
+      if (!row.timezone && tzRaw) row.timezone = tzRaw.trim();
+      if (!row.sampleCompany && companyRaw) row.sampleCompany = companyRaw.trim();
+    }
+    return row;
+  };
+  for (const e of enrollments) {
+    const c = custMap.get(String(e.customerId));
+    const g = touchGeo(c?.country, c?.timezone, c?.company || c?.name);
+    if (!g) continue;
+    g.totalCount += 1;
+    if (e.status === 'active') g.activeCount += 1;
+    if (e.status === 'paused' || e.status === 'blocked') g.pausedCount += 1;
+  }
+  for (const l of recentLetters) {
+    const c = custMap.get(String(l.customerId));
+    const g = touchGeo(c?.country, c?.timezone, c?.company || c?.name);
+    if (g) g.sentCount += 1;
+  }
+  for (const r of recentReplies) {
+    const c = r.customerId ? custMap.get(String(r.customerId)) : undefined;
+    const g = touchGeo(c?.country, c?.timezone, c?.company || c?.name);
+    if (g) g.repliedCount += 1;
+  }
+  const geoTargets = [...geoAgg.values()]
+    .sort((a, b) => b.totalCount + b.repliedCount * 3 - (a.totalCount + a.repliedCount * 3))
+    .slice(0, 16);
 
   const nextActive = activeEnrollments
     .slice()
@@ -4778,7 +4837,7 @@ export async function getOutreachLiveTelemetry(actor: AuthUser, targetUserId?: s
       windowOpen,
       nextPacingAt: config.nextPacingAt ? new Date(config.nextPacingAt).toISOString() : null,
       summary: !config.enabled
-        ? '自动开发总开关已暂停，开启后活系统流水线立即运转'
+        ? '自动开发当前已暂停，开启后按买方工作日时段自动执行'
         : nextCust
           ? `下一位排程：${nextCust.company || nextCust.name}（第 ${Math.min(3, Number(nextActive?.currentStep ?? 0) + 1)} 封${nextCust.timezone ? ` · ${nextCust.timezone}` : ''}）`
           : availableProspects > 0 && config.autoPullFromProspects !== false
@@ -4787,5 +4846,6 @@ export async function getOutreachLiveTelemetry(actor: AuthUser, targetUserId?: s
     },
     recentOutcomes: recentOutcomes.slice(0, 4),
     signals: signals.slice(0, 12),
+    geoTargets,
   };
 }
