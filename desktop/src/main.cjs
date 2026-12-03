@@ -4,6 +4,7 @@ const {
   BrowserWindow,
   Menu,
   WebContentsView,
+  clipboard,
   dialog,
   ipcMain,
   session,
@@ -12,8 +13,9 @@ const {
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
+const { isStandaloneAvailable, createStandaloneManager } = require('./standalone.cjs');
 
-const DEFAULT_CRM_URL = process.env.CRM_URL || 'http://crm-preview.localhost:18138';
+const DEFAULT_CRM_URL = process.env.CRM_URL || 'http://127.0.0.1:5173';
 
 const SOCIAL_CONFIG = {
   whatsapp: {
@@ -72,6 +74,10 @@ function isSafeHttpUrl(raw) {
 }
 
 let mainWindow = null;
+let splashWindow = null;
+let standaloneManager = null;
+let standaloneInfo = null;
+let isQuittingFinal = false;
 const socialViews = new Map();
 let activeSocialPlatform = null;
 let bypassBeforeUnload = false;
@@ -245,7 +251,56 @@ function mountSocialView(platform, bounds) {
   }
 }
 
+function showCredentialsDialog() {
+  if (!standaloneManager) return;
+  const creds = standaloneManager.getCredentials();
+  if (!creds) return;
+  const res = dialog.showMessageBoxSync(mainWindow || undefined, {
+    type: 'info',
+    title: 'GlobalCRM 本机初始管理员账号',
+    message: `账号：${creds.username}\n初始密码：${creds.password}`,
+    detail:
+      `此密码由本机首次启动自动生成，仅保存在本机数据目录：\n${standaloneManager.getDataDir()}\n\n登录成功后可在「用户管理 / 个人设置」中自行修改密码。`,
+    buttons: ['复制密码并关闭', '知道了'],
+    defaultId: 0,
+    cancelId: 1,
+  });
+  if (res === 0) {
+    clipboard.writeText(creds.password);
+  }
+}
+
 function buildAppMenu(crmUrl) {
+  const standaloneMenuItems = standaloneManager
+    ? [
+        {
+          label: '查看本机初始登录密码…',
+          click: () => showCredentialsDialog(),
+        },
+        {
+          label: '打开本机数据目录…',
+          click: () => {
+            void shell.openPath(standaloneManager.getDataDir());
+          },
+        },
+      ]
+    : [
+        {
+          label: '查看当前服务器地址…',
+          click: async () => {
+            const res = await dialog.showMessageBox(mainWindow, {
+              type: 'info',
+              title: '当前连接的 CRM 地址',
+              message: `当前地址：${crmUrl}`,
+              detail:
+                '如需连接其他服务器，可在启动脚本中传入网址，或设置环境变量 CRM_URL 后重启桌面端。',
+              buttons: ['知道了'],
+            });
+            void res;
+          },
+        },
+      ];
+
   const template = [
     {
       label: 'GlobalCRM',
@@ -270,20 +325,7 @@ function buildAppMenu(crmUrl) {
           accelerator: 'CmdOrCtrl+R',
           click: () => reloadCurrentPage(crmUrl),
         },
-        {
-          label: '切换 CRM 服务器地址…',
-          click: async () => {
-            const res = await dialog.showMessageBox(mainWindow, {
-              type: 'info',
-              title: '当前连接的 CRM 地址',
-              message: `当前地址：${crmUrl}`,
-              detail:
-                '如需连接正式域名或其他预览环境，可在启动脚本中传入网址，或设置环境变量 CRM_URL=https://你的域名 后重启桌面端。',
-              buttons: ['知道了'],
-            });
-            void res;
-          },
-        },
+        ...standaloneMenuItems,
         { type: 'separator' },
         {
           label: '退出桌面端',
@@ -323,9 +365,66 @@ function buildAppMenu(crmUrl) {
   Menu.setApplicationMenu(Menu.buildFromTemplate(template));
 }
 
-function createMainWindow() {
+function createSplashWindow() {
+  splashWindow = new BrowserWindow({
+    width: 440,
+    height: 250,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    frame: false,
+    backgroundColor: '#faf8f5',
+    show: true,
+    center: true,
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
+    *{box-sizing:border-box}
+    body{margin:0;height:100vh;background:#faf8f5;color:#1c1917;font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;border:1px solid #e7e1d7}
+    .box{width:100%;padding:32px 36px;text-align:left}
+    .brand{display:flex;align-items:center;gap:10px;margin-bottom:18px}
+    .badge{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#292524,#1c1917);color:#fff;font-weight:800;font-size:17px;display:flex;align-items:center;justify-content:center}
+    h1{margin:0;font-size:18px;font-weight:700;letter-spacing:-.01em}
+    .sub{font-size:12px;color:#78716c;margin-top:2px}
+    #msg{font-size:13px;color:#44403c;margin:16px 0 10px;min-height:20px}
+    .bar-bg{height:6px;width:100%;border-radius:999px;background:#ebe5dc;overflow:hidden}
+    #bar{height:100%;width:12%;border-radius:999px;background:linear-gradient(90deg,#d97706,#92400e);transition:width .25s ease}
+    .tip{margin-top:16px;font-size:11.5px;color:#a8a29e}
+  </style></head><body><div class="box">
+    <div class="brand">
+      <div class="badge">G</div>
+      <div><h1>GlobalCRM 3.0</h1><div class="sub">单机全功能外贸工作台</div></div>
+    </div>
+    <div id="msg">正在准备本机运行环境…</div>
+    <div class="bar-bg"><div id="bar"></div></div>
+    <div class="tip">首次启动需要初始化本机数据库与知识库引擎，请稍候</div>
+  </div></body></html>`;
+  void splashWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+}
+
+function updateSplash(message, percent) {
+  if (!splashWindow || splashWindow.isDestroyed()) return;
+  const safeMsg = JSON.stringify(String(message));
+  const safePct = Math.max(5, Math.min(100, Number(percent) || 10));
+  void splashWindow.webContents
+    .executeJavaScript(`document.getElementById('msg').textContent=${safeMsg};document.getElementById('bar').style.width='${safePct}%';`)
+    .catch(() => {});
+}
+
+function closeSplash() {
+  if (splashWindow && !splashWindow.isDestroyed()) {
+    splashWindow.close();
+  }
+  splashWindow = null;
+}
+
+function createMainWindow(overrideUrl) {
   const saved = loadConfig();
-  const crmUrl = process.env.CRM_URL || saved.crmUrl || DEFAULT_CRM_URL;
+  const crmUrl = overrideUrl || process.env.CRM_URL || saved.crmUrl || DEFAULT_CRM_URL;
 
   mainWindow = new BrowserWindow({
     title: 'GlobalCRM 桌面工作台',
@@ -345,7 +444,12 @@ function createMainWindow() {
   });
 
   mainWindow.once('ready-to-show', () => {
+    closeSplash();
     mainWindow?.show();
+    if (standaloneInfo && standaloneInfo.isFirstRun && !process.env.GLOBALCRM_NO_FIRST_RUN_DIALOG) {
+      standaloneManager?.acknowledgeFirstRun();
+      setTimeout(() => showCredentialsDialog(), 450);
+    }
   });
 
   mainWindow.on('resize', () => {
@@ -563,10 +667,48 @@ if (!gotLock) {
       mainWindow.focus();
     }
   });
-  app.whenReady().then(createMainWindow);
-  app.on('before-quit', () => {
+  async function bootstrapApp() {
+    const useStandalone =
+      !process.env.CRM_URL &&
+      (process.env.GLOBALCRM_STANDALONE === '1' || isStandaloneAvailable(app.isPackaged));
+
+    if (!useStandalone) {
+      createMainWindow();
+      return;
+    }
+
+    createSplashWindow();
+    standaloneManager = createStandaloneManager({
+      isPackaged: app.isPackaged,
+      userDataPath: app.getPath('userData'),
+    });
+
+    try {
+      standaloneInfo = await standaloneManager.start((msg, pct) => updateSplash(msg, pct));
+      createMainWindow(standaloneInfo.url);
+    } catch (err) {
+      closeSplash();
+      const detail = err && err.message ? err.message : String(err);
+      dialog.showErrorBox(
+        'GlobalCRM 本地服务启动失败',
+        `无法启动本机数据库或服务：\n${detail}\n\n数据与日志目录：${standaloneManager.getDataDir()}`,
+      );
+      await standaloneManager.stop().catch(() => {});
+      app.exit(1);
+    }
+  }
+
+  app.whenReady().then(() => void bootstrapApp());
+  app.on('before-quit', (event) => {
     bypassBeforeUnload = true;
     destroyAllSocialViews();
+    if (standaloneManager && !isQuittingFinal) {
+      event.preventDefault();
+      isQuittingFinal = true;
+      void standaloneManager.stop().finally(() => {
+        app.exit(0);
+      });
+    }
   });
   app.on('window-all-closed', () => {
     destroyAllSocialViews();

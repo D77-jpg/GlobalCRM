@@ -4,6 +4,8 @@ import { mountOAuth } from './services/oauth-provider';
  * ------------------------------------------------------------------
  * 只负责「中间件 + 路由」的组合，不监听端口（便于测试时直接 import app）。
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import express, { type Application } from 'express';
 import { captureError } from './services/error-monitor.service';
 import { httpMetricsMiddleware, renderMetrics } from './services/metrics.service';
@@ -175,17 +177,31 @@ export function createApp(): Application {
     });
   }
 
-  // 根路径只返回最小版本提示，不暴露运行环境细节
-  app.get('/', (_req, res) => {
-    res.json({
-      success: true,
-      data: {
-        name: `${PRODUCT_NAME} API`,
-        version: '2.6.0',
-        docs: '/api/health',
-      },
+  // 单机桌面版模式：当显式配置 STATIC_WEB_DIR 时直接由本机 Express 托管已构建前端
+  const staticWebDir = process.env.STATIC_WEB_DIR?.trim();
+  const staticIndexFile = staticWebDir ? path.join(staticWebDir, 'index.html') : '';
+  if (staticWebDir && fs.existsSync(staticIndexFile)) {
+    app.use(express.static(staticWebDir, { index: 'index.html', maxAge: '1d' }));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api') || req.path.startsWith('/oidc')) {
+        next();
+        return;
+      }
+      res.sendFile(staticIndexFile);
     });
-  });
+  } else {
+    // 根路径只返回最小版本提示，不暴露运行环境细节
+    app.get('/', (_req, res) => {
+      res.json({
+        success: true,
+        data: {
+          name: `${PRODUCT_NAME} API`,
+          version: '3.0.0',
+          docs: '/api/health',
+        },
+      });
+    });
+  }
 
   /* ---------- 404 与错误处理（必须放最后） ---------- */
   app.use(notFoundHandler);
