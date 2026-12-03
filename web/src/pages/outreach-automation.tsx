@@ -1007,22 +1007,28 @@ export function OutreachAutomationPage(): React.JSX.Element {
   }, [overview?.queue]);
 
   return (
-    <div className="workspace-page">
+    <div className="workspace-page !space-y-0">
       {error ? (
-        <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
-          {error}
-        </p>
+        <div className="mx-auto w-full max-w-[var(--workspace-content-width)] px-4 pt-3 sm:px-6 lg:px-7 xl:px-8">
+          <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
+            {error}
+          </p>
+        </div>
       ) : null}
 
       {loading && !overview ? (
-        <p role="status" className="flex items-center gap-2 py-10 text-sm text-muted-foreground">
+        <p role="status" className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
           <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
           正在读取自动开发状态…
         </p>
       ) : null}
 
-      {isAdmin ? <LegacyUpgradeAuditBanner key={`upgrade-${activeProjectId}`} onMigrated={() => void load(true)} /> : null}
+      {isAdmin ? (
+        <div className="mx-auto w-full max-w-[var(--workspace-content-width)] px-4 pt-2 sm:px-6 lg:px-7 xl:px-8">
+          <LegacyUpgradeAuditBanner key={`upgrade-${activeProjectId}`} onMigrated={() => void load(true)} />
+        </div>
+      ) : null}
 
       {overview ? (
         <>
@@ -1070,6 +1076,7 @@ export function OutreachAutomationPage(): React.JSX.Element {
             onRefresh={() => void load()}
           />
 
+          <div className="mx-auto w-full max-w-[var(--workspace-content-width)] space-y-4 px-4 py-4 sm:px-6 lg:px-7 xl:px-8">
           {/* Compact Actionable Alert Strip — Only Renders When Action Is Truly Needed */}
           {(!mailbox?.canSend
             || circuitOpen
@@ -1639,6 +1646,7 @@ export function OutreachAutomationPage(): React.JSX.Element {
               ) : null}
             </div>
           </details>
+          </div>
         </>
       ) : null}
 

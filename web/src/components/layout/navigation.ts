@@ -46,6 +46,7 @@ export interface NavItem {
 
 export const NAV_ITEMS: NavItem[] = [
   // 工作空间 · 核心外贸销售主链路
+  { to: ROUTES.outreachAutomation, labelKey: 'nav.outreach', group: 'workspace', icon: Bot },
   { to: ROUTES.dashboard, labelKey: 'nav.dashboard', group: 'workspace', icon: LayoutDashboard, end: true },
   { to: ROUTES.socialWorkbench, labelKey: 'nav.socialWorkbench', group: 'workspace', icon: MessageCircle },
   { to: ROUTES.prospecting, labelKey: 'nav.prospecting', group: 'workspace', icon: Target },
@@ -55,7 +56,6 @@ export const NAV_ITEMS: NavItem[] = [
   { to: '/mail', labelKey: 'nav.mail', group: 'messages', icon: Mail },
   { to: ROUTES.channels, labelKey: 'nav.channels', group: 'messages', icon: MessageSquare },
   { to: ROUTES.quotations, labelKey: 'nav.quotations', group: 'workspace', icon: ReceiptText },
-  { to: ROUTES.outreachAutomation, labelKey: 'nav.outreach', group: 'workspace', icon: Bot },
   { to: ROUTES.letters, labelKey: 'nav.letters', group: 'workspace', icon: Send },
 
   { to: '/knowledge', labelKey: 'nav.knowledge', group: 'resources', icon: BookOpen },

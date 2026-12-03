@@ -155,6 +155,8 @@ interface AvatarSpec {
   url: string;
   gender: 'F' | 'M';
   scale: number;
+  seatY: number;
+  sofaSeatY: number;
   preserveRootY: boolean;
   tintOverrides?: {
     hairHex?: number;
@@ -167,6 +169,8 @@ const AVATAR_SPECS: AvatarSpec[] = [
     url: '/assets/office-glb/characters/avatar_scout.glb',
     gender: 'F',
     scale: 0.98,
+    seatY: -0.27,
+    sofaSeatY: -0.26,
     preserveRootY: true,
     tintOverrides: { hairHex: 0x3b2a22 },
   },
@@ -174,12 +178,16 @@ const AVATAR_SPECS: AvatarSpec[] = [
     url: '/assets/office-glb/characters/avatar_drafter.glb',
     gender: 'M',
     scale: 1.07,
+    seatY: -0.29,
+    sofaSeatY: -0.27,
     preserveRootY: false,
   },
   {
     url: '/assets/office-glb/characters/avatar_drafter.glb',
     gender: 'M',
     scale: 1.09,
+    seatY: -0.29,
+    sofaSeatY: -0.27,
     preserveRootY: false,
     tintOverrides: { suitHex: 0x3a4a63, hairHex: 0x4b382a },
   },
@@ -187,6 +195,8 @@ const AVATAR_SPECS: AvatarSpec[] = [
     url: '/assets/office-glb/characters/avatar_dispatch.glb',
     gender: 'F',
     scale: 1.13,
+    seatY: -0.21,
+    sofaSeatY: -0.22,
     preserveRootY: false,
   },
 ];
@@ -310,49 +320,75 @@ function extractKeyBones(root: THREE.Object3D): KeyBones {
   return b;
 }
 
-function applySeatedTypingPose(bones: KeyBones, root: THREE.Object3D, elapsed: number, phaseOffset: number) {
+function lerpAngle(current: number, target: number, alpha: number): number {
+  let diff = ((target - current + Math.PI) % (Math.PI * 2)) - Math.PI;
+  if (diff < -Math.PI) diff += Math.PI * 2;
+  return current + diff * alpha;
+}
+
+function applySeatedTypingPose(
+  bones: KeyBones,
+  root: THREE.Object3D,
+  elapsed: number,
+  phaseOffset: number,
+  weight: number
+) {
+  if (weight <= 0.01) return;
   const t = elapsed + phaseOffset;
-  // Thighs forward on chair cushion, shins straight down to oak floor
-  applyCharacterAxisDelta(bones.leftUpLeg, root, CHAR_AXIS_X, -1.42);
-  applyCharacterAxisDelta(bones.rightUpLeg, root, CHAR_AXIS_X, -1.42);
-  applyCharacterAxisDelta(bones.leftLeg, root, CHAR_AXIS_X, 1.4);
-  applyCharacterAxisDelta(bones.rightLeg, root, CHAR_AXIS_X, 1.4);
-  // Subtle attentive forward lean + breathing
-  applyCharacterAxisDelta(bones.spine, root, CHAR_AXIS_X, 0.08 + Math.sin(t * 1.4) * 0.015);
-  // Arms reaching forward onto laptop keyboard with natural alternating typing motion
-  const typeL = Math.sin(t * 9.5) * 0.045;
-  const typeR = Math.sin(t * 9.5 + 1.9) * 0.045;
-  applyCharacterAxisDelta(bones.leftArm, root, CHAR_AXIS_X, -0.58 + typeL * 0.4);
-  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, -0.58 + typeR * 0.4);
-  applyCharacterAxisDelta(bones.leftForeArm, root, CHAR_AXIS_X, -0.82 + typeL);
-  applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, -0.82 + typeR);
-  // Natural slight head glance between laptop screen and desk documents
-  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_X, 0.14);
-  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_Y, Math.sin(t * 0.7) * 0.16);
+  applyCharacterAxisDelta(bones.leftUpLeg, root, CHAR_AXIS_X, -1.42 * weight);
+  applyCharacterAxisDelta(bones.rightUpLeg, root, CHAR_AXIS_X, -1.42 * weight);
+  applyCharacterAxisDelta(bones.leftLeg, root, CHAR_AXIS_X, 1.4 * weight);
+  applyCharacterAxisDelta(bones.rightLeg, root, CHAR_AXIS_X, 1.4 * weight);
+  applyCharacterAxisDelta(bones.spine, root, CHAR_AXIS_X, (0.08 + Math.sin(t * 1.4) * 0.015) * weight);
+  const typeL = Math.sin(t * 9.2) * 0.042;
+  const typeR = Math.sin(t * 9.2 + 1.85) * 0.042;
+  applyCharacterAxisDelta(bones.leftArm, root, CHAR_AXIS_X, (-0.56 + typeL * 0.4) * weight);
+  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, (-0.56 + typeR * 0.4) * weight);
+  applyCharacterAxisDelta(bones.leftForeArm, root, CHAR_AXIS_X, (-0.82 + typeL) * weight);
+  applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, (-0.82 + typeR) * weight);
+  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_X, 0.13 * weight);
+  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_Y, Math.sin(t * 0.65) * 0.15 * weight);
 }
 
-function applySofaRelaxPose(bones: KeyBones, root: THREE.Object3D, elapsed: number) {
-  // Relaxed seated posture leaning gently against reception sofa backrest
-  applyCharacterAxisDelta(bones.leftUpLeg, root, CHAR_AXIS_X, -1.34);
-  applyCharacterAxisDelta(bones.rightUpLeg, root, CHAR_AXIS_X, -1.34);
-  applyCharacterAxisDelta(bones.leftLeg, root, CHAR_AXIS_X, 1.18);
-  applyCharacterAxisDelta(bones.rightLeg, root, CHAR_AXIS_X, 1.18);
-  applyCharacterAxisDelta(bones.spine, root, CHAR_AXIS_X, -0.14);
-  // Left arm resting comfortably, right arm holding warm coffee mug with periodic sipping motion!
+function applyCarryDossierPose(
+  bones: KeyBones,
+  root: THREE.Object3D,
+  weight: number,
+  reachForward: number
+) {
+  if (weight <= 0.01) return;
+  // Natural arm cradle holding the client folder firmly in the right hand (ZERO floating!)
+  const armPitch = THREE.MathUtils.lerp(-0.42, -0.92, reachForward);
+  const forePitch = THREE.MathUtils.lerp(-1.12, -0.42, reachForward);
+  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, armPitch * weight);
+  applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, forePitch * weight);
+  if (reachForward > 0.05) {
+    applyCharacterAxisDelta(bones.spine, root, CHAR_AXIS_X, 0.12 * reachForward * weight);
+  }
+}
+
+function applySofaRelaxPose(bones: KeyBones, root: THREE.Object3D, elapsed: number, weight: number) {
+  if (weight <= 0.01) return;
+  applyCharacterAxisDelta(bones.leftUpLeg, root, CHAR_AXIS_X, -1.34 * weight);
+  applyCharacterAxisDelta(bones.rightUpLeg, root, CHAR_AXIS_X, -1.34 * weight);
+  applyCharacterAxisDelta(bones.leftLeg, root, CHAR_AXIS_X, 1.18 * weight);
+  applyCharacterAxisDelta(bones.rightLeg, root, CHAR_AXIS_X, 1.18 * weight);
+  applyCharacterAxisDelta(bones.spine, root, CHAR_AXIS_X, -0.14 * weight);
   const sipCycle = Math.max(0, Math.sin(elapsed * 0.85 - 0.5));
-  const sipLift = sipCycle * sipCycle * 0.42;
-  applyCharacterAxisDelta(bones.leftArm, root, CHAR_AXIS_X, -0.25);
-  applyCharacterAxisDelta(bones.leftForeArm, root, CHAR_AXIS_X, -0.52);
-  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, -0.48 - sipLift * 0.45);
-  applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, -0.95 - sipLift * 0.75);
-  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_Y, Math.sin(elapsed * 0.45) * 0.18);
+  const sipLift = sipCycle * sipCycle * 0.36;
+  applyCharacterAxisDelta(bones.leftArm, root, CHAR_AXIS_X, -0.22 * weight);
+  applyCharacterAxisDelta(bones.leftForeArm, root, CHAR_AXIS_X, -0.48 * weight);
+  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, (-0.46 - sipLift * 0.42) * weight);
+  applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, (-0.96 - sipLift * 0.68) * weight);
+  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_Y, Math.sin(elapsed * 0.45) * 0.16 * weight);
 }
 
-function applyCoffeeSipStandingPose(bones: KeyBones, root: THREE.Object3D, elapsed: number) {
-  const sip = Math.max(0, Math.sin(elapsed * 1.4)) * 0.38;
-  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, -0.52 - sip * 0.4);
-  applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, -1.02 - sip * 0.65);
-  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_X, 0.08);
+function applyCoffeeSipStandingPose(bones: KeyBones, root: THREE.Object3D, elapsed: number, weight: number) {
+  if (weight <= 0.01) return;
+  const sip = Math.max(0, Math.sin(elapsed * 1.35)) * 0.34;
+  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, (-0.48 - sip * 0.38) * weight);
+  applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, (-1.0 - sip * 0.62) * weight);
+  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_X, 0.07 * weight);
 }
 
 const WORKER_STATIONS = OFFICE_STATIONS.slice(1);
@@ -1200,6 +1236,7 @@ export default function RealisticCampusGlbStage({
 
     interface WorkerAgent {
       meta: StationMeta;
+      spec: AvatarSpec;
       root: THREE.Object3D;
       bones: KeyBones;
       mixer: THREE.AnimationMixer;
@@ -1209,7 +1246,12 @@ export default function RealisticCampusGlbStage({
       aisleExitPos: THREE.Vector3;
       standFrontPos: THREE.Vector3;
       homeRotY: number;
-      posture: 'sit_work' | 'stand_walk' | 'stand_talk' | 'pour_coffee' | 'sit_sofa';
+      posture: 'sit_work' | 'stand_up' | 'sit_down' | 'stand_walk' | 'stand_talk' | 'pour_coffee' | 'sit_sofa';
+      sitBlend: number;
+      sofaBlend: number;
+      carryBlend: number;
+      reachBlend: number;
+      coffeeBlend: number;
       statusTag: string;
     }
 
@@ -1244,9 +1286,9 @@ export default function RealisticCampusGlbStage({
       phase: 'sofa_rest' as 'idle_wait' | 'to_coffee' | 'pour_coffee' | 'to_sofa' | 'sofa_rest' | 'to_desk',
       phaseTime: 0,
     };
-    const COFFEE_SPOT = new THREE.Vector3(-5.35, 0, 3.15);
-    const SOFA_SPOT_SEAT = new THREE.Vector3(-2.15, -0.34, 3.45);
-    const SOFA_APPROACH = new THREE.Vector3(-2.15, 0, 2.75);
+    const COFFEE_SPOT = new THREE.Vector3(-5.25, 0, 3.05);
+    const SOFA_SPOT_SEAT = new THREE.Vector3(-2.15, -0.24, 3.45);
+    const SOFA_APPROACH = new THREE.Vector3(-2.15, 0, 2.65);
 
     const redrawWallScreen = () => {
       const st = liveRef.current;
@@ -1425,9 +1467,9 @@ export default function RealisticCampusGlbStage({
           const spec = AVATAR_SPECS[idx];
           const root = avatarGltfs[idx].scene;
           root.scale.setScalar(spec.scale);
-          // Seat position directly inside the chair behind the desk facing +Z toward the laptop!
-          const seatPos = new THREE.Vector3(st.deskX, -0.34, st.deskZ - 0.78);
-          const aisleExitPos = new THREE.Vector3(st.deskX + 1.18, 0, st.deskZ - 0.1);
+          // Exact calibrated seated position inside chair behind desk + generous side walkway clearance!
+          const seatPos = new THREE.Vector3(st.deskX, spec.seatY, st.deskZ - 0.78);
+          const aisleExitPos = new THREE.Vector3(st.deskX + 1.42, 0, st.deskZ - 0.15);
           const standFrontPos = new THREE.Vector3(st.deskX, 0, -0.68);
           const homeRotY = idx === 3 ? -0.18 : 0.0;
 
@@ -1490,13 +1532,14 @@ export default function RealisticCampusGlbStage({
 
           const startOnSofa = idx === breakState.workerIdx && breakState.phase === 'sofa_rest';
           if (startOnSofa) {
-            root.position.copy(SOFA_SPOT_SEAT);
-            root.rotation.y = Math.PI; // Facing North toward the coffee table & colleagues!
+            root.position.set(SOFA_SPOT_SEAT.x, spec.sofaSeatY, SOFA_SPOT_SEAT.z);
+            root.rotation.y = Math.PI - 0.28; // Natural relaxed 3/4 angle facing coffee table & colleagues!
           }
 
           teamGroup.add(root);
           workers.push({
             meta: st,
+            spec,
             root,
             bones,
             mixer,
@@ -1507,6 +1550,11 @@ export default function RealisticCampusGlbStage({
             standFrontPos,
             homeRotY,
             posture: startOnSofa ? 'sit_sofa' : 'sit_work',
+            sitBlend: startOnSofa ? 0 : 1,
+            sofaBlend: startOnSofa ? 1 : 0,
+            carryBlend: 0,
+            reachBlend: 0,
+            coffeeBlend: startOnSofa ? 1 : 0,
             statusTag: startOnSofa ? '沙发小憩' : '工位办公',
           });
         });
@@ -1572,27 +1620,35 @@ export default function RealisticCampusGlbStage({
       complianceBeaconLight.intensity = hasPending ? 4.5 + Math.sin(elapsed * 3.2) * 2.2 : 0;
 
       // =======================================================================
-      // 1) LIVE 4-STATION WORKFLOW HANDOFFS (Stand up from chair -> Walk around desk -> Hand off -> Sit back!)
-      // 2) SIMULTANEOUS COFFEE CART & LOUNGE SOFA BREAK LIFE CYCLE!
+      // 1) SMOOTH CURVED WALKING + HAND-LOCKED FOLDER + SMOOTH STAND-UP/SIT-DOWN
+      // 2) SIMULTANEOUS COFFEE CART & LOUNGE SOFA BREAK LIFE CYCLE
       // =======================================================================
-      const walkAlongWaypoints = (
+      const walkAlongSmoothCurve = (
         w: WorkerAgent,
         pts: THREE.Vector3[],
-        tNorm: number
+        tNorm: number,
+        durationSec: number
       ) => {
-        const segCount = pts.length - 1;
-        const scaled = Math.min(segCount - 1e-4, Math.max(0, tNorm * segCount));
-        const segIdx = Math.floor(scaled);
-        const segT = scaled - segIdx;
-        const a = pts[segIdx];
-        const b = pts[segIdx + 1];
-        const nx = THREE.MathUtils.lerp(a.x, b.x, segT);
-        const nz = THREE.MathUtils.lerp(a.z, b.z, segT);
-        const dx = b.x - a.x;
-        const dz = b.z - a.z;
-        w.root.position.set(nx, 0, nz);
-        if (Math.hypot(dx, dz) > 0.02) {
-          w.root.rotation.y = Math.atan2(dx, dz);
+        const curve = new THREE.CatmullRomCurve3(pts, false, 'centripetal', 0.35);
+        const clampedT = Math.min(1, Math.max(0, tNorm));
+        // Smooth ease-in-out S-curve for acceleration & deceleration!
+        const eased = clampedT * clampedT * (3 - 2 * clampedT);
+        const pos = curve.getPointAt(eased);
+        const tangent = curve.getTangentAt(Math.min(0.995, eased));
+        const prevX = w.root.position.x;
+        const prevZ = w.root.position.z;
+        w.root.position.set(pos.x, 0, pos.z);
+        if (Math.hypot(tangent.x, tangent.z) > 0.01) {
+          const targetAngle = Math.atan2(tangent.x, tangent.z);
+          w.root.rotation.y = lerpAngle(w.root.rotation.y, targetAngle, 1 - Math.exp(-8.5 * delta));
+        }
+        // Sync walk animation playback speed to real stride speed so feet never skate on floor!
+        const instSpeed = Math.hypot(pos.x - prevX, pos.z - prevZ) / Math.max(delta, 0.008);
+        const walkAct = w.actions['walk'];
+        if (walkAct) {
+          const avgSpeed = curve.getLength() / Math.max(0.5, durationSec);
+          const strideScale = THREE.MathUtils.clamp((instSpeed * 0.65 + avgSpeed * 0.35) / 1.25, 0.55, 1.35);
+          walkAct.setEffectiveTimeScale(strideScale);
         }
       };
 
@@ -1608,27 +1664,32 @@ export default function RealisticCampusGlbStage({
           m.opacity = isCur ? 0.72 + Math.sin(elapsed * 5) * 0.2 : 0.22;
         });
 
-        const meetPt = new THREE.Vector3(receiver.meta.deskX - 0.2, 0, -0.82);
+        const standBesideChair = new THREE.Vector3(sender.aisleExitPos.x, 0, sender.seatPos.z + 0.05);
+        const meetPt = new THREE.Vector3(receiver.meta.deskX - 0.15, 0, -0.78);
         const outPath = [
-          new THREE.Vector3(sender.aisleExitPos.x, 0, sender.seatPos.z + 0.1),
-          sender.aisleExitPos,
-          new THREE.Vector3(sender.aisleExitPos.x, 0, -0.45),
-          new THREE.Vector3(meetPt.x, 0, -0.45),
+          standBesideChair,
+          new THREE.Vector3(sender.aisleExitPos.x, 0, -0.35),
+          new THREE.Vector3((sender.aisleExitPos.x + meetPt.x) * 0.5, 0, -0.18),
           meetPt,
         ];
         const backPath = [...outPath].reverse();
 
-        const walkOutDur = 2.6;
-        const exchangeDur = 2.4;
-        const walkBackDur = 2.6;
+        const standUpDur = 0.55;
+        const walkOutDur = 2.75;
+        const exchangeDur = 2.5;
+        const walkBackDur = 2.75;
+        const sitDownDur = 0.55;
         const pauseDur = liveRef.current.enabled ? 1.8 : 2.8;
 
+        let dossierHolder: WorkerAgent | null = null;
+        let dossierPlacedOnDesk = false;
+        let deskDropPos: THREE.Vector3 | null = null;
+
         if (choreo.phase === 'pause') {
-          dossierGroup.visible = false;
           workers.forEach((w, idx) => {
             if (idx === breakState.workerIdx && breakState.phase !== 'idle_wait') return;
-            w.root.position.copy(w.seatPos);
-            w.root.rotation.y = w.homeRotY;
+            w.root.position.lerp(w.seatPos, 1 - Math.exp(-9 * delta));
+            w.root.rotation.y = lerpAngle(w.root.rotation.y, w.homeRotY, 1 - Math.exp(-8 * delta));
             w.posture = 'sit_work';
             w.statusTag = idx === 2 && hasPending ? '审阅待放行' : '工位办公';
             switchAction(w, 'idle', 0.3);
@@ -1641,7 +1702,6 @@ export default function RealisticCampusGlbStage({
               choreo.manualStageQueued = null;
             } else {
               nextStage = ((choreo.stageIdx + 1) % 3) as HandoffStageIdx;
-              // Skip stage if either participant is currently relaxing on a coffee/sofa break
               const ns = HANDOFF_SCRIPTS[nextStage];
               if (
                 breakState.phase !== 'idle_wait' &&
@@ -1656,27 +1716,27 @@ export default function RealisticCampusGlbStage({
             choreo.phaseTime = 0;
           }
         } else if (choreo.phase === 'walk_out') {
-          const t = Math.min(1, choreo.phaseTime / walkOutDur);
-          sender.posture = 'stand_walk';
-          sender.statusTag = '走动交接';
-          walkAlongWaypoints(sender, outPath, t);
-          switchAction(sender, 'walk', 0.2);
-
-          dossierGroup.visible = true;
-          dossierBodyMat.color.setHex(script.color);
-          dossierBodyMat.emissive.setHex(script.color);
-          const fwdX = Math.sin(sender.root.rotation.y);
-          const fwdZ = Math.cos(sender.root.rotation.y);
-          dossierGroup.position.set(
-            sender.root.position.x + fwdX * 0.34,
-            1.02 + Math.sin(elapsed * 8) * 0.02,
-            sender.root.position.z + fwdZ * 0.34
-          );
-          dossierGroup.rotation.y = sender.root.rotation.y;
-
-          if (t >= 1) {
-            choreo.phase = 'exchange';
-            choreo.phaseTime = 0;
+          if (choreo.phaseTime < standUpDur) {
+            // Smooth stand-up from chair and step clear of desk before walking!
+            const u = choreo.phaseTime / standUpDur;
+            const s = u * u * (3 - 2 * u);
+            sender.posture = 'stand_up';
+            sender.statusTag = '起身交接';
+            sender.root.position.lerpVectors(sender.seatPos, standBesideChair, s);
+            sender.root.rotation.y = lerpAngle(sender.root.rotation.y, Math.PI * 0.45, 1 - Math.exp(-7 * delta));
+            switchAction(sender, 'idle', 0.25);
+            dossierHolder = sender;
+          } else {
+            const wt = Math.min(1, (choreo.phaseTime - standUpDur) / walkOutDur);
+            sender.posture = 'stand_walk';
+            sender.statusTag = '走动交接';
+            walkAlongSmoothCurve(sender, outPath, wt, walkOutDur);
+            switchAction(sender, 'walk', 0.22);
+            dossierHolder = sender;
+            if (wt >= 1) {
+              choreo.phase = 'exchange';
+              choreo.phaseTime = 0;
+            }
           }
         } else if (choreo.phase === 'exchange') {
           sender.posture = 'stand_talk';
@@ -1685,56 +1745,65 @@ export default function RealisticCampusGlbStage({
             receiver.meta.deskX - sender.root.position.x,
             receiver.meta.deskZ - sender.root.position.z
           );
-          sender.root.rotation.y = THREE.MathUtils.lerp(sender.root.rotation.y, toDeskAngle, Math.min(1, delta * 8));
-          switchAction(sender, 'agree', 0.25);
+          sender.root.rotation.y = lerpAngle(sender.root.rotation.y, toDeskAngle, 1 - Math.exp(-8 * delta));
+          switchAction(sender, 'agree', 0.28);
 
-          // Seated receiver stays comfortably at their desk & nods while receiving the dossier!
           receiver.posture = 'sit_work';
           receiver.statusTag = '接收交接';
           switchAction(receiver, 'idle', 0.25);
 
-          const p = Math.min(1, choreo.phaseTime / (exchangeDur * 0.72));
-          dossierGroup.visible = true;
-          dossierGroup.position.set(
-            THREE.MathUtils.lerp(sender.root.position.x, receiver.meta.deskX + 0.12, p),
-            THREE.MathUtils.lerp(1.04, 0.84, p) + Math.sin(p * Math.PI) * 0.16,
-            THREE.MathUtils.lerp(sender.root.position.z, receiver.meta.deskZ + 0.1, p)
-          );
+          // First 45%: sender holds folder & reaches arm forward to desk; next 55%: folder rests FLUSH on desk (y = 0.805)!
+          const placeProgress = choreo.phaseTime / exchangeDur;
+          if (placeProgress < 0.42) {
+            dossierHolder = sender;
+          } else {
+            dossierPlacedOnDesk = true;
+            deskDropPos = new THREE.Vector3(receiver.meta.deskX + 0.14, 0.806, receiver.meta.deskZ + 0.16);
+          }
 
-          if (choreo.stageIdx === 2 && choreo.phaseTime > exchangeDur * 0.45 && choreo.dispatchFlash <= 0) {
+          if (choreo.stageIdx === 2 && placeProgress > 0.48 && choreo.dispatchFlash <= 0) {
             choreo.dispatchFlash = 1.0;
           }
           if (choreo.phaseTime >= exchangeDur) {
-            dossierGroup.visible = false;
             choreo.phase = 'walk_back';
             choreo.phaseTime = 0;
           }
         } else if (choreo.phase === 'walk_back') {
-          const t = Math.min(1, choreo.phaseTime / walkBackDur);
-          sender.posture = 'stand_walk';
-          sender.statusTag = '返回工位';
-          walkAlongWaypoints(sender, backPath, t);
-          switchAction(sender, 'walk', 0.2);
-
-          if (t >= 1) {
-            sender.root.position.copy(sender.seatPos);
-            sender.root.rotation.y = sender.homeRotY;
-            sender.posture = 'sit_work';
-            sender.statusTag = '工位办公';
+          if (choreo.phaseTime < walkBackDur) {
+            const wt = Math.min(1, choreo.phaseTime / walkBackDur);
+            sender.posture = 'stand_walk';
+            sender.statusTag = '返回工位';
+            walkAlongSmoothCurve(sender, backPath, wt, walkBackDur);
+            switchAction(sender, 'walk', 0.22);
+          } else {
+            // Smooth sit-down back into desk chair!
+            const u = Math.min(1, (choreo.phaseTime - walkBackDur) / sitDownDur);
+            const s = u * u * (3 - 2 * u);
+            sender.posture = 'sit_down';
+            sender.statusTag = '坐回工位';
+            sender.root.position.lerpVectors(standBesideChair, sender.seatPos, s);
+            sender.root.rotation.y = lerpAngle(sender.root.rotation.y, sender.homeRotY, 1 - Math.exp(-8 * delta));
             switchAction(sender, 'idle', 0.25);
-            choreo.phase = 'pause';
-            choreo.phaseTime = 0;
+            if (u >= 1) {
+              sender.root.position.copy(sender.seatPos);
+              sender.root.rotation.y = sender.homeRotY;
+              sender.posture = 'sit_work';
+              sender.statusTag = '工位办公';
+              choreo.phase = 'pause';
+              choreo.phaseTime = 0;
+            }
           }
         }
 
-        // --- B. COFFEE CART & LOUNGE SOFA BREAK LIFE CYCLE ---
+        // --- B. COFFEE CART & LOUNGE SOFA BREAK LIFE CYCLE (Smooth Curves + Smooth Sit/Stand!) ---
         const bw = workers[breakState.workerIdx];
         if (bw) {
           breakState.phaseTime += delta;
+          const bwStandSide = new THREE.Vector3(bw.aisleExitPos.x, 0, bw.seatPos.z + 0.05);
+          const bwSofaTarget = new THREE.Vector3(SOFA_SPOT_SEAT.x, bw.spec.sofaSeatY, SOFA_SPOT_SEAT.z);
+
           if (breakState.phase === 'idle_wait') {
-            mugGroup.visible = false;
-            if (breakState.phaseTime > 8.5) {
-              // Pick a colleague who is NOT currently handing off
+            if (breakState.phaseTime > 9.0) {
               const cands = [3, 0, 1, 2].filter(
                 (i) => i !== script.fromIdx && i !== script.toIdx
               );
@@ -1743,27 +1812,33 @@ export default function RealisticCampusGlbStage({
               breakState.phaseTime = 0;
             }
           } else if (breakState.phase === 'to_coffee') {
-            const dur = 4.0;
-            const t = Math.min(1, breakState.phaseTime / dur);
-            const path = [
-              new THREE.Vector3(bw.aisleExitPos.x, 0, bw.seatPos.z + 0.1),
-              bw.aisleExitPos,
-              new THREE.Vector3(bw.aisleExitPos.x, 0, 1.35),
-              new THREE.Vector3(-4.6, 0, 1.35),
-              COFFEE_SPOT,
-            ];
-            bw.posture = 'stand_walk';
-            bw.statusTag = '去倒咖啡';
-            walkAlongWaypoints(bw, path, t);
-            switchAction(bw, 'walk', 0.2);
-            mugGroup.visible = false;
-            if (t >= 1) {
-              breakState.phase = 'pour_coffee';
-              breakState.phaseTime = 0;
+            const walkDur = 4.2;
+            if (breakState.phaseTime < standUpDur) {
+              const s = (breakState.phaseTime / standUpDur) ** 2 * (3 - 2 * (breakState.phaseTime / standUpDur));
+              bw.posture = 'stand_up';
+              bw.statusTag = '起身茶歇';
+              bw.root.position.lerpVectors(bw.seatPos, bwStandSide, s);
+              switchAction(bw, 'idle', 0.25);
+            } else {
+              const wt = Math.min(1, (breakState.phaseTime - standUpDur) / walkDur);
+              const path = [
+                bwStandSide,
+                new THREE.Vector3(bw.aisleExitPos.x, 0, 1.35),
+                new THREE.Vector3(-4.2, 0, 1.45),
+                COFFEE_SPOT,
+              ];
+              bw.posture = 'stand_walk';
+              bw.statusTag = '去倒咖啡';
+              walkAlongSmoothCurve(bw, path, wt, walkDur);
+              switchAction(bw, 'walk', 0.22);
+              if (wt >= 1) {
+                breakState.phase = 'pour_coffee';
+                breakState.phaseTime = 0;
+              }
             }
           } else if (breakState.phase === 'pour_coffee') {
-            bw.root.position.copy(COFFEE_SPOT);
-            bw.root.rotation.y = -Math.PI * 0.35; // Face Coffee Cart!
+            bw.root.position.lerp(COFFEE_SPOT, 1 - Math.exp(-8 * delta));
+            bw.root.rotation.y = lerpAngle(bw.root.rotation.y, -Math.PI * 0.35, 1 - Math.exp(-7 * delta));
             bw.posture = 'pour_coffee';
             bw.statusTag = '倒水喝咖啡';
             switchAction(bw, 'idle', 0.25);
@@ -1772,19 +1847,35 @@ export default function RealisticCampusGlbStage({
               breakState.phaseTime = 0;
             }
           } else if (breakState.phase === 'to_sofa') {
-            const dur = 2.6;
-            const t = Math.min(1, breakState.phaseTime / dur);
-            bw.posture = 'stand_walk';
-            bw.statusTag = '前往沙发休息';
-            walkAlongWaypoints(bw, [COFFEE_SPOT, new THREE.Vector3(-3.6, 0, 2.75), SOFA_APPROACH], t);
-            switchAction(bw, 'walk', 0.2);
-            if (t >= 1) {
-              breakState.phase = 'sofa_rest';
-              breakState.phaseTime = 0;
+            const walkDur = 2.6;
+            if (breakState.phaseTime < walkDur) {
+              const wt = Math.min(1, breakState.phaseTime / walkDur);
+              bw.posture = 'stand_walk';
+              bw.statusTag = '前往沙发休息';
+              walkAlongSmoothCurve(
+                bw,
+                [COFFEE_SPOT, new THREE.Vector3(-3.6, 0, 2.55), SOFA_APPROACH],
+                wt,
+                walkDur
+              );
+              switchAction(bw, 'walk', 0.22);
+            } else {
+              // Smooth sit-down onto lounge sofa!
+              const u = Math.min(1, (breakState.phaseTime - walkDur) / sitDownDur);
+              const s = u * u * (3 - 2 * u);
+              bw.posture = 'sit_sofa';
+              bw.statusTag = '沙发小憩';
+              bw.root.position.lerpVectors(SOFA_APPROACH, bwSofaTarget, s);
+              bw.root.rotation.y = lerpAngle(bw.root.rotation.y, Math.PI - 0.28, 1 - Math.exp(-7 * delta));
+              switchAction(bw, 'idle', 0.25);
+              if (u >= 1) {
+                breakState.phase = 'sofa_rest';
+                breakState.phaseTime = 0;
+              }
             }
           } else if (breakState.phase === 'sofa_rest') {
-            bw.root.position.copy(SOFA_SPOT_SEAT);
-            bw.root.rotation.y = Math.PI; // Sit comfortably facing North toward coffee table & office!
+            bw.root.position.lerp(bwSofaTarget, 1 - Math.exp(-8 * delta));
+            bw.root.rotation.y = lerpAngle(bw.root.rotation.y, Math.PI - 0.28, 1 - Math.exp(-7 * delta));
             bw.posture = 'sit_sofa';
             bw.statusTag = '沙发小憩';
             switchAction(bw, 'idle', 0.25);
@@ -1793,48 +1884,105 @@ export default function RealisticCampusGlbStage({
               breakState.phaseTime = 0;
             }
           } else if (breakState.phase === 'to_desk') {
-            const dur = 3.8;
-            const t = Math.min(1, breakState.phaseTime / dur);
-            const backDeskPath = [
-              SOFA_APPROACH,
-              new THREE.Vector3(bw.aisleExitPos.x, 0, 1.35),
-              bw.aisleExitPos,
-              new THREE.Vector3(bw.aisleExitPos.x, 0, bw.seatPos.z + 0.1),
-            ];
-            bw.posture = 'stand_walk';
-            bw.statusTag = '休息完毕回工位';
-            walkAlongWaypoints(bw, backDeskPath, t);
-            switchAction(bw, 'walk', 0.2);
-            mugGroup.visible = false;
-            if (t >= 1) {
-              bw.root.position.copy(bw.seatPos);
-              bw.root.rotation.y = bw.homeRotY;
-              bw.posture = 'sit_work';
-              bw.statusTag = '工位办公';
+            const walkDur = 4.0;
+            if (breakState.phaseTime < standUpDur) {
+              const u = breakState.phaseTime / standUpDur;
+              const s = u * u * (3 - 2 * u);
+              bw.posture = 'stand_up';
+              bw.statusTag = '起身回工位';
+              bw.root.position.lerpVectors(bwSofaTarget, SOFA_APPROACH, s);
               switchAction(bw, 'idle', 0.25);
-              breakState.phase = 'idle_wait';
-              breakState.phaseTime = 0;
+            } else if (breakState.phaseTime < standUpDur + walkDur) {
+              const wt = Math.min(1, (breakState.phaseTime - standUpDur) / walkDur);
+              const backDeskPath = [
+                SOFA_APPROACH,
+                new THREE.Vector3(bw.aisleExitPos.x, 0, 1.35),
+                new THREE.Vector3(bw.aisleExitPos.x, 0, -0.35),
+                bwStandSide,
+              ];
+              bw.posture = 'stand_walk';
+              bw.statusTag = '休息完毕回工位';
+              walkAlongSmoothCurve(bw, backDeskPath, wt, walkDur);
+              switchAction(bw, 'walk', 0.22);
+            } else {
+              const u = Math.min(1, (breakState.phaseTime - standUpDur - walkDur) / sitDownDur);
+              const s = u * u * (3 - 2 * u);
+              bw.posture = 'sit_down';
+              bw.statusTag = '坐回工位';
+              bw.root.position.lerpVectors(bwStandSide, bw.seatPos, s);
+              bw.root.rotation.y = lerpAngle(bw.root.rotation.y, bw.homeRotY, 1 - Math.exp(-8 * delta));
+              switchAction(bw, 'idle', 0.25);
+              if (u >= 1) {
+                bw.root.position.copy(bw.seatPos);
+                bw.root.rotation.y = bw.homeRotY;
+                bw.posture = 'sit_work';
+                bw.statusTag = '工位办公';
+                breakState.phase = 'idle_wait';
+                breakState.phaseTime = 0;
+              }
             }
           }
         }
 
-        // --- C. APPLY PROCEDURAL SITTING / TYPING / COFFEE-SIPPING BONE POSES AFTER MIXER ---
+        // --- C. SMOOTHLY BLEND ALL POSTURE WEIGHTS & APPLY BONE DELTAS AFTER MIXER ---
+        const blendRate = 1 - Math.exp(-7.5 * delta);
         let mugHeldBy: WorkerAgent | null = null;
+
         workers.forEach((w, idx) => {
-          if (w.posture === 'sit_work') {
-            applySeatedTypingPose(w.bones, w.root, elapsed, idx * 1.7);
-          } else if (w.posture === 'sit_sofa') {
-            applySofaRelaxPose(w.bones, w.root, elapsed);
-            mugHeldBy = w;
-          } else if (w.posture === 'pour_coffee') {
-            applyCoffeeSipStandingPose(w.bones, w.root, elapsed);
-            mugHeldBy = w;
-          } else if (idx === breakState.workerIdx && breakState.phase === 'to_sofa') {
+          const wantSit = w.posture === 'sit_work' || w.posture === 'sit_down' ? 1 : 0;
+          const wantSofa = w.posture === 'sit_sofa' ? 1 : 0;
+          const wantCarry = dossierHolder === w ? 1 : 0;
+          const wantReach = dossierHolder === w && choreo.phase === 'exchange' ? 1 : 0;
+          const wantCoffee =
+            w.posture === 'pour_coffee' ||
+            (idx === breakState.workerIdx && breakState.phase === 'to_sofa')
+              ? 1
+              : 0;
+
+          w.sitBlend = THREE.MathUtils.lerp(w.sitBlend, wantSit, blendRate);
+          w.sofaBlend = THREE.MathUtils.lerp(w.sofaBlend, wantSofa, blendRate);
+          w.carryBlend = THREE.MathUtils.lerp(w.carryBlend, wantCarry, blendRate);
+          w.reachBlend = THREE.MathUtils.lerp(w.reachBlend, wantReach, blendRate);
+          w.coffeeBlend = THREE.MathUtils.lerp(w.coffeeBlend, wantCoffee, blendRate);
+
+          applySeatedTypingPose(w.bones, w.root, elapsed, idx * 1.7, w.sitBlend);
+          applySofaRelaxPose(w.bones, w.root, elapsed, w.sofaBlend);
+          applyCarryDossierPose(w.bones, w.root, w.carryBlend, w.reachBlend);
+          applyCoffeeSipStandingPose(w.bones, w.root, elapsed, w.coffeeBlend);
+
+          if (w.sofaBlend > 0.35 || w.coffeeBlend > 0.35) {
             mugHeldBy = w;
           }
         });
 
-        // Position warm porcelain coffee mug right in the resting specialist's right hand!
+        // --- D. HAND-LOCKED DOSSIER FOLDER (ZERO FLOATING IN MIDAIR!) ---
+        if (dossierHolder) {
+          const h = dossierHolder as WorkerAgent;
+          h.root.updateMatrixWorld(true);
+          dossierBodyMat.color.setHex(script.color);
+          dossierBodyMat.emissive.setHex(script.color);
+          if (h.bones.rightHand) {
+            const handPos = new THREE.Vector3();
+            const handQuat = new THREE.Quaternion();
+            h.bones.rightHand.getWorldPosition(handPos);
+            h.bones.rightHand.getWorldQuaternion(handQuat);
+            dossierGroup.visible = true;
+            // Anchor folder flush against the specialist's palm & fingers!
+            const palmOffset = new THREE.Vector3(0.02, -0.04, 0.08).applyQuaternion(handQuat);
+            dossierGroup.position.copy(handPos).add(palmOffset);
+            dossierGroup.quaternion.copy(handQuat);
+          }
+        } else if (dossierPlacedOnDesk && deskDropPos) {
+          dossierBodyMat.color.setHex(script.color);
+          dossierBodyMat.emissive.setHex(script.color);
+          dossierGroup.visible = true;
+          dossierGroup.position.lerp(deskDropPos, 1 - Math.exp(-12 * delta));
+          dossierGroup.rotation.set(0, 0.14, 0);
+        } else {
+          dossierGroup.visible = false;
+        }
+
+        // --- E. HAND-LOCKED CERAMIC COFFEE MUG (Always upright in right palm!) ---
         if (mugHeldBy) {
           const holder = mugHeldBy as WorkerAgent;
           holder.root.updateMatrixWorld(true);
@@ -1842,8 +1990,8 @@ export default function RealisticCampusGlbStage({
             const handWorld = new THREE.Vector3();
             holder.bones.rightHand.getWorldPosition(handWorld);
             mugGroup.visible = true;
-            mugGroup.position.set(handWorld.x, handWorld.y - 0.02, handWorld.z);
-            mugGroup.rotation.y = holder.root.rotation.y;
+            mugGroup.position.set(handWorld.x, handWorld.y - 0.015, handWorld.z);
+            mugGroup.rotation.set(0, holder.root.rotation.y, 0);
           }
         } else {
           mugGroup.visible = false;
@@ -1938,7 +2086,7 @@ export default function RealisticCampusGlbStage({
   return (
     <div
       ref={stageCardRef}
-      className="relative overflow-hidden rounded-2xl border border-slate-200/80 bg-slate-950 shadow-sm dark:border-slate-800"
+      className="relative overflow-hidden border-b border-slate-200/80 bg-slate-950 dark:border-slate-800"
     >
       {/* Unified Executive Top Control Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-slate-950/95 px-4 py-2.5 text-slate-100 backdrop-blur-md">
@@ -2092,10 +2240,13 @@ export default function RealisticCampusGlbStage({
         </div>
       </div>
 
-      {/* 3D WebGL Office Viewport */}
+      {/* 3D WebGL Office Viewport — Full Workspace Fill for Maximum Visual Immersion */}
       <div
         className="relative w-full select-none overflow-hidden bg-slate-950"
-        style={{ height: isFullscreen ? 'calc(100vh - 52px)' : '520px' }}
+        style={{
+          height: isFullscreen ? 'calc(100vh - 52px)' : 'calc(100dvh - 188px)',
+          minHeight: isFullscreen ? undefined : '520px',
+        }}
       >
         <div ref={canvasHostRef} className="h-full w-full" />
 
@@ -2307,7 +2458,7 @@ export default function RealisticCampusGlbStage({
             </div>
           </div>
         ) : (
-          <div className="pointer-events-auto absolute bottom-3 left-3 flex items-center gap-2 rounded-xl border border-white/15 bg-slate-950/78 px-3 py-2 text-xs text-slate-100 shadow-lg backdrop-blur-md">
+          <div className="pointer-events-auto absolute bottom-3 left-3 flex items-center gap-2 rounded-xl border border-white/20 bg-slate-950/90 px-3 py-2 text-xs text-slate-100 shadow-xl backdrop-blur-md">
             <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-sky-500/20 text-sky-300">
               <ArrowRight className="h-3 w-3" />
             </span>

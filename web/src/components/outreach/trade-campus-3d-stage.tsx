@@ -907,7 +907,7 @@ export default function TradeCampus3DStage({
       </div>
 
       {/* ==================== 2. NASA 3D DAY/NIGHT EARTH VIEWPORT ==================== */}
-      <div className={`relative w-full overflow-hidden bg-[#030711] ${expanded ? 'flex-1' : 'h-[490px] sm:h-[530px] lg:h-[570px]'}`}>
+      <div className={`relative w-full overflow-hidden bg-[#030711] ${expanded ? 'flex-1' : 'min-h-[520px] h-[calc(100dvh-188px)]'}`}>
         {webglError ? (
           <div className="flex h-full items-center justify-center p-6 text-sm text-slate-400">{webglError}</div>
         ) : (
