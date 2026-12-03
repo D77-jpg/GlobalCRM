@@ -9,8 +9,9 @@
     "start": "electron .",
     "start:preview": "node scripts/launch.cjs http://crm-preview.localhost:18138",
     "stage:standalone": "node scripts/prepare-standalone.cjs",
-    "build:win": "electron-builder --win",
-    "build:standalone": "node scripts/prepare-standalone.cjs && electron-builder --win"
+    "test": "node --test tests/standalone-features.test.cjs",
+    "build:win": "electron-builder --win && node scripts/write-release-checksum.cjs",
+    "build:standalone": "node scripts/prepare-standalone.cjs && electron-builder --win && node scripts/write-release-checksum.cjs"
   },
   "devDependencies": {
     "electron": "^35.1.5",

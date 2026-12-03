@@ -7,13 +7,18 @@ const {
   clipboard,
   dialog,
   ipcMain,
+  net,
   session,
   shell,
 } = require('electron');
+const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
+const { inspectBundleSource } = require('./bundle-import.cjs');
 const { isStandaloneAvailable, createStandaloneManager } = require('./standalone.cjs');
+const { DEFAULT_UPDATE_REPO, checkForUpdates, downloadInstaller } = require('./updater.cjs');
 
 const DEFAULT_CRM_URL = process.env.CRM_URL || 'http://127.0.0.1:5173';
 
@@ -75,9 +80,14 @@ function isSafeHttpUrl(raw) {
 
 let mainWindow = null;
 let splashWindow = null;
+let progressWindow = null;
 let standaloneManager = null;
 let standaloneInfo = null;
+let activeCrmUrl = DEFAULT_CRM_URL;
 let isQuittingFinal = false;
+let isImportingBundle = false;
+let isCheckingOrUpdating = false;
+let activeDownloadAbort = null;
 const socialViews = new Map();
 let activeSocialPlatform = null;
 let bypassBeforeUnload = false;
@@ -251,8 +261,123 @@ function mountSocialView(platform, bounds) {
   }
 }
 
+function formatBytes(bytes) {
+  const n = Number(bytes) || 0;
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function escapeHtml(text) {
+  return String(text || '').replace(/[&<>"']/g, (ch) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+  ));
+}
+
+function openProgressWindow({ title, subtitle, initialMessage, cancellable = false, onCancel = null }) {
+  closeProgressWindow();
+  progressWindow = new BrowserWindow({
+    width: 460,
+    height: cancellable ? 260 : 230,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    frame: cancellable,
+    closable: cancellable,
+    backgroundColor: '#faf8f5',
+    show: true,
+    center: true,
+    parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+    modal: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+    webPreferences: {
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  progressWindow.setMenuBarVisibility(false);
+
+  if (cancellable && typeof onCancel === 'function') {
+    progressWindow.on('closed', () => {
+      progressWindow = null;
+      onCancel();
+    });
+  } else {
+    progressWindow.on('closed', () => {
+      progressWindow = null;
+    });
+  }
+
+  const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>
+    *{box-sizing:border-box}
+    body{margin:0;height:100vh;background:#faf8f5;color:#1c1917;font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;border:${cancellable ? '0' : '1px solid #e7e1d7'}}
+    .box{width:100%;padding:26px 32px;text-align:left}
+    .brand{display:flex;align-items:center;gap:10px;margin-bottom:14px}
+    .badge{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#292524,#1c1917);color:#fff;font-weight:800;font-size:15px;display:flex;align-items:center;justify-content:center}
+    h1{margin:0;font-size:16px;font-weight:700}
+    .sub{font-size:12px;color:#78716c;margin-top:2px}
+    #msg{font-size:13px;color:#44403c;margin:14px 0 8px;min-height:20px}
+    .bar-bg{height:7px;width:100%;border-radius:999px;background:#ebe5dc;overflow:hidden}
+    #bar{height:100%;width:10%;border-radius:999px;background:linear-gradient(90deg,#d97706,#92400e);transition:width .2s ease}
+    #meta{margin-top:10px;font-size:12px;color:#78716c;min-height:18px}
+    .tip{margin-top:10px;font-size:11.5px;color:#a8a29e}
+  </style></head><body><div class="box">
+    <div class="brand">
+      <div class="badge">G</div>
+      <div><h1>${escapeHtml(title)}</h1><div class="sub">${escapeHtml(subtitle || '请稍候，完成后将自动继续')}</div></div>
+    </div>
+    <div id="msg">${escapeHtml(initialMessage || '正在处理…')}</div>
+    <div class="bar-bg"><div id="bar"></div></div>
+    <div id="meta"></div>
+    <div class="tip">${cancellable ? '关闭此窗口可取消本次下载，不会影响现有数据' : '处理过程中请勿强行关闭电脑或程序'}</div>
+  </div></body></html>`;
+  void progressWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+}
+
+function updateProgressWindow(message, percent, metaText = '') {
+  if (!progressWindow || progressWindow.isDestroyed()) return;
+  const safeMsg = JSON.stringify(String(message || ''));
+  const safeMeta = JSON.stringify(String(metaText || ''));
+  const safePct = Math.max(3, Math.min(100, Number(percent) || 10));
+  void progressWindow.webContents
+    .executeJavaScript(
+      `document.getElementById('msg').textContent=${safeMsg};` +
+      `document.getElementById('bar').style.width='${safePct}%';` +
+      `document.getElementById('meta').textContent=${safeMeta};`,
+    )
+    .catch(() => {});
+}
+
+function closeProgressWindow() {
+  if (progressWindow && !progressWindow.isDestroyed()) {
+    const win = progressWindow;
+    progressWindow = null;
+    win.destroy();
+  }
+}
+
 function showCredentialsDialog() {
   if (!standaloneManager) return;
+  const imported = standaloneManager.getImportedBundleInfo();
+  if (imported) {
+    const users = Array.isArray(imported.keptUsers) && imported.keptUsers.length > 0
+      ? imported.keptUsers.map((u) => `${u.username}（${u.role}）`).join('、')
+      : '原生产环境对应项目账号';
+    dialog.showMessageBoxSync(mainWindow || undefined, {
+      type: 'info',
+      title: '本机业务数据包信息',
+      message: `当前已导入业务：${imported.projectName}`,
+      detail:
+        `业务标识：${imported.bundleKey}\n` +
+        `导入时间：${imported.importedAt}\n` +
+        `可用团队账号：${users}\n\n` +
+        `请直接使用原生产环境团队账号与密码登录。\n本机数据目录：${standaloneManager.getDataDir()}`,
+      buttons: ['知道了'],
+    });
+    return;
+  }
+
   const creds = standaloneManager.getCredentials();
   if (!creds) return;
   const res = dialog.showMessageBoxSync(mainWindow || undefined, {
@@ -270,11 +395,346 @@ function showCredentialsDialog() {
   }
 }
 
+async function handleImportBusinessBundle() {
+  if (!standaloneManager) return;
+  if (isImportingBundle || isCheckingOrUpdating) {
+    dialog.showMessageBoxSync(mainWindow || undefined, {
+      type: 'info',
+      title: '正在处理其他任务',
+      message: '当前正在执行数据导入或软件更新，请等待完成后再操作。',
+      buttons: ['知道了'],
+    });
+    return;
+  }
+
+  const pickMode = await dialog.showMessageBox(mainWindow || undefined, {
+    type: 'question',
+    title: '导入业务数据包',
+    message: '请选择您要导入的业务数据包形式',
+    detail:
+      '支持直接选择导出的业务文件夹（例如 genesis 目录），也支持选择单个 .zip / .tar.gz 压缩包。\n' +
+      '导入前会自动备份当前本机数据；WhatsApp / LinkedIn / Instagram 等社媒登录状态不会受到影响。',
+    buttons: ['选择业务文件夹', '选择压缩包 (.zip / .tar.gz)', '取消'],
+    defaultId: 0,
+    cancelId: 2,
+  });
+  if (pickMode.response === 2) return;
+
+  const openOpts =
+    pickMode.response === 0
+      ? {
+          title: '选择 GlobalCRM 业务数据包文件夹（包含 bundle-manifest.json）',
+          properties: ['openDirectory'],
+        }
+      : {
+          title: '选择 GlobalCRM 业务数据包压缩文件',
+          properties: ['openFile'],
+          filters: [
+            { name: 'GlobalCRM 业务数据包', extensions: ['zip', 'gz', 'tgz'] },
+            { name: '所有文件', extensions: ['*'] },
+          ],
+        };
+
+  const picked = await dialog.showOpenDialog(mainWindow || undefined, openOpts);
+  if (picked.canceled || !picked.filePaths || !picked.filePaths[0]) return;
+
+  const selectedPath = picked.filePaths[0];
+  isImportingBundle = true;
+  let inspected = null;
+
+  try {
+    openProgressWindow({
+      title: '正在校验业务数据包',
+      subtitle: '完整性校验中（尚未修改任何本机数据）',
+      initialMessage: '正在核对清单与 SHA-256 校验值…',
+    });
+    updateProgressWindow('正在核对清单与 SHA-256 校验值…', 35);
+
+    inspected = await inspectBundleSource(selectedPath);
+    closeProgressWindow();
+
+    const m = inspected.manifest;
+    const customers = (m.collectionCounts && m.collectionCounts.customers) || 0;
+    const mails = (m.collectionCounts && m.collectionCounts.mailmessages) || 0;
+    const uploadsCount = (m.uploads && m.uploads.fileCount) || 0;
+    const semanticText = m.semanticIndex && m.semanticIndex.included ? ' · 含知识库语义索引' : '';
+    const usersList = Array.isArray(m.keptUsers) && m.keptUsers.length > 0
+      ? m.keptUsers.map((u) => `${u.username}（${u.role}）`).join('、')
+      : '无';
+
+    const confirm = await dialog.showMessageBox(mainWindow || undefined, {
+      type: 'warning',
+      title: '确认导入业务数据包',
+      message: `校验通过！确认导入「${m.project.name}」业务数据？`,
+      detail:
+        `业务标识：${m.bundleKey}（项目代码：${m.project.code}）\n` +
+        `导出时间：${m.exportedAt || '未知'}\n` +
+        `包含内容：客户 ${customers} 条 · 邮件 ${mails} 封 · 附件 ${uploadsCount} 个${semanticText}\n` +
+        `团队账号：${usersList}\n\n` +
+        '导入前会自动把本机原有数据完整备份至 standalone-data\\backups 目录；\n' +
+        '导入并重启本地服务后，请使用原生产环境的团队账号和密码登录。',
+      buttons: ['确认导入并重启本地服务', '取消'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+    if (confirm.response !== 0) return;
+
+    hideAllSocialViews();
+    clearPendingBridgeCalls();
+    openProgressWindow({
+      title: `正在导入「${m.project.name}」`,
+      subtitle: '正在备份原数据并恢复业务数据库与附件',
+      initialMessage: '准备开始导入…',
+    });
+
+    const nextInfo = await standaloneManager.importBundle(inspected, (msg, pct) => {
+      updateProgressWindow(msg, pct);
+    });
+
+    standaloneInfo = nextInfo;
+    activeCrmUrl = nextInfo.url;
+    buildAppMenu(activeCrmUrl);
+
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      await mainWindow.webContents.session
+        .clearStorageData({ storages: ['cookies', 'localstorage', 'cachestorage'] })
+        .catch(() => {});
+      await mainWindow.loadURL(activeCrmUrl);
+    }
+
+    closeProgressWindow();
+
+    await dialog.showMessageBox(mainWindow || undefined, {
+      type: 'info',
+      title: '业务数据包导入成功',
+      message: `已成功导入「${m.project.name}」业务数据！`,
+      detail:
+        `已恢复客户 ${customers} 条、邮件 ${mails} 封、附件 ${uploadsCount} 个${nextInfo.semanticRestored ? '以及知识库向量索引' : ''}。\n` +
+        `可用团队账号：${usersList}\n\n` +
+        `原数据备份位置：\n${nextInfo.backupDir}\n\n` +
+        '现在请直接使用原团队账号与密码登录工作台。',
+      buttons: ['开始使用'],
+    });
+  } catch (err) {
+    closeProgressWindow();
+    const detail = err && err.message ? err.message : String(err);
+    await dialog.showMessageBox(mainWindow || undefined, {
+      type: 'error',
+      title: '导入业务数据包失败',
+      message: '未能完成业务数据包导入',
+      detail: `${detail}\n\n如已触发恢复流程，系统已自动回滚保留原有本机数据。`,
+      buttons: ['知道了'],
+    });
+  } finally {
+    if (inspected) {
+      inspected.cleanup();
+    }
+    isImportingBundle = false;
+  }
+}
+
+async function handleCheckForUpdates({ silent = false } = {}) {
+  if (isImportingBundle || isCheckingOrUpdating) {
+    if (!silent) {
+      dialog.showMessageBoxSync(mainWindow || undefined, {
+        type: 'info',
+        title: '检查更新',
+        message: '当前正在检查更新或执行数据导入，请稍候。',
+        buttons: ['知道了'],
+      });
+    }
+    return;
+  }
+
+  isCheckingOrUpdating = true;
+  const currentVersion = app.getVersion();
+  const savedCfg = loadConfig();
+  const updateRepo = process.env.GLOBALCRM_UPDATE_REPO || savedCfg.updateRepo || DEFAULT_UPDATE_REPO;
+  const apiBaseUrl = process.env.GLOBALCRM_UPDATE_API_BASE || 'https://api.github.com';
+  const allowLoopback = apiBaseUrl.startsWith('http://127.0.0.1') || apiBaseUrl.startsWith('http://localhost');
+  const fetchFn = (...args) => net.fetch(...args);
+
+  try {
+    const result = await checkForUpdates({
+      currentVersion,
+      repo: updateRepo,
+      apiBaseUrl,
+      fetchFn,
+    });
+
+    if (result.status === 'up-to-date') {
+      if (!silent) {
+        await dialog.showMessageBox(mainWindow || undefined, {
+          type: 'info',
+          title: '检查更新',
+          message: `当前已是最新版本（v${currentVersion}）`,
+          detail: `更新源：GitHub Releases（${updateRepo}）`,
+          buttons: ['知道了'],
+        });
+      }
+      return;
+    }
+
+    if (result.status === 'no-installer-asset') {
+      if (!silent) {
+        const res = await dialog.showMessageBox(mainWindow || undefined, {
+          type: 'info',
+          title: '发现新版本标签',
+          message: `GitHub 上已有新版本 v${result.latestVersion}（当前 v${currentVersion}）`,
+          detail: '该版本尚未上传 Windows 安装包（.exe），您可以稍后再试或前往发布页查看。',
+          buttons: ['前往 GitHub 发布页', '关闭'],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (res.response === 0 && isSafeHttpUrl(result.releaseUrl)) {
+          void shell.openExternal(result.releaseUrl);
+        }
+      }
+      return;
+    }
+
+    if (silent && savedCfg.skippedUpdateVersion === result.latestVersion) {
+      return;
+    }
+
+    const notesClean = result.releaseNotes
+      ? `\n更新说明：\n${result.releaseNotes.slice(0, 420)}${result.releaseNotes.length > 420 ? '…' : ''}\n`
+      : '\n';
+    const sizeText = result.asset.size > 0 ? formatBytes(result.asset.size) : '未知大小';
+    const shaNote = result.asset.expectedSha256 ? '（支持 SHA-256 完整性校验）' : '';
+
+    const choice = await dialog.showMessageBox(mainWindow || undefined, {
+      type: 'info',
+      title: '发现 GlobalCRM 新版本',
+      message: `发现新版本 v${result.latestVersion}（当前 v${currentVersion}）`,
+      detail:
+        `安装包：${result.asset.name}（${sizeText}）${shaNote}` +
+        `${notesClean}\n` +
+        '升级仅更新程序本身，本机客户数据、知识库与 WhatsApp 等社媒登录状态全部完整保留。',
+      buttons: ['立即下载并安装', '稍后提醒', '跳过此版本'],
+      defaultId: 0,
+      cancelId: 1,
+    });
+
+    if (choice.response === 2) {
+      saveConfig({ skippedUpdateVersion: result.latestVersion });
+      return;
+    }
+    if (choice.response !== 0) return;
+
+    const downloadDir = path.join(os.tmpdir(), 'GlobalCRM-Updates');
+    const abortController = new AbortController();
+    activeDownloadAbort = abortController;
+
+    openProgressWindow({
+      title: `正在下载 GlobalCRM v${result.latestVersion}`,
+      subtitle: '正在从 GitHub Releases 下载安装包并进行完整性校验',
+      initialMessage: `正在连接并下载 ${result.asset.name}…`,
+      cancellable: true,
+      onCancel: () => {
+        try {
+          abortController.abort();
+        } catch {
+          // Ignore
+        }
+      },
+    });
+
+    const downloaded = await downloadInstaller({
+      downloadUrl: result.asset.downloadUrl,
+      fileName: result.asset.name,
+      expectedSize: result.asset.size,
+      expectedSha256: result.asset.expectedSha256,
+      destDir: downloadDir,
+      signal: abortController.signal,
+      fetchFn,
+      allowLoopback,
+      onProgress: ({ receivedBytes, totalBytes, percent, bytesPerSec }) => {
+        const speedText = bytesPerSec > 0 ? ` · ${formatBytes(bytesPerSec)}/s` : '';
+        const progressMeta = totalBytes > 0
+          ? `已下载 ${formatBytes(receivedBytes)} / ${formatBytes(totalBytes)}（${percent}%）${speedText}`
+          : `已下载 ${formatBytes(receivedBytes)}${speedText}`;
+        updateProgressWindow(`正在下载 ${result.asset.name}…`, percent, progressMeta);
+      },
+    });
+
+    activeDownloadAbort = null;
+    closeProgressWindow();
+
+    const installConfirm = await dialog.showMessageBox(mainWindow || undefined, {
+      type: 'info',
+      title: '新版本已就绪',
+      message: `GlobalCRM v${result.latestVersion} 已下载并校验完成`,
+      detail:
+        `安装包路径：${downloaded.filePath}\n` +
+        '点击「立即关闭并安装」后，软件会先安全停止本机数据库服务，再自动启动新版安装向导。\n' +
+        '安装覆盖完成后打开软件即可继续使用，所有本机数据自动保留。',
+      buttons: ['立即关闭并安装', '打开安装包位置', '稍后手动安装'],
+      defaultId: 0,
+      cancelId: 2,
+    });
+
+    if (installConfirm.response === 1) {
+      shell.showItemInFolder(downloaded.filePath);
+      return;
+    }
+    if (installConfirm.response !== 0) return;
+
+    bypassBeforeUnload = true;
+    destroyAllSocialViews();
+    if (standaloneManager) {
+      openProgressWindow({
+        title: '正在准备安装新版',
+        subtitle: '正在安全保存并停止本机数据库服务',
+        initialMessage: '正在停止本机服务…',
+      });
+      updateProgressWindow('正在安全停止本机服务…', 70);
+      await standaloneManager.stop().catch(() => {});
+      closeProgressWindow();
+    }
+
+    const installerChild = spawn(downloaded.filePath, [], {
+      detached: true,
+      stdio: 'ignore',
+    });
+    installerChild.unref();
+
+    isQuittingFinal = true;
+    app.exit(0);
+  } catch (err) {
+    activeDownloadAbort = null;
+    closeProgressWindow();
+    if (err && err.name === 'AbortError') {
+      return;
+    }
+    if (!silent) {
+      const detail = err && err.message ? err.message : String(err);
+      await dialog.showMessageBox(mainWindow || undefined, {
+        type: 'warning',
+        title: '检查或下载更新失败',
+        message: '未能完成软件更新检查或下载',
+        detail: `${detail}\n\n您也可以稍后重试，或直接访问 https://github.com/${updateRepo}/releases 下载最新安装包。`,
+        buttons: ['知道了'],
+      });
+    }
+  } finally {
+    activeDownloadAbort = null;
+    isCheckingOrUpdating = false;
+  }
+}
+
 function buildAppMenu(crmUrl) {
   const standaloneMenuItems = standaloneManager
     ? [
+        { type: 'separator' },
         {
-          label: '查看本机初始登录密码…',
+          label: '导入业务数据包…',
+          click: () => {
+            void handleImportBusinessBundle();
+          },
+        },
+        {
+          label: '查看本机登录账号信息…',
           click: () => showCredentialsDialog(),
         },
         {
@@ -309,13 +769,13 @@ function buildAppMenu(crmUrl) {
           label: '打开今日工作台',
           click: () => {
             hideAllSocialViews();
-            void mainWindow?.loadURL(crmUrl);
+            void mainWindow?.loadURL(activeCrmUrl);
           },
         },
         {
           label: '打开社媒工作台',
           click: () => {
-            const target = new URL('/social-workbench', crmUrl).toString();
+            const target = new URL('/social-workbench', activeCrmUrl).toString();
             void mainWindow?.loadURL(target);
           },
         },
@@ -323,9 +783,16 @@ function buildAppMenu(crmUrl) {
         {
           label: '刷新当前页面',
           accelerator: 'CmdOrCtrl+R',
-          click: () => reloadCurrentPage(crmUrl),
+          click: () => reloadCurrentPage(activeCrmUrl),
         },
         ...standaloneMenuItems,
+        { type: 'separator' },
+        {
+          label: `检查更新（当前 v${app.getVersion()}）…`,
+          click: () => {
+            void handleCheckForUpdates({ silent: false });
+          },
+        },
         { type: 'separator' },
         {
           label: '退出桌面端',
@@ -425,6 +892,7 @@ function closeSplash() {
 function createMainWindow(overrideUrl) {
   const saved = loadConfig();
   const crmUrl = overrideUrl || process.env.CRM_URL || saved.crmUrl || DEFAULT_CRM_URL;
+  activeCrmUrl = crmUrl;
 
   mainWindow = new BrowserWindow({
     title: 'GlobalCRM 桌面工作台',
@@ -446,9 +914,24 @@ function createMainWindow(overrideUrl) {
   mainWindow.once('ready-to-show', () => {
     closeSplash();
     mainWindow?.show();
-    if (standaloneInfo && standaloneInfo.isFirstRun && !process.env.GLOBALCRM_NO_FIRST_RUN_DIALOG) {
+    if (
+      standaloneInfo &&
+      standaloneInfo.isFirstRun &&
+      !standaloneInfo.importedBundle &&
+      !process.env.GLOBALCRM_NO_FIRST_RUN_DIALOG
+    ) {
       standaloneManager?.acknowledgeFirstRun();
       setTimeout(() => showCredentialsDialog(), 450);
+    }
+    if (
+      process.env.GLOBALCRM_DISABLE_AUTO_UPDATE !== '1' &&
+      (app.isPackaged || process.env.GLOBALCRM_ENABLE_UPDATE_CHECK === '1')
+    ) {
+      setTimeout(() => {
+        if (mainWindow && !mainWindow.isDestroyed() && !isImportingBundle) {
+          void handleCheckForUpdates({ silent: true });
+        }
+      }, 8000);
     }
   });
 
@@ -491,7 +974,7 @@ function createMainWindow(overrideUrl) {
   mainWindow.webContents.on('before-input-event', (event, input) => {
     if (input.type === 'keyDown' && input.key === 'F5') {
       event.preventDefault();
-      reloadCurrentPage(crmUrl);
+      reloadCurrentPage(activeCrmUrl);
     }
   });
 
@@ -701,6 +1184,8 @@ if (!gotLock) {
   app.whenReady().then(() => void bootstrapApp());
   app.on('before-quit', (event) => {
     bypassBeforeUnload = true;
+    try { activeDownloadAbort?.abort(); } catch { /* ignore */ }
+    closeProgressWindow();
     destroyAllSocialViews();
     if (standaloneManager && !isQuittingFinal) {
       event.preventDefault();
