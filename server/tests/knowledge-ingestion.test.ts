@@ -21,8 +21,8 @@ let models: typeof import('../src/models/KnowledgeDocument');
 let parser: typeof import('../src/services/knowledge/parser-process');
 let business: typeof import('../src/models');
 let server: Server, base: string, token: string;
-const projectId = new Types.ObjectId(), userId = new Types.ObjectId(), otherProject = new Types.ObjectId();
-const actor: AuthUser = { id: String(userId), projectId: String(projectId), role: 'admin', username: 's1-fixture-admin', displayName: 'S1 Fixture' };
+const projectId = new Types.ObjectId(), userId = new Types.ObjectId(), otherProject = new Types.ObjectId(), organizationId = new Types.ObjectId();
+const actor: AuthUser = { id: String(userId), projectId: String(projectId), organizationId: String(organizationId), role: 'admin', username: 's1-fixture-admin', displayName: 'S1 Fixture' };
 const other = { ...actor, projectId: String(otherProject) };
 async function upload(name: string, data?: Buffer) {
   return service.uploadDocument({ fileName: name, data: (data ?? await readFile(join(directory, name))).toString('base64'), source: 'FICTIONAL S1 ONLY', category: 'trade' }, actor);
@@ -49,8 +49,9 @@ before(async () => {
   service = await import('../src/services/knowledge/document.service'); models = await import('../src/models/KnowledgeDocument');
   parser = await import('../src/services/knowledge/parser-process'); business = await import('../src/models');
   await Promise.all(Object.values(models).map(m => m.init()));
-  await business.Project.insertMany([projectId, otherProject].map((p, i) => ({ _id: p, name: 'FICTIONAL S1 '+i, slug: 's1-fixture-'+i, code: 'S1'+i, companyName: 'FICTIONAL ONLY', mailProfileKey: 's1-fixture' })));
-  await business.User.create({ _id: userId, username: actor.username, passwordHash: 'not-a-login-hash', role: 'admin', status: 'active', projectIds: [projectId] });
+  await business.Organization.create({ _id: organizationId, name: 'Fictional S1', slug: 's1-fixture-org' });
+  await business.Project.insertMany([projectId, otherProject].map((p, i) => ({ _id: p, organizationId, name: 'FICTIONAL S1 '+i, slug: 's1-fixture-'+i, code: 'S1'+i, companyName: 'FICTIONAL ONLY', mailProfileKey: 's1-fixture' })));
+  await business.User.create({ _id: userId, organizationId, username: actor.username, passwordHash: 'not-a-login-hash', role: 'admin', status: 'active', projectIds: [projectId] });
   const { createApp } = await import('../src/app');
   const { signToken } = await import('../src/services/auth.service');
   const user = await business.User.findById(userId); token = signToken({id:String(user!._id),username:user!.username,displayName:user!.displayName,role:user!.role}).token;
