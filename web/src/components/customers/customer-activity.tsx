@@ -122,7 +122,12 @@ export function CustomerActivity({
                   <span className="ml-0.5 rounded-full bg-muted px-1.5 text-xs tabular-nums">{followUps.length}</span>
                 ) : null}
               </TabsTrigger>
-              <TabsTrigger value="timeline">客户动态</TabsTrigger>
+              <TabsTrigger value="timeline">
+                客户动态
+                {(timeline?.items?.length ?? 0) > 0 ? (
+                  <span className="ml-0.5 rounded-full bg-muted px-1.5 text-xs tabular-nums">{timeline!.items.length}</span>
+                ) : null}
+              </TabsTrigger>
             </TabsList>
 
             <TabsContent value="followups">

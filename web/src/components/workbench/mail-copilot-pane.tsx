@@ -110,7 +110,25 @@ function CopilotEditor({
   const reviewRevision = React.useRef(0);
   const translateRevision = React.useRef(0);
   const textareaRef = React.useRef<HTMLTextAreaElement | null>(null);
+  const zhScrollRef = React.useRef<HTMLDivElement | null>(null);
+  const scrollLockRef = React.useRef<'en' | 'zh' | null>(null);
   const fileRef = React.useRef<HTMLInputElement | null>(null);
+
+  const syncBilingualScroll = React.useCallback((source: 'en' | 'zh') => {
+    if (scrollLockRef.current && scrollLockRef.current !== source) return;
+    const fromEl = source === 'en' ? textareaRef.current : zhScrollRef.current;
+    const toEl = source === 'en' ? zhScrollRef.current : textareaRef.current;
+    if (!fromEl || !toEl) return;
+    const maxFrom = fromEl.scrollHeight - fromEl.clientHeight;
+    const maxTo = toEl.scrollHeight - toEl.clientHeight;
+    if (maxFrom <= 0 || maxTo <= 0) return;
+    scrollLockRef.current = source;
+    const ratio = fromEl.scrollTop / maxFrom;
+    toEl.scrollTop = Math.round(ratio * maxTo);
+    window.requestAnimationFrame(() => {
+      if (scrollLockRef.current === source) scrollLockRef.current = null;
+    });
+  }, []);
 
   const [channel, setChannel] = React.useState<'email' | 'whatsapp' | 'alibaba' | 'trademanager' | 'instagram'>('email');
   const activeChannel = fixedChannel ?? (mode === 'mail' ? 'email' : channel);
@@ -684,41 +702,47 @@ function CopilotEditor({
               </div>
             ) : null}
 
-            {/* SINGLE Compact "发前需你核对" Strip (Replaces the 4 bloated AI cards) */}
+            {/* SINGLE Compact Collapsible "发前提示" Pill (Collapsed by default for soft warnings to maximize editor height) */}
             {humanConfirmPoints.length > 0 ? (
               <div
                 className={cn(
-                  'rounded-xl border px-3.5 py-2.5',
+                  'rounded-lg border px-3 py-1.5',
                   fatalRedlines.length > 0
                     ? 'border-destructive/40 bg-destructive/5 text-destructive'
                     : 'border-amber-300/75 bg-amber-50/70 text-amber-950 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-100',
                 )}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <p className="flex items-center gap-1.5 text-xs font-semibold">
+                  <button
+                    type="button"
+                    onClick={() => setShowAllConfirmPoints((v) => !v)}
+                    className="flex flex-1 items-center gap-1.5 text-left text-[11.5px] font-semibold"
+                  >
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                    {fatalRedlines.length > 0
-                      ? `发送前请先修正（${fatalRedlines.length} 处红线）`
-                      : `发前只需核对（${humanConfirmPoints.length} 项）`}
-                  </p>
-                  {humanConfirmPoints.length > 3 ? (
-                    <button
-                      type="button"
-                      className="text-[11px] underline underline-offset-2 opacity-80 hover:opacity-100"
-                      onClick={() => setShowAllConfirmPoints((v) => !v)}
-                    >
-                      {showAllConfirmPoints ? '收起' : `展开全部 ${humanConfirmPoints.length} 项`}
-                    </button>
-                  ) : null}
+                    <span>
+                      {fatalRedlines.length > 0
+                        ? `发送前请先修正（${fatalRedlines.length} 处红线）`
+                        : `发前提醒（${humanConfirmPoints.length} 项软提示，不阻塞发送）`}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    className="shrink-0 text-[11px] underline underline-offset-2 opacity-80 hover:opacity-100"
+                    onClick={() => setShowAllConfirmPoints((v) => !v)}
+                  >
+                    {showAllConfirmPoints || fatalRedlines.length > 0 ? '收起' : '展开查看'}
+                  </button>
                 </div>
-                <ul className="mt-1.5 space-y-1 text-[11.5px] leading-5">
-                  {(showAllConfirmPoints ? humanConfirmPoints : humanConfirmPoints.slice(0, 3)).map((item, idx) => (
-                    <li key={idx} className="flex items-start gap-1.5">
-                      <span className={cn('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', item.severity === 'bad' ? 'bg-destructive' : 'bg-amber-600')} />
-                      <span>{item.text}</span>
-                    </li>
-                  ))}
-                </ul>
+                {showAllConfirmPoints || fatalRedlines.length > 0 ? (
+                  <ul className="mt-1.5 space-y-1 border-t border-current/10 pt-1.5 text-[11.5px] leading-5">
+                    {humanConfirmPoints.map((item, idx) => (
+                      <li key={idx} className="flex items-start gap-1.5">
+                        <span className={cn('mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full', item.severity === 'bad' ? 'bg-destructive' : 'bg-amber-600')} />
+                        <span>{item.text}</span>
+                      </li>
+                    ))}
+                  </ul>
+                ) : null}
               </div>
             ) : null}
 
@@ -780,6 +804,7 @@ function CopilotEditor({
                     ref={textareaRef}
                     value={editedBody}
                     maxLength={30000}
+                    onScroll={() => syncBilingualScroll('en')}
                     onMouseUp={captureTextareaSelection}
                     onKeyUp={captureTextareaSelection}
                     onChange={(e) => {
@@ -789,7 +814,7 @@ function CopilotEditor({
                       setEditedBody(e.target.value);
                       scheduleBilingualRefresh(editedSubject, e.target.value);
                     }}
-                    className="min-h-[240px] flex-1 resize-y rounded-none border-0 bg-transparent px-3.5 py-3 text-[13.5px] leading-7 shadow-none focus-visible:ring-0"
+                    className="h-[46vh] min-h-[300px] lg:h-[calc(100dvh-21rem)] flex-1 resize-none overflow-y-auto rounded-none border-0 bg-transparent px-3.5 py-3 text-[13.5px] leading-7 shadow-none focus-visible:ring-0"
                   />
 
                   {/* Selection-Based Targeted AI Rewrite Bar */}
@@ -881,7 +906,11 @@ function CopilotEditor({
                     </div>
                   ) : null}
 
-                  <div className="min-h-[240px] flex-1 space-y-3 overflow-y-auto px-4 py-3.5 text-[13.5px] leading-7 text-foreground/90">
+                  <div
+                    ref={zhScrollRef}
+                    onScroll={() => syncBilingualScroll('zh')}
+                    className="h-[46vh] min-h-[300px] lg:h-[calc(100dvh-21rem)] flex-1 space-y-3 overflow-y-auto px-4 py-3.5 text-[13.5px] leading-7 text-foreground/90"
+                  >
                     {translating && zhParagraphs.length === 0 ? (
                       <div className="flex items-center gap-2 py-8 text-xs text-muted-foreground">
                         <Loader2 className="h-4 w-4 animate-spin text-primary" />

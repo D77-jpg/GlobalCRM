@@ -19,7 +19,6 @@ import { Input } from '@/components/ui/input';
 import { ErrorState, InlineLoader } from '@/components/common/empty-state';
 import { HomeViewSwitcher } from '@/components/dashboard/home-view-switcher';
 import {
-  DashboardMetricCard,
   EmbeddedAiDock,
   publishSalesWorkBadges,
 } from '@/components/dashboard/dashboard-shared';
@@ -409,7 +408,6 @@ export function DailyWorkPage(): React.JSX.Element {
 
   const todayTotal = data?.stats.total ?? 0;
   const todayCompleted = data?.stats.completed ?? 0;
-  const todayInProgress = data?.stats.inProgress ?? 0;
   const completionPct = todayTotal > 0 ? Math.round((todayCompleted / todayTotal) * 100) : 0;
   const overviewStats = overview.data;
   const draftCount = overviewStats?.letter.draft;
@@ -478,109 +476,84 @@ export function DailyWorkPage(): React.JSX.Element {
               </div>
             </div>
 
-            <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1.5 px-5 py-3" data-testid="dashboard-greeting-bar">
-              <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ background: 'var(--dk-dot-bg)' }} aria-hidden />
-                <h1 className="text-[1.0625rem] font-semibold leading-snug tracking-[-0.02em] text-foreground">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#e8dfd4]/80 bg-white/55 px-4 py-1.5 text-xs dark:border-border/70 dark:bg-surface/40" data-testid="dashboard-greeting-bar">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: 'var(--dk-dot-bg)' }} aria-hidden />
+                <h1 className="text-sm font-semibold text-foreground">
                   {language === 'zh' ? `你好，${userName}` : `Hello, ${userName}`}
                 </h1>
+                <span className="text-[11px] text-muted-foreground">
+                  {dateLabel} · {project?.name || (language === 'zh' ? '当前项目' : 'Workspace')}
+                </span>
               </div>
-              <p className="text-xs text-muted-foreground">
-                <span>{dateLabel} · {project?.name || (language === 'zh' ? '当前项目' : 'Workspace')}</span>
-                {data ? (
-                  <>
-                    {' · '}
-                    {language === 'zh'
-                      ? overdueCount > 0
-                        ? `今日 ${todayTotal} 张精准开发卡（已完成 ${todayCompleted}），另有 ${overdueCount} 条逾期可补清`
-                        : `今日 ${todayTotal} 张精准开发卡，已完成 ${todayCompleted} 张`
-                      : overdueCount > 0
-                        ? `${todayTotal} precision cards today (${todayCompleted} done), ${overdueCount} overdue`
-                        : `${todayCompleted}/${todayTotal} precision cards completed today`}
-                  </>
-                ) : null}
-              </p>
-            </div>
-
-            <div aria-label={t('daily.title')} className="dashboard-telemetry" data-testid="daily-telemetry-strip">
-              <DashboardMetricCard
-                label={t('daily.total')}
-                value={data ? `${todayCompleted}/${todayTotal}` : '—'}
-                detail={t('dailyRich.progressSub', { completed: todayCompleted, inProgress: todayInProgress })}
-                chip={`${completionPct}%`}
-                chipTone="chip-muted"
-                icon={CalendarDays}
-                iconClass="daily-medallion"
-                onClick={() => {
-                  setView('today');
-                  setPage(1);
-                }}
-              />
-              <DashboardMetricCard
-                label={t('dailyRich.overdueTitle')}
-                value={data ? overdueCount : '—'}
-                detail={overdueCount > 0 ? t('dailyRich.overdueAction') : `${overdueCount} ${t('dailyRich.overdueUnit')}`}
-                chip={overdueCount > 0 ? `${overdueCount}` : undefined}
-                chipTone="chip-rose"
-                icon={AlertTriangle}
-                iconClass={
-                  overdueCount > 0
-                    ? 'border-amber-300/80 bg-amber-50/85 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300'
-                    : 'border-border/80 bg-surface text-muted-foreground'
-                }
-                highlightClass={overdueCount > 0 ? 'bg-amber-500/[0.04]' : undefined}
-                valueClass={overdueCount > 0 ? 'text-amber-800 dark:text-amber-300' : undefined}
-                onClick={() => jumpToOverdue()}
-              />
-              <DashboardMetricCard
-                label={t('dailyRich.draftsTitle')}
-                value={draftCount ?? '—'}
-                detail={t('dailyRich.draftsAction')}
-                icon={FilePenLine}
-                iconClass="daily-medallion"
-                onClick={() => openLetters('draft')}
-              />
-              <DashboardMetricCard
-                label={t('dailyRich.quotesTitle')}
-                value={quotingCount ?? '—'}
-                detail={t('dailyRich.quotesAction')}
-                icon={ReceiptText}
-                iconClass="daily-medallion"
-                onClick={() => navigate(ROUTES.quotations)}
-              />
-              <DashboardMetricCard
-                label={t('dailyRich.devRateTitle')}
-                value={typeof devRate === 'number' ? `${devRate}%` : '—'}
-                detail={
-                  overviewStats
-                    ? `${t('dailyRich.overviewCustomers')} ${overviewStats.customer.total} · ${t('dailyRich.overviewSent30d')} ${overviewStats.letter.sent30d}`
-                    : t('dailyRich.devRateAction')
-                }
-                chip={typeof devRate === 'number' ? `${devRate}%` : undefined}
-                chipTone="chip-mint"
-                icon={TrendingUp}
-                iconClass="border-emerald-200/75 bg-emerald-50/75 text-emerald-700 dark:border-emerald-500/25 dark:bg-emerald-500/10 dark:text-emerald-300"
-                onClick={() => navigate('/?view=overview')}
-              />
-            </div>
-
-            {summaryData ? (
-              <div
-                className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t border-[#e8dfd4]/80 bg-white/45 px-5 py-1.5 text-[11.5px] text-muted-foreground dark:border-border/70 dark:bg-surface/35"
-                data-testid="daily-weekly-synergy-bar"
-              >
-                <span className="font-medium text-foreground/85">{t('coop.weeklyBarTitle')}</span>
-                <div className="flex flex-wrap items-center gap-x-3.5 gap-y-0.5 tabular-nums">
-                  <span>已完成 <strong className="font-semibold text-foreground">{summaryData.completedThisWeek}</strong> 张</span>
-                  <span>社媒/电话跟进 <strong className="font-semibold text-foreground">{summaryData.crossChannelDone}</strong> 次</span>
-                  <span>核实联系人 <strong className="font-semibold text-foreground">{summaryData.contactsEnriched}</strong> 位</span>
-                  <span>推进报价 <strong className="font-semibold text-foreground">{summaryData.quotesAdvanced}</strong> 单</span>
-                  {summaryData.disqualifiedSaved > 0 ? (
-                    <span>停止不对口 <strong className="font-semibold text-emerald-700 dark:text-emerald-300">{summaryData.disqualifiedSaved}</strong> 位</span>
-                  ) : null}
+              {summaryData ? (
+                <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground tabular-nums" data-testid="daily-weekly-synergy-bar">
+                  <span>近7天完成 <strong className="font-semibold text-foreground">{summaryData.completedThisWeek}</strong></span>
+                  <span>社媒跟进 <strong className="font-semibold text-foreground">{summaryData.crossChannelDone}</strong></span>
+                  <span>推进报价 <strong className="font-semibold text-foreground">{summaryData.quotesAdvanced}</strong></span>
                 </div>
+              ) : null}
+            </div>
+
+            <div
+              aria-label={t('daily.title')}
+              className="dashboard-telemetry"
+              data-testid="daily-telemetry-strip"
+            >
+              <div className="col-span-full flex flex-wrap items-center gap-2 !border-0 px-4 py-2 text-xs">
+              <button
+                type="button"
+                onClick={() => { setView('today'); setPage(1); }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card px-2.5 py-1 text-xs transition-colors hover:border-foreground/40"
+              >
+                <CalendarDays className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+                <span className="text-muted-foreground">{t('daily.total')}</span>
+                <strong className="font-semibold tabular-nums text-foreground">{data ? `${todayCompleted}/${todayTotal}` : '—'}</strong>
+                <span className="rounded bg-muted px-1 text-[10px] tabular-nums text-muted-foreground">{completionPct}%</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => jumpToOverdue()}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors',
+                  overdueCount > 0
+                    ? 'border-amber-300/80 bg-amber-50/75 text-amber-900 hover:border-amber-500 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200'
+                    : 'border-border/80 bg-card text-foreground hover:border-foreground/40',
+                )}
+              >
+                <AlertTriangle className="h-3.5 w-3.5" aria-hidden />
+                <span>{t('dailyRich.overdueTitle')}</span>
+                <strong className="font-semibold tabular-nums">{data ? overdueCount : '—'}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => openLetters('draft')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card px-2.5 py-1 text-xs transition-colors hover:border-foreground/40"
+              >
+                <FilePenLine className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+                <span className="text-muted-foreground">{t('dailyRich.draftsTitle')}</span>
+                <strong className="font-semibold tabular-nums text-foreground">{draftCount ?? '—'}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate(ROUTES.quotations)}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-card px-2.5 py-1 text-xs transition-colors hover:border-foreground/40"
+              >
+                <ReceiptText className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+                <span className="text-muted-foreground">{t('dailyRich.quotesTitle')}</span>
+                <strong className="font-semibold tabular-nums text-foreground">{quotingCount ?? '—'}</strong>
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/?view=overview')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200/80 bg-emerald-50/60 px-2.5 py-1 text-xs text-emerald-900 transition-colors hover:border-emerald-400 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200"
+              >
+                <TrendingUp className="h-3.5 w-3.5" aria-hidden />
+                <span>{t('dailyRich.devRateTitle')}</span>
+                <strong className="font-semibold tabular-nums">{typeof devRate === 'number' ? `${devRate}%` : '—'}</strong>
+              </button>
               </div>
-            ) : null}
+            </div>
           </section>
 
           {list.error ? <ErrorState description={list.error} onRetry={() => void list.run()} /> : null}

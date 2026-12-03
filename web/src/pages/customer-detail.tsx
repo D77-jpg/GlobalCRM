@@ -706,19 +706,19 @@ export function CustomerDetailPage(): React.JSX.Element {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button type="button" variant="outline" size="sm" disabled={quickGenerating}>
-                  {quickGenerating ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <Sparkles className="h-3.5 w-3.5" aria-hidden />}
-                  {quickGenerating ? '生成中…' : '生成草稿'}
+                  {quickGenerating ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
+                  更多操作
                   <ChevronDown className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
                 </Button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-52">
-                <DropdownMenuItem onSelect={() => void quickGenerate()} disabled={quickGenerating}>
-                  <Sparkles className="h-4 w-4" aria-hidden />
-                  快捷生成首封
-                </DropdownMenuItem>
+              <DropdownMenuContent align="end" className="w-56">
                 <DropdownMenuItem onSelect={() => { setResendTarget(null); setSendOpen(true); }}>
                   <Send className="h-4 w-4" aria-hidden />
                   高级模板发信（占位符 / 定时 / 附件）
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void quickGenerate()} disabled={quickGenerating}>
+                  <Sparkles className="h-4 w-4" aria-hidden />
+                  后台生成首封待审草稿
                 </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setSequenceOpen(true)} disabled={quickGenerating}>
                   <Layers className="h-4 w-4" aria-hidden />
@@ -739,12 +739,12 @@ export function CustomerDetailPage(): React.JSX.Element {
               type="button"
               size="sm"
               onClick={() => {
-                setActionDrawerTab('email');
+                setActionDrawerTab('log');
                 setActionDrawerOpen(true);
               }}
             >
               <Send className="h-3.5 w-3.5" aria-hidden />
-              跟进 / 发邮件
+              新增跟进
             </Button>
           </div>
         </div>
@@ -1171,10 +1171,9 @@ export function CustomerDetailPage(): React.JSX.Element {
                         variant="outline"
                         size="sm"
                         className="h-9 justify-start text-xs"
-                        disabled={quickGenerating}
-                        onClick={() => void quickGenerate()}
+                        onClick={() => { setActionDrawerTab('log'); setActionDrawerOpen(true); }}
                       >
-                        <Sparkles className="h-3.5 w-3.5" aria-hidden />生成首封草稿
+                        <Send className="h-3.5 w-3.5" aria-hidden />记录 / 跟进客户
                       </Button>
                       <Button
                         type="button"

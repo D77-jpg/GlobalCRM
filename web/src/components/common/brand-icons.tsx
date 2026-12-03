@@ -62,3 +62,21 @@ export function InstagramIcon({ className, monochrome = false, ...props }: Brand
     </svg>
   );
 }
+
+/** Authentic Facebook rounded 'f' brand mark. */
+export function FacebookIcon({ className, monochrome = false, ...props }: BrandIconProps): React.JSX.Element {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className={cn('h-3.5 w-3.5 shrink-0', !monochrome && 'text-[#1877F2]', className)}
+      {...props}
+    >
+      <path
+        fill="currentColor"
+        d="M22 12.06C22 6.5 17.52 2 12 2S2 6.5 2 12.06c0 5.02 3.66 9.18 8.44 9.94v-7.03H7.9v-2.91h2.54V9.85c0-2.52 1.49-3.91 3.78-3.91 1.09 0 2.24.2 2.24.2v2.47h-1.26c-1.24 0-1.63.78-1.63 1.57v1.88h2.78l-.44 2.91h-2.34V22c4.78-.76 8.43-4.92 8.43-9.94Z"
+      />
+    </svg>
+  );
+}

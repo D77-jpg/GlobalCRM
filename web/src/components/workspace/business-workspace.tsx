@@ -471,10 +471,11 @@ function PageRoot({ router, scope, initialScroll, onScroll }: { router: MemoryRo
     const observer = new MutationObserver(update);observer.observe(layer,{childList:true,subtree:true});update();
     return () => { observer.disconnect();content.inert=false; };
   }, [layer]);
+  const isFullBleed = router.state.location.pathname.startsWith('/outreach-automation');
   return <WorkspacePageContext.Provider value={context}><PageStoresContext.Provider value={stores}>
     <ErrorBoundary><TooltipProvider delayDuration={250}>
-      <div ref={view} className="work-page-scroll h-full min-w-0 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5 lg:px-7 xl:px-8" onScroll={event => onScroll(event.currentTarget.scrollTop)}>
-        <div className="mx-auto w-full min-w-0 max-w-[var(--workspace-content-width)]"><RouterProvider router={router} /></div>
+      <div ref={view} className={isFullBleed ? 'work-page-scroll h-full min-w-0 overflow-y-auto' : 'work-page-scroll h-full min-w-0 overflow-y-auto px-4 py-4 sm:px-6 sm:py-5 lg:px-7 xl:px-8'} onScroll={event => onScroll(event.currentTarget.scrollTop)}>
+        <div className={isFullBleed ? 'w-full min-w-0' : 'mx-auto w-full min-w-0 max-w-[var(--workspace-content-width)]'}><RouterProvider router={router} /></div>
       </div>
       <div ref={setLayer} className="work-page-layer pointer-events-none absolute inset-0 z-40" />
     </TooltipProvider></ErrorBoundary>

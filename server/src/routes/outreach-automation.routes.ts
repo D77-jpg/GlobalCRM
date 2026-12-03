@@ -15,9 +15,11 @@ import {
   fixEnrollmentSendGate,
   getOutreachAutomationOverview,
   getOutreachEnrollmentDiagnostics,
+  getOutreachLiveTelemetry,
   getProjectProofBlocks,
   migrateLegacyOutreachModes,
   pauseOutreachAutomation,
+  pullProspectsIntoOutreach,
   reconcileOutreachCampaign,
   recoverCircuitFailedEnrollments,
   regenerateOutreachEnrollmentDraft,
@@ -48,6 +50,8 @@ const configInput = z.object({
   windowEnd: z.string().regex(/^\d{2}:\d{2}$/, '结束时间格式不正确'),
   timezone: z.string().trim().min(1).max(80),
   useBuyerTimezone: z.boolean().optional(),
+  autoPullFromProspects: z.boolean().optional(),
+  autoPullMinScore: z.number().int().min(0).max(100).optional(),
   minPacingSeconds: z.number().int().min(30).max(3600).optional(),
   maxPacingSeconds: z.number().int().min(60).max(7200).optional(),
 }).strict();
@@ -59,6 +63,14 @@ const targetUserId = (req: Request): string | undefined =>
 
 router.get('/', asyncHandler(async (req, res) => {
   sendSuccess(res, await getOutreachAutomationOverview(req.user!, targetUserId(req)));
+}));
+router.get('/live-telemetry', asyncHandler(async (req, res) => {
+  sendSuccess(res, await getOutreachLiveTelemetry(req.user!, targetUserId(req)));
+}));
+router.post('/pull-prospects', validate({
+  body: z.object({ limit: z.number().int().min(1).max(30).optional() }).strict().optional(),
+}), asyncHandler(async (req, res) => {
+  sendSuccess(res, await pullProspectsIntoOutreach(req.user!, { limit: req.body?.limit }, targetUserId(req)));
 }));
 router.get('/upgrade-audit', requireRole('admin'), asyncHandler(async (req, res) => {
   sendSuccess(res, await auditLegacyOutreachCampaigns(req.user!));
@@ -137,9 +149,15 @@ router.post('/auto-fix-send-gates', asyncHandler(async (req, res) => {
 }));
 
 router.post('/check-and-resume', validate({
-  body: z.object({ enrollmentIds: z.array(objectId).max(MAX_CHECK_AND_RESUME_ROWS).optional() }).strict().optional(),
+  body: z.object({
+    enrollmentIds: z.array(objectId).max(MAX_CHECK_AND_RESUME_ROWS).optional(),
+    forceResume: z.boolean().optional(),
+  }).strict().optional(),
 }), asyncHandler(async (req, res) => {
-  sendSuccess(res, await checkAndResumeOutreach(req.user!, { enrollmentIds: req.body?.enrollmentIds }, targetUserId(req)));
+  sendSuccess(res, await checkAndResumeOutreach(req.user!, {
+    enrollmentIds: req.body?.enrollmentIds,
+    forceResume: Boolean(req.body?.forceResume),
+  }, targetUserId(req)));
 }));
 
 router.post('/reconcile', asyncHandler(async (req, res) => {
@@ -193,7 +211,7 @@ router.post(
   '/enrollments/:id/fix-send-gate',
   validate({
     params: z.object({ id: objectId }),
-    body: z.object({ action: z.enum(['recheck', 'strip_offer', 'split_paragraphs']) }).strict(),
+    body: z.object({ action: z.enum(['recheck', 'strip_offer', 'split_paragraphs', 'approve_resume']) }).strict(),
   }),
   asyncHandler(async (req, res) => {
     sendSuccess(res, await fixEnrollmentSendGate(req.user!, req.params.id, req.body.action, targetUserId(req)));
