@@ -135,7 +135,7 @@ export interface MultiChannelDraftResult {
     }[];
     missingInfo: string[];
     preSendChecklist: { label: string; value: string; severity: 'ok' | 'warn' | 'bad' }[];
-    knowledgeRefs?: { kind: 'policy' | 'knowledge' | 'product'; title: string; snippet: string }[];
+    knowledgeRefs?: { kind: 'policy' | 'knowledge' | 'product'; title: string; snippet: string; sourceId?: string; version?: number }[];
     policyCount?: number;
   };
   usedAi: boolean;
@@ -150,8 +150,8 @@ export interface LearnedCandidate {
 
 export interface KnowledgeQaResult {
   answer: string;
-  matchedDocs: { id: string; title: string; category: string; relevance: 'high' | 'medium'; score: number; excerpt: string }[];
-  matchedPolicies: { code: string; topic: string; external: boolean; confirmed: boolean; valueZh: string; valueEn: string }[];
+  matchedDocs: { id: string; title: string; category: string; relevance: 'high' | 'medium'; score: number; excerpt: string; sourceId?: string; version?: number }[];
+  matchedPolicies: { code: string; topic: string; external: boolean; confirmed: boolean; valueZh: string; valueEn: string; version?: number }[];
   matchedProducts: Product[];
   confidenceChecks: { label: string; passed: boolean }[];
   suggestedQuestions: string[];
@@ -214,6 +214,7 @@ export interface QuotationSummaryDto {
   pendingApproval: number;
   acceptedAmount: number;
   activePipelineAmount: number;
+  unconvertedCount?: number;
 }
 
 export interface ProductHistoricalQuoteRef {
@@ -242,6 +243,7 @@ export interface DecisionAnalytics {
     negotiating: number;
     accepted: number;
     acceptedAmount: number;
+    unconvertedCount?: number;
     pipelineAmount: number;
     pendingApproval: number;
   };
@@ -281,6 +283,7 @@ export interface ChannelConversationDto {
   id: string;
   customerId?: string;
   ownerId?: string;
+  claimable?: boolean;
   channel: OmnichannelType;
   externalContactId: string;
   contactName: string;
@@ -309,7 +312,8 @@ export interface ChannelMessageDto {
   text: string;
   zhTranslation?: string;
   detectedLang?: string;
-  attachments: { name: string; mimeType?: string; size?: number; quotationId?: string; quotationNo?: string }[];
+  attachments: { name: string; mimeType?: string; size?: number; quotationId?: string; quotationNo?: string;
+    downloadReady?: boolean; mediaStatus?: 'pending' | 'stored' | 'failed' }[];
   senderName?: string;
   errorMessage?: string;
   sentAt: string;

@@ -2,7 +2,10 @@
  * 用户菜单：显示当前登录用户，提供退出登录
  */
 import type * as React from 'react';
-import { LogOut, LifeBuoy, UserRound } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { useI18n } from '@/i18n';
+import { LogOut, LifeBuoy, ShieldCheck } from 'lucide-react';
+import { ROUTES } from '@/constants';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -17,6 +20,7 @@ import { initials } from '@/lib/format';
 import { cn } from '@/lib/utils';
 
 export function UserMenu({ className }: { className?: string }): React.JSX.Element {
+  const { t } = useI18n();
   const user = useAuthStore((state) => state.user);
   const logout = useAuthStore((state) => state.logout);
 
@@ -49,9 +53,8 @@ export function UserMenu({ className }: { className?: string }): React.JSX.Eleme
           </div>
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
-        <DropdownMenuItem disabled>
-          <UserRound aria-hidden />
-          个人设置（暂未开放）
+        <DropdownMenuItem asChild>
+          <Link to={ROUTES.oauthApplications}><ShieldCheck aria-hidden />{t('oauth.title')}</Link>
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={() => window.open('/help', '_blank', 'noopener,noreferrer')}>
           <LifeBuoy aria-hidden />

@@ -17,6 +17,18 @@ Compose initializes an authenticated single-member `rs0` for transaction support
 
 The API and worker share `knowledge_index`. To enable local parsing and semantic retrieval, provision a compatible Linux Python environment and the pinned assets from `server/parsers` and `server/semantic` in the read-only `knowledge_runtime` volume. Point `KNOWLEDGE_PYTHON`, `KNOWLEDGE_TOKENIZER_DIR`, `KNOWLEDGE_MODEL_DIR`, and optionally `KNOWLEDGE_RERANKER_DIR` to the paths under `/opt/knowledge`.
 
+## Optional Linux attachment-parser image
+
+`server/Dockerfile.parser` adds the existing attachment parser to an explicitly supplied, reviewed CRM runtime image. The ordinary server image remains usable without Python. Build with context `server/`, for example `docker build --pull=false -f server/Dockerfile.parser --build-arg CRM_RUNTIME_IMAGE=globalcrm-server:reviewed-runtime -t globalcrm-server:reviewed-parser server`. Supply the actual reviewed image; the build deliberately has no default application image. Use a registry digest where available and record the local image ID otherwise. This command builds only; it does not authorize a production deployment.
+
+The Python base is pinned by digest. The parser's existing package versions, tokenizer revision/SHA256, OCR weights, local-only execution and resource limits are unchanged. Build-time downloads contain public software/assets only. `server/.dockerignore` also excludes `.cache`, so local Python installations and downloaded caches are not sent in the build context. Never pass credentials as build arguments.
+
+For **both API and worker**, set the existing `KNOWLEDGE_PYTHON=/opt/knowledge-parser/venv/bin/python` and `KNOWLEDGE_TOKENIZER_DIR=/opt/knowledge-parser/assets`. Compose's empty defaults override image defaults, so explicitly supply these paths when selecting this image. This separate prefix avoids the existing `/opt/knowledge` volume hiding the installed parser; embedding/reranker provisioning remains separate and is not claimed by this image. No new environment-variable names are introduced.
+
+Check installation offline with `python -I /app/parsers/verify_runtime.py`, using the configured interpreter. The check verifies every directly pinned dependency and asset, and imports the native libraries. The deployed image also keeps `/opt/knowledge-parser/installed-requirements.txt` with all installed package versions; preserve the image digest and this manifest for release/rollback. Rebuilding against package repositories is not claimed to produce a byte-identical image.
+
+Run the real-format smoke in a disposable container with no network, read-only root, a temporary `/tmp`, one CPU and 1 GiB memory. Mount `scripts/parser-runtime-smoke.cjs` read-only as `/runtime-smoke.cjs`, then run `node /runtime-smoke.cjs` from `/app`. It generates fictional TXT, CSV, DOCX, XLSX, PDF and PNG fixtures, invokes the actual application parser subprocess, checks product/quantity and content hashes, and rejects invalid hashes/formats. PDF/OCR/table review warnings must remain visible, not be relabelled complete. [Candidate HTTP, model, restore and rollback evidence](parser-runtime-evidence.md) is separate from production acceptance.
+
 ## Operations
 
 - **Upgrade:** back up Mongo, uploads and key material separately before changes. Pin reviewed image digests or tags, pull the reviewed branch, then rebuild both images and run `docker compose --env-file .env.production up -d --wait`. Existing volumes persist. Review the one-shot migrations before rolling forward.

@@ -1,3 +1,4 @@
+import { MailEgressError } from './mail-egress';
 /**
  * 邮件发送服务
  * ------------------------------------------------------------------
@@ -36,6 +37,8 @@ export interface SendMailPayload {
   from?: string;
   to: string;
   toName?: string;
+  cc?: string[];
+  bcc?: string[];
   subject: string;
   html: string;
   text?: string;
@@ -44,6 +47,7 @@ export interface SendMailPayload {
   references?: string[];
   /** RFC 2369 / RFC 8058 compliance headers, set server-side only. */
   headers?: Record<string, string>;
+  requireUnsubscribe?: boolean;
   /** 可选随信发送的附件（已由服务端校验归属与大小，或服务端内嵌的品牌签名 CID 图片） */
   attachments?: SendMailAttachment[];
 }
@@ -63,6 +67,7 @@ export interface SendMailResult {
   uncertain?: boolean;
   /** SMTP permanently rejected the recipient; safe to add to suppression. */
   hardBounce?: boolean;
+  partialDelivery?: { accepted: number; rejected: number };
 }
 
 const transporters = new Map<string, Transporter>();
@@ -81,11 +86,12 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** 懒加载 SMTP transporter，避免 mock 模式下无谓地建立连接 */
 function getTransporter(config: ProjectMailConfig): Transporter | null {
   if (!smtpConfigured(config)) return null;
-  const cached = transporters.get(config.profileKey);
+  const cached = config.smtp.pinnedPersonal ? undefined : transporters.get(config.profileKey);
   if (cached) return cached;
 
   const transporter = nodemailer.createTransport({
     host: config.smtp.host,
+    tls: { servername: config.smtp.servername },
     port: config.smtp.port,
     secure: config.smtp.secure,
     requireTLS: config.smtp.requireTLS,
@@ -95,11 +101,11 @@ function getTransporter(config: ProjectMailConfig): Transporter | null {
     disableFileAccess: true,
     disableUrlAccess: true,
     auth: { user: config.smtp.user as string, pass: config.smtp.pass as string },
-    pool: true,
+    pool: !config.smtp.pinnedPersonal,
     maxConnections: 3,
     maxMessages: 100,
   });
-  transporters.set(config.profileKey, transporter);
+  if (!config.smtp.pinnedPersonal) transporters.set(config.profileKey, transporter);
   logger.info(`项目邮箱 ${config.profileKey} 的 SMTP transporter 已初始化: ${config.smtp.host}:${config.smtp.port}`);
   return transporter;
 }
@@ -114,7 +120,7 @@ async function sendViaMock(payload: SendMailPayload): Promise<SendMailResult> {
   // 模拟网络往返，让前端的 loading 状态可感知
   await sleep(300);
 
-  logger.info(`[mock] 模拟发送开发信 -> ${payload.to} | 主题: ${payload.subject}`);
+  logger.info('[mock] 模拟发送开发信');
 
   return {
     accepted: true,
@@ -141,6 +147,8 @@ async function sendViaSmtp(payload: SendMailPayload, config: ProjectMailConfig):
       // 发件身份由服务端可信配置决定，绝不接受客户端或任务记录伪造 From。
       from: config.mailFrom,
       to: payload.toName ? { name: payload.toName, address: payload.to } : payload.to,
+      cc: payload.cc,
+      bcc: payload.bcc,
       subject: payload.subject,
       html: payload.html,
       text: payload.text || undefined,
@@ -151,28 +159,33 @@ async function sendViaSmtp(payload: SendMailPayload, config: ProjectMailConfig):
       ...(payload.attachments?.length ? { attachments: payload.attachments } : {}),
     });
 
-    logger.info(`[smtp] 开发信发送成功 -> ${payload.to} | messageId=${info.messageId}`);
+    const accepted = info.accepted?.length ?? 0;
+    const rejected = info.rejected?.length ?? 0;
+    logger.info('[smtp] 邮件投递结果', { accepted, rejected });
     return {
-      accepted: (info.accepted?.length ?? 0) > 0,
+      accepted: accepted > 0,
       channel: 'smtp',
       messageId: info.messageId,
       durationMs: Date.now() - started,
+      ...(accepted && rejected ? { partialDelivery: { accepted, rejected } } : {}),
     };
   } catch (error) {
     const message = mailError(error, 'SMTP');
     const detail = error as { code?: string; command?: string; responseCode?: number };
     const rejected = Boolean(detail.responseCode && detail.responseCode >= 400);
     const beforeData = ['CONN', 'AUTH', 'MAIL FROM', 'RCPT TO'].includes(detail.command ?? '') || ['EDNS', 'ECONNREFUSED', 'ENOTFOUND', 'EAUTH'].includes(detail.code ?? '');
-    logger.error(`[smtp] 开发信发送失败 -> ${payload.to}`, message);
+    logger.error('[smtp] 邮件投递失败', { responseCode: detail.responseCode });
     return {
       accepted: false,
       channel: 'smtp',
       error: message,
       retryable: rejected ? detail.responseCode! < 500 : beforeData && detail.code !== 'EAUTH',
       uncertain: !rejected && !beforeData,
-      hardBounce: Boolean(rejected && detail.responseCode! >= 500 && (detail.command === 'RCPT TO' || detail.command === 'MAIL FROM')),
+      hardBounce: Boolean(!payload.cc?.length && !payload.bcc?.length && rejected && detail.responseCode! >= 500 && (detail.command === 'RCPT TO' || detail.command === 'MAIL FROM')),
       durationMs: Date.now() - started,
     };
+  } finally {
+    if (config.smtp.pinnedPersonal) transport.close();
   }
 }
 
@@ -181,6 +194,9 @@ export async function sendMail(payload: SendMailPayload): Promise<SendMailResult
   const config = await getProjectMailConfig(payload.projectId);
   if (!payload.to) {
     return { accepted: false, channel: config.transport, error: '收件人邮箱为空', durationMs: 0 };
+  }
+  if (config.transport === 'smtp' && payload.requireUnsubscribe && !payload.headers?.['List-Unsubscribe']) {
+    return { accepted: false, channel: 'smtp', error: '请先配置买家可访问的 HTTPS 退订地址，再发送开发信', durationMs: 0 };
   }
   if (payload.mailAccountId) {
     if (config.transport !== 'smtp') {
@@ -193,8 +209,10 @@ export async function sendMail(payload: SendMailPayload): Promise<SendMailResult
       const accountConfig = await getMailAccountDeliveryConfig(payload.mailAccountId, payload.projectId, payload.senderUserId);
       if (!accountConfig) return { accepted: false, channel: 'smtp', error: '个人发件邮箱不可用或无权使用', durationMs: 0 };
       return sendViaSmtp(payload, accountConfig);
-    } catch {
-      return { accepted: false, channel: 'smtp', error: '个人发件邮箱凭据不可用，请重新配置并验证', durationMs: 0 };
+    } catch (error) {
+      const message = error instanceof MailEgressError
+        ? mailError(error, 'SMTP') : '个人发件邮箱凭据不可用，请重新配置并验证';
+      return { accepted: false, channel: 'smtp', error: message, durationMs: 0, retryable: error instanceof MailEgressError && error.retryable };
     }
   }
   // 对外发送队列会在进入本层前强制校验 mailAccountId；保留此项目级入口仅供

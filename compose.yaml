@@ -8,9 +8,12 @@ x-server-env: &server-env
   OIDC_SIGNING_KEYRING_PATH: ${OIDC_SIGNING_KEYRING_PATH:-}
   OIDC_ACTIVE_KEY_ID: ${OIDC_ACTIVE_KEY_ID:-}
   OIDC_ALLOW_LOOPBACK: "false"
+  SAMPLE_TRACKING_17TRACK_TOKEN: ${SAMPLE_TRACKING_17TRACK_TOKEN:-}
+  SAMPLE_TRACKING_PROJECT_IDS: ${SAMPLE_TRACKING_PROJECT_IDS:-}
   APP_ENV: ${APP_ENV:-production}
   CRM_EDITION: ${CRM_EDITION:-saas}
   AI_ALLOWED_INTERNAL_ORIGINS: ${AI_ALLOWED_INTERNAL_ORIGINS:-}
+  DEEPSEEK_RELAY_BASE_URL: ${DEEPSEEK_RELAY_BASE_URL:-}
   ENFORCE_PLAN_LIMITS: ${ENFORCE_PLAN_LIMITS:-}
   HOST: 0.0.0.0
   PORT: "5000"
@@ -23,6 +26,9 @@ x-server-env: &server-env
   KNOWLEDGE_RERANKER_DIR: ${KNOWLEDGE_RERANKER_DIR:-}
   KNOWLEDGE_TOKENIZER_DIR: ${KNOWLEDGE_TOKENIZER_DIR:-}
   AI_REQUEST_TIMEOUT_MS: ${AI_REQUEST_TIMEOUT_MS:-110000}
+  AI_MEMORY_EXTRACTION_ENABLED: ${AI_MEMORY_EXTRACTION_ENABLED:-false}
+  DEAL_BRIEFING_ENABLED: ${DEAL_BRIEFING_ENABLED:-false}
+  AI_CONTROLLED_CHAT_ENABLED: ${AI_CONTROLLED_CHAT_ENABLED:-false}
   AI_MAX_OUTPUT_TOKENS: ${AI_MAX_OUTPUT_TOKENS:-4096}
   AI_DAILY_RUN_LIMIT: ${AI_DAILY_RUN_LIMIT:-100}
   AI_DAILY_TOKEN_LIMIT: ${AI_DAILY_TOKEN_LIMIT:-500000}
@@ -50,6 +56,9 @@ x-server-env: &server-env
   SMTP_PASS: ${SMTP_PASS:-}
   SMTP_REQUIRE_TLS: ${SMTP_REQUIRE_TLS:-true}
   IMAP_ENABLED: ${IMAP_ENABLED:-false}
+  LEAD_SERPER_API_KEY: ${LEAD_SERPER_API_KEY:-}
+  LEAD_FIRECRAWL_API_KEY: ${LEAD_FIRECRAWL_API_KEY:-}
+  LEAD_HUNTER_API_KEY: ${LEAD_HUNTER_API_KEY:-}
   METRICS_ENABLED: ${METRICS_ENABLED:-true}
   STORAGE_PROVIDER: ${STORAGE_PROVIDER:-local}
   S3_ENDPOINT: ${S3_ENDPOINT:-}
@@ -128,9 +137,9 @@ services:
       mongo: {condition: service_healthy}
       migrate: {condition: service_completed_successfully}
     restart: unless-stopped
-    stop_grace_period: 20s
+    stop_grace_period: 65s
     logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
-    mem_limit: 1g
+    mem_limit: 3g
     cpus: 1.0
 
   worker:
@@ -157,9 +166,9 @@ services:
       start_period: 30s
       retries: 3
     restart: unless-stopped
-    stop_grace_period: 20s
+    stop_grace_period: 65s
     logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
-    mem_limit: 1g
+    mem_limit: 3g
     cpus: 1.0
 
   web:

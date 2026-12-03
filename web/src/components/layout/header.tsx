@@ -16,7 +16,7 @@ import { ThemeToggle } from './theme-toggle';
 import { LanguageToggle } from './language-toggle';
 import { UserMenu } from './user-menu';
 import { ProjectSwitcher } from './project-switcher';
-import { NAV_ITEMS } from './sidebar';
+import { NAV_ITEMS } from './navigation';
 import { ROUTES } from '@/constants';
 import { useMetaStore } from '@/store/meta.store';
 import { useProjectStore } from '@/store/project.store';

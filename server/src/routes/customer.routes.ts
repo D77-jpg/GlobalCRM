@@ -5,6 +5,7 @@
  */
 import { Router } from 'express';
 import { validate } from '../middleware/validate.middleware';
+import { optionalObjectIdSchema, paginationQuerySchema } from '../validators/common';
 import { requireAuth, requireRole } from '../middleware/auth.middleware';
 import {
   bulkDeleteSchema,
@@ -51,6 +52,8 @@ import {
   checkDuplicatesHandler,
   importCustomersHandler,
   listCustomersHandler,
+  listArchivedCustomersHandler,
+  restoreCustomerHandler,
   listCountriesHandler,
   listIndustriesHandler,
   listOwnersHandler,
@@ -77,6 +80,8 @@ import {
 import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess } from '../utils/pagination';
 import { enrichCustomerContact } from '../services/prospecting/customer-contact.service';
+import { auditRequestContext } from '../services/audit.service';
+import { claimCustomerFromPool, hasCustomerPoolReminder, listCustomerPoolReminders, listCustomerPublicPool, releaseCustomerToPool } from '../services/customer-public-pool.service';
 import {
   deleteAttachmentHandler,
   downloadAttachmentHandler,
@@ -105,22 +110,40 @@ const router = Router();
 router.use(requireAuth);
 
 /* ---------- 静态路径（必须在 /:id 之前） ---------- */
-router.get('/export', validate({ query: listCustomersQuerySchema }), exportCustomersHandler);
+router.get('/export', requireRole('admin', 'project_admin'), validate({ query: listCustomersQuerySchema }), exportCustomersHandler);
 router.get('/template', downloadTemplateHandler);
 router.get('/countries', listCountriesHandler);
 router.get('/industries', listIndustriesHandler);
 router.get('/tags', listTagsHandler);
 // 负责人名单本质是「用户花名册」，仅管理员分配客户时需要，对业务员隐藏
-router.get('/owners', requireRole('admin'), listOwnersHandler);
+router.get('/owners', listOwnersHandler);
 // 查重预检：新建客户前先问一句「库里是不是已经有了」
 router.get('/duplicates', validate({ query: duplicateCheckQuerySchema }), checkDuplicatesHandler);
+router.get('/recycle-bin', requireRole('admin', 'project_admin'), validate({ query: paginationQuerySchema.extend({ id: optionalObjectIdSchema }) }), listArchivedCustomersHandler);
+router.post('/recycle-bin/:id/restore', requireRole('admin', 'project_admin'), validate({ params: idParamsSchema }), restoreCustomerHandler);
+const poolPage = paginationQuerySchema.pick({ page: true, limit: true });
+router.get('/public-pool', validate({ query: poolPage }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await listCustomerPublicPool(req.user!, poolPage.parse(req.query)));
+}));
+router.get('/public-pool/reminders', validate({ query: poolPage }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await listCustomerPoolReminders(req.user!, poolPage.parse(req.query)));
+}));
+router.get('/public-pool/reminder-status', asyncHandler(async (req, res) => {
+  sendSuccess(res, { projectId: req.user!.projectId, available: await hasCustomerPoolReminder(req.user!) });
+}));
+router.post('/public-pool/:id/release', validate({ params: idParamsSchema }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await releaseCustomerToPool(req.user!, req.params.id, auditRequestContext(req).requestId));
+}));
+router.post('/public-pool/:id/claim', validate({ params: idParamsSchema }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await claimCustomerFromPool(req.user!, req.params.id, auditRequestContext(req).requestId));
+}));
 
 /* ---------- 集合级操作 ---------- */
 router.get('/', validate({ query: listCustomersQuerySchema }), listCustomersHandler);
 router.post('/', validate({ body: createCustomerSchema }), createCustomerHandler);
 router.post('/import', validate({ body: importCustomersSchema }), importCustomersHandler);
 router.post('/bulk/status', validate({ body: bulkUpdateStatusSchema }), bulkStatusHandler);
-router.post('/bulk/delete', validate({ body: bulkDeleteSchema }), bulkDeleteHandler);
+router.post('/bulk/delete', requireRole('admin', 'project_admin'), validate({ body: bulkDeleteSchema }), bulkDeleteHandler);
 router.post('/bulk/tags/add', validate({ body: bulkAddTagsSchema }), bulkAddTagsHandler);
 router.post('/bulk/tags/remove', validate({ body: bulkRemoveTagsSchema }), bulkRemoveTagsHandler);
 // 分配负责人是管理员专属：严格分配制下业务员不能转移客户归属
@@ -133,7 +156,7 @@ router.post('/bulk/draft-cleanup', validate({ body: bulkDraftCleanupSchema }), b
 
 /* ---------- 单条操作 ---------- */
 // 转交跟进：管理员把客户和后续跟进交给另一位业务员，并停止原自动开发。
-router.post('/:id/handoff', requireRole('admin'), validate({ params: idParamsSchema, body: handoffCustomerSchema }), handoffCustomerHandler);
+router.post('/:id/handoff', validate({ params: idParamsSchema, body: handoffCustomerSchema }), handoffCustomerHandler);
 router.post('/:id/enrich-contact', validate({ params: idParamsSchema }), asyncHandler(async (req, res) => {
   const { useHunter, promoteIfGeneric } = (req.body ?? {}) as { useHunter?: boolean; promoteIfGeneric?: boolean };
   sendSuccess(res, await enrichCustomerContact(req.params.id, req.user!, { useHunter, promoteIfGeneric }));

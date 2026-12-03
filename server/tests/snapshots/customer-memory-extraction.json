@@ -1,0 +1,6 @@
+{
+  "status": "ready",
+  "candidateKeys": ["expectedSourceFingerprint", "expectedVersion", "field", "needsChoice", "sourceId", "sourceKind", "value"],
+  "sourceKeys": ["fingerprint", "id", "kind"],
+  "scope": { "selectedSourcesOnly": true, "completeCustomerHistory": false, "approvalsCreated": 0, "memoriesWritten": 0 }
+}

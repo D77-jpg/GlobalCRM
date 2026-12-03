@@ -6,6 +6,26 @@ import { projectBrandPackagesMigration } from './015-project-brand-packages';
 import { outreachCompleteIndexesMigration } from './016-outreach-complete-indexes';
 import { workbenchUpgradeIndexesMigration } from './017-workbench-upgrade-indexes';
 import { omnichannelInboxIndexesMigration } from './018-omnichannel-inbox-indexes';
+import { personalSentMailMigration } from './019-personal-sent-mail';
+import { groupReplyMigration } from './020-group-mail-reply';
+import { customerRecycleMigration } from './021-customer-recycle-bin';
+import { channelMediaMigration } from './022-channel-media';
+import { quotationExchangeRateMigration } from './023-quotation-exchange-rate';
+import { runtimeSafetyMigration } from './024-runtime-safety';
+import { accountContactsDealsMigration } from './025-account-contacts-deals';
+import { salesGovernanceMigration } from './026-sales-governance';
+import { inquiryQuotationAttachmentMigration } from './027-inquiry-quotation-attachment';
+import { sampleOrderMigration } from './028-sample-order';
+import { proformaPaymentLedgerMigration } from './029-proforma-payment-ledger';
+import { tradeShipmentMigration } from './030-trade-shipment';
+import { inboundSpecificationMigration } from './031-inbound-specification';
+import { controlledSalesActionsMigration } from './032-controlled-sales-actions';
+import { dealRadarMigration } from './033-deal-radar';
+import { salesWorkMigration } from './034-sales-work';
+import { customerMemoryAutomationMigration } from './035-customer-memory-automation';
+import { memoryMailScanMigration } from './036-memory-mail-scan';
+import { inboundReplyStrategiesMigration } from './037-inbound-reply-strategies';
+import { dealBriefingMigration } from './038-deal-briefing';
 import {globalSiteWebhookMigration} from './010-globalsite-webhooks';
 import {globalSiteInquiryMigration} from './009-globalsite-inquiries';
 import { defaultOrganizationMigration } from './001-default-organization';
@@ -38,4 +58,24 @@ export const migrations: Migration[] = [
   outreachCompleteIndexesMigration,
   workbenchUpgradeIndexesMigration,
   omnichannelInboxIndexesMigration,
+  personalSentMailMigration,
+  groupReplyMigration,
+  customerRecycleMigration,
+  channelMediaMigration,
+  quotationExchangeRateMigration,
+  runtimeSafetyMigration,
+  accountContactsDealsMigration,
+  salesGovernanceMigration,
+  inquiryQuotationAttachmentMigration,
+  sampleOrderMigration,
+  proformaPaymentLedgerMigration,
+  tradeShipmentMigration,
+  inboundSpecificationMigration,
+  controlledSalesActionsMigration,
+  dealRadarMigration,
+  salesWorkMigration,
+  customerMemoryAutomationMigration,
+  memoryMailScanMigration,
+  inboundReplyStrategiesMigration,
+  dealBriefingMigration,
 ];

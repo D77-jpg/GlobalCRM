@@ -1,3 +1,4 @@
+import { trackBackgroundRun } from '../background/in-flight';
 import { randomUUID, createHash } from 'node:crypto';
 import { IntegrationInquiry, IntegrationInquiryAttachment } from '../models/IntegrationInquiry';
 import { Project } from '../models';
@@ -47,7 +48,7 @@ export async function tickInquiryAttachments() {
 }
 export function startInquiryAttachmentWorker() { if (timer)
     return; timer = setInterval(() => { if (!running)
-    running = tickInquiryAttachments().catch(() => undefined).finally(() => { running = undefined; }); }, 1500); }
+    running = trackBackgroundRun(() => tickInquiryAttachments()).catch(() => undefined).finally(() => { running = undefined; }); }, 1500); }
 export function stopInquiryAttachmentWorker() { if (timer)
     clearInterval(timer); timer = undefined; }
 export async function downloadStoredInquiryAttachment(id: string, attachmentId: string, actor: AuthUser) {

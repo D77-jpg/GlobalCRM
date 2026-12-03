@@ -8,7 +8,8 @@
  *  - 导出 Excel、审核草稿连续流转、重新发送与批量删除
  */
 import * as React from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { useWorkspaceNavigate as useNavigate } from '@/hooks/use-workspace-navigate';
 import { toast } from 'sonner';
 import {
   CheckCircle2,

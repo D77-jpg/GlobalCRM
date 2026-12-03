@@ -76,12 +76,12 @@ export function useTags(): void {
 }
 
 /** 负责人下拉数据（仅管理员：用于分配客户 / 负责人筛选，业务员无此 UI 也无需全量用户） */
-export function useOwners(): void {
+export function useOwners(canManageSales = false): void {
   const isAdmin = useAuthStore(selectIsAdmin);
   const fetchOwners = useCustomerStore((state) => state.fetchOwners);
   useEffect(() => {
-    if (isAdmin) void fetchOwners();
-  }, [isAdmin, fetchOwners]);
+    if (isAdmin || canManageSales) void fetchOwners();
+  }, [isAdmin, canManageSales, fetchOwners]);
 }
 
 /* ------------------------------------------------------------------ */

@@ -377,6 +377,8 @@ GlobalCRM/
 
 ## 文档索引
 
+- **升级与发布** [升级路线图与进度](docs/operations/upgrade-roadmap.md) · [升级发布手册](docs/operations/upgrade-release.md)
+
 - **版本与发布**：[CHANGELOG.md](CHANGELOG.md) · [环境、迁移与发布](docs/P3-环境与发布.md) · [品牌与命名规范](docs/brand-guidelines.md)
 - **运维与部署**：[团队单业务本机部署与拆分指南](docs/operations/single-project-local-deploy.md) · [Docker 运行说明](docs/operations/docker-runtime.md) · [MongoDB 备份与恢复](docs/operations/mongo-backup.md)
 - **外部集成**：[Integration API v1 总览](docs/integration/README.md) · [OpenAPI 契约](docs/integration/integration-v1.openapi.yaml) · [C2 凭证管理](docs/integration/C2-凭证管理.md) · [J1/C3 询盘写入](docs/integration/J1-C3-询盘写入.md) · [C4 Webhook](docs/integration/C4-webhook.md) · [C5 OAuth 部署](docs/integration/oauth-部署.md)

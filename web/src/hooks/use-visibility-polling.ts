@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useWorkspacePage } from '@/components/workspace/workspace-context';
 
 /**
  * Visibility-aware, non-overlapping polling hook.
@@ -9,6 +10,8 @@ export function useVisibilityPolling(
   intervalMs: number,
   enabled = true,
 ): void {
+  const page = useWorkspacePage();
+  enabled = enabled && (!page || page.visible);
   const cbRef = React.useRef(callback);
   cbRef.current = callback;
 

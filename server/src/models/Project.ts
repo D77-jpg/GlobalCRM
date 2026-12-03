@@ -1,5 +1,6 @@
 import './tenant-setup';
 import { Schema, model, Types, type HydratedDocument, type Model } from 'mongoose';
+import { quotationExchangeRateDefinition, type QuotationExchangeRate } from './quotation-exchange-rate';
 
 export type ProjectStatus = 'active' | 'archived';
 
@@ -27,6 +28,18 @@ export interface ProjectIndustryRule {
   excludedPattern?: string;
   keywords: string[];
   priority?: number;
+}
+
+export const RFQ_TRADE_FIELDS = ['product', 'material', 'size', 'qty', 'logo', 'color', 'print', 'closure', 'insert', 'packaging'] as const;
+export type RfqTradeField = typeof RFQ_TRADE_FIELDS[number];
+export interface ProjectTradePack {
+  version: number;
+  requiredRfqFields: RfqTradeField[];
+  minimumQuantity: number;
+  sizeDimensions: number;
+  packagingChecks: boolean;
+  ownDomains: string[];
+  customsMaterials: { label: string; terms: string[] }[];
 }
 
 export interface ProjectGuardrailRedline {
@@ -95,6 +108,13 @@ export interface ProjectMailCompliance {
   trackingEnabled: boolean;
 }
 
+export interface ProjectSalesTeam {
+  _id: Types.ObjectId;
+  name: string;
+  leadId: Types.ObjectId;
+  memberIds: Types.ObjectId[];
+}
+
 export interface IProject {
   organizationId?: Types.ObjectId;
   name: string;
@@ -114,10 +134,14 @@ export interface IProject {
   coverImage?: string;
   /** Brand, offer, outreach focus and signature edited in project settings. */
   brandProfile?: ProjectBrandProfile;
+  tradePack?: ProjectTradePack;
   /** Sending compliance controls (warm-up and project-level daily cap). */
   mailCompliance?: ProjectMailCompliance;
   /** Set by the first-use checklist; null/undefined means onboarding is pending. */
   onboardingCompletedAt?: Date;
+  quotationExchangeRate?: QuotationExchangeRate;
+  salesTeams?: ProjectSalesTeam[];
+  salesTeamsVersion?: number;
   status: ProjectStatus;
   isDefault: boolean;
   createdBy?: Types.ObjectId;
@@ -127,6 +151,12 @@ export interface IProject {
 
 export type ProjectDocument = HydratedDocument<IProject>;
 export type ProjectModel = Model<IProject>;
+
+const ProjectSalesTeamSchema = new Schema<ProjectSalesTeam>({
+  name: { type: String, required: true, trim: true, maxlength: 80 },
+  leadId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
+  memberIds: { type: [Schema.Types.ObjectId], ref: 'User', default: [] },
+});
 
 const ProjectSchema = new Schema<IProject>(
   {
@@ -140,6 +170,8 @@ const ProjectSchema = new Schema<IProject>(
       match: [/^[a-z0-9]+(?:-[a-z0-9]+)*$/, '项目标识只能包含小写字母、数字和连字符'],
     },
     code: { type: String, required: true, trim: true, uppercase: true, maxlength: 30 },
+    salesTeams: { type: [ProjectSalesTeamSchema], default: undefined, select: false },
+    salesTeamsVersion: { type: Number, min: 0, select: false },
     industry: { type: String, trim: true, maxlength: 120 },
     companyName: { type: String, required: true, trim: true, maxlength: 200 },
     website: { type: String, trim: true, maxlength: 300 },
@@ -154,6 +186,23 @@ const ProjectSchema = new Schema<IProject>(
     logoImage: { type: String, maxlength: 600000 },
     // Compressed data URL (browser downscales to <=1280px) or an absolute https URL.
     coverImage: { type: String, maxlength: 600000 },
+    tradePack: {
+      type: new Schema<ProjectTradePack>({
+        version: { type: Number, required: true, min: 1 },
+        requiredRfqFields: { type: [String], enum: RFQ_TRADE_FIELDS, required: true },
+        minimumQuantity: { type: Number, required: true, min: 1 },
+        sizeDimensions: { type: Number, required: true, min: 0, max: 3 },
+        packagingChecks: { type: Boolean, required: true },
+        ownDomains: { type: [String], default: [] },
+        customsMaterials: {
+          type: [new Schema({
+            label: { type: String, required: true },
+            terms: { type: [String], required: true },
+          }, { _id: false, skipTenant: true } as never)],
+          default: [],
+        },
+      }, { _id: false, skipTenant: true } as never),
+    },
     brandProfile: {
       brandKey: { type: String, enum: ['genesis', 'ironhue', 'velaturo', 'general'] },
       pricingMode: { type: String, enum: ['catalog_tiered', 'costing_approved'] },
@@ -243,6 +292,7 @@ const ProjectSchema = new Schema<IProject>(
       trackingEnabled: { type: Boolean, default: true },
     },
     onboardingCompletedAt: Date,
+    quotationExchangeRate: { type: quotationExchangeRateDefinition },
     status: { type: String, enum: ['active', 'archived'], default: 'active', index: true },
     isDefault: { type: Boolean, default: false },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' },

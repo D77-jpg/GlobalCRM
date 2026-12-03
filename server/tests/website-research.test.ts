@@ -56,8 +56,12 @@ before(async()=>{
  memory=await MongoMemoryServer.create({instance:{dbName:'website_research_fictional'}});mongoose=await import('mongoose');await mongoose.connect(memory.getUri('website_research_fictional'));
  models=await import('../src/models');service=await import('../src/services/website/research.service');Research=(await import('../src/models/WebsiteResearch')).WebsiteResearch;
  await Promise.all([Research.init(),models.Customer.init()]);
- await models.Project.insertMany([{_id:projectId,name:'Genesis FICTIONAL',slug:'genesis-fixture',code:'GENESIS-TEST',companyName:'FICTIONAL Bags',mailProfileKey:'fixture'},{_id:otherProject,name:'IRONHUE FICTIONAL',slug:'ironhue',code:'IRONHUE-TEST',companyName:'FICTIONAL Weights',mailProfileKey:'fixture'}]);
- await models.User.insertMany([userId,otherUser].map((id,i)=>({_id:id,username:i?'other-fixture':actor.username,displayName:'Fictional Seller',passwordHash:randomBytes(32).toString('hex'),role:'user',status:'active',projectIds:[projectId,otherProject]})));
+ const {ensureDefaultOrganization}=await import('../src/services/organization.service');
+ const organization=await ensureDefaultOrganization();
+ const organizationId=organization._id;
+ actor.organizationId=other.organizationId=foreign.organizationId=String(organizationId);
+ await models.Project.insertMany([{organizationId,_id:projectId,name:'Genesis FICTIONAL',slug:'genesis-fixture',code:'GENESIS-TEST',companyName:'FICTIONAL Bags',mailProfileKey:'fixture'},{organizationId,_id:otherProject,name:'IRONHUE FICTIONAL',slug:'ironhue',code:'IRONHUE-TEST',companyName:'FICTIONAL Weights',mailProfileKey:'fixture'}]);
+ await models.User.insertMany([userId,otherUser].map((id,i)=>({organizationId,_id:id,username:i?'other-fixture':actor.username,displayName:'Fictional Seller',passwordHash:randomBytes(32).toString('hex'),role:'user',status:'active',projectIds:[projectId,otherProject]})));
  const {createApp}=await import('../src/app');server=createServer(createApp());await new Promise<void>(r=>server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+(server.address() as {port:number}).port+'/api';
  const {signToken}=await import('../src/services/auth.service');token=signToken({id:actor.id,username:actor.username,displayName:actor.displayName,role:actor.role}).token;
 });
@@ -270,4 +274,26 @@ test('customer analysis is a source brief, never an email rewrite or extra draft
  const before={customers:await models.Customer.countDocuments(),letters:await models.DevelopmentLetter.countDocuments(),followups:await models.FollowUp.countDocuments()};
  const result=await sendAgentMessage(session.id,'请只做分析，说明这个客户的经营方式和开发角度，不要起草邮件。',actor,undefined,provider);assert.equal(result.degraded,false);assert.match(result.assistantMessage.content,/官网观察/);assert.match(result.assistantMessage.content,/还不知道什么/);assert.match(result.assistantMessage.content,/300 pcs/);assert.match(result.assistantMessage.content,/USD 1 target/);assert.match(result.assistantMessage.content,/\[查看原文\]\(https:\/\//);assert.match(result.assistantMessage.content,/不是我方承诺/);assert.doesNotMatch(result.assistantMessage.content,/Hello,|Thank you for getting in touch|Best regards/);assert.deepEqual({customers:await models.Customer.countDocuments(),letters:await models.DevelopmentLetter.countDocuments(),followups:await models.FollowUp.countDocuments()},before);
  await models.Customer.updateOne({_id:c.id},{$set:{ownerId:otherUser}});await assert.rejects(()=>sendAgentMessage(session.id,'分析这个客户',actor,undefined,provider));
+});
+
+test('customer brief reads separate saved RFQs instead of declaring buyer quantity absent from an empty profile',async()=>{
+ const {customerBrief}=await import('../src/services/agent/customer-brief');
+ const c=await models.Customer.create({projectId,ownerId:userId,name:'Fictional unfilled-profile buyer'});
+ const first=await models.CustomerRfq.create({projectId,customerId:c.id,rfqNo:'BRIEF-'+new Types.ObjectId(),title:'Fictional sleeve order',status:'quoted',lines:[{product:'Linen protective sleeves',qty:'640/1280',size:'19 x 26 cm',material:'linen',approvedUnitPrice:8329.17,approvedCurrency:'USD',pricingStatus:'approved'}]});
+ const second=await models.CustomerRfq.create({projectId,customerId:c.id,rfqNo:'BRIEF-'+new Types.ObjectId(),title:'Fictional cartons',status:'missing_info',lines:[{product:'Printed cartons',qty:'245',color:'PMS 432'}]});
+ const counts=async()=>({rfqs:await models.CustomerRfq.countDocuments(),letters:await models.DevelopmentLetter.countDocuments(),followups:await models.FollowUp.countDocuments()});const before=await counts();
+ const result=await customerBrief(c.id,actor);assert.match(result,new RegExp(first.rfqNo));assert.match(result,new RegExp(second.rfqNo));assert.match(result,/640\/1280/);assert.match(result,/245/);assert.match(result,/Linen protective sleeves/);assert.match(result,/Printed cartons/);assert.match(result,/已转报价/);assert.match(result,/待补规格/);assert.match(result,/不能合并为同一笔/);assert.doesNotMatch(result,/8329\.17|内部核价/);assert.doesNotMatch(result.split('**还不知道什么**')[1],/采购数量/);assert.deepEqual(await counts(),before);
+});
+
+test('brief purchase evidence stays customer/project scoped and explicitly bounds both records and lines',async()=>{
+ const {customerBrief}=await import('../src/services/agent/customer-brief');const c=await models.Customer.create({projectId,ownerId:userId,name:'Fictional bounded RFQ buyer'}),sibling=await models.Customer.create({projectId,ownerId:userId,name:'Fictional other buyer'});
+ for(let i=0;i<4;i++)await models.CustomerRfq.create({projectId,customerId:c.id,rfqNo:'LIMIT-'+new Types.ObjectId(),title:'Fictional independent order '+i,status:'draft',lines:Array.from({length:5},(_,j)=>({product:'Protective cover '+i+'-'+j,qty:j===0?'':String(315+j)}))});
+ await models.CustomerRfq.create({projectId,customerId:sibling.id,rfqNo:'SIBLING-'+new Types.ObjectId(),title:'Not this customer',lines:[{product:'FORBIDDEN_OTHER_CUSTOMER_PRODUCT',qty:'777'}]});
+ await models.CustomerRfq.create({projectId:otherProject,customerId:c.id,rfqNo:'FOREIGN-'+new Types.ObjectId(),title:'Not this project',lines:[{product:'FORBIDDEN_OTHER_PROJECT_PRODUCT',qty:'888'}]});
+ const result=await customerBrief(c.id,actor);assert.match(result,/仅展示最近 3 份/);assert.match(result,/另有采购需求未在本次展开/);assert.match(result,/共 5 行，仅展示前 3 行/);assert.match(result,/数量未填写/);assert.doesNotMatch(result,/FORBIDDEN_OTHER_CUSTOMER_PRODUCT|FORBIDDEN_OTHER_PROJECT_PRODUCT/);await models.Customer.updateOne({_id:c.id},{$set:{ownerId:otherUser}});await assert.rejects(()=>customerBrief(c.id,actor));
+});
+
+test('empty RFQ and no RFQ are reported as read scope rather than buyer intent or seller promises',async()=>{
+ const {customerBrief}=await import('../src/services/agent/customer-brief');const c=await models.Customer.create({projectId,ownerId:userId,name:'Fictional empty RFQ buyer'});const noRecord=await customerBrief(c.id,actor);assert.match(noRecord,/本次未查到已保存采购需求/);
+ await models.CustomerRfq.create({projectId,customerId:c.id,rfqNo:'EMPTY-'+new Types.ObjectId(),title:'Incomplete request',status:'draft',lines:[]});const empty=await customerBrief(c.id,actor);assert.match(empty,/尚未保存商品明细/);assert.match(empty,/采购数量/);assert.match(empty,/不代表我方报价或承诺/);
 });

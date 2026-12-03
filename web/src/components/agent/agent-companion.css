@@ -1,0 +1,21 @@
+.companion-dock { position: fixed; z-index: 40; width: 96px; height: 104px; }
+.companion-pet { display: block; width: 96px; height: 104px; border-radius: 18px; touch-action: none; cursor: grab; }
+.companion-pet:active { cursor: grabbing; }
+.companion-pet:focus-visible, .companion-hide:focus-visible, .companion-restore:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 3px; }
+.companion-sprite { display: block; width: 96px; height: 104px; background-image: url('/assets/ai-companion/corgi.webp'); background-repeat: no-repeat; background-size: 768px 936px; background-position-y: calc(var(--pet-row) * -104px); image-rendering: pixelated; pointer-events: none; animation: companion-frames var(--pet-duration) steps(var(--pet-count)) infinite; }
+@keyframes companion-frames { from { background-position-x: 0; } to { background-position-x: calc(var(--pet-count) * -96px); } }
+.companion-hide { position: absolute; top: -14px; right: -10px; display: flex; width: 44px; height: 44px; align-items: center; justify-content: center; border-radius: 50%; color: hsl(var(--muted-foreground)); }
+.companion-hide:hover { color: hsl(var(--foreground)); background: hsl(var(--muted) / .7); }
+.companion-status { position: absolute; bottom: 100%; right: 0; white-space: nowrap; max-width: min(240px, calc(100vw - 28px)); overflow: hidden; text-overflow: ellipsis; border: 1px solid hsl(var(--border)); background: hsl(var(--card)); color: hsl(var(--foreground)); border-radius: 10px; padding: 6px 10px; font-size: 12px; box-shadow: var(--shadow-sm); pointer-events: none; }
+.companion-restore { position: fixed; bottom: 20px; right: 20px; z-index: 40; display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; border: 1px solid hsl(var(--border)); border-radius: 50%; background: hsl(var(--card)); box-shadow: var(--shadow-sm); color: hsl(var(--foreground)); }
+.companion-dodged { position: fixed; right: 0; bottom: 140px; z-index: 40; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 6px 10px 6px 12px; border: 1px solid hsl(var(--border)); border-right: 0; border-radius: 9999px 0 0 9999px; background: hsl(var(--card)); color: hsl(var(--foreground)); font-size: 12px; font-weight: 500; box-shadow: var(--shadow-sm); transition: transform 160ms ease, background-color 160ms ease; }
+.companion-dodged:hover { background: hsl(var(--muted)); }
+.companion-dodged:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
+.companion-dodged-dot { width: 7px; height: 7px; border-radius: 9999px; background: hsl(var(--primary)); }
+.companion-panel { position: fixed; z-index: 40; display: flex; min-height: 0; flex-direction: column; overflow: hidden; border: 1px solid hsl(var(--border)); border-radius: 18px; background: hsl(var(--card)); color: hsl(var(--foreground)); box-shadow: var(--shadow-pop); }
+.companion-panel [role='tabpanel'][data-state='inactive'] { display: none; }
+.companion-briefing-badge { position: absolute; right: 8px; bottom: calc(100% + 22px); max-width: 112px; min-height: 30px; border: 1px solid hsl(var(--border)); border-radius: 9px; padding: 5px 10px; white-space: nowrap; background: hsl(var(--card)); color: hsl(var(--foreground)); font-size: 11px; line-height: 1.6; box-shadow: var(--shadow-sm); }
+.companion-briefing-badge:hover { background: hsl(var(--muted)); }
+.companion-briefing-badge:focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 3px; }
+@media (max-width: 639px) { .companion-briefing-badge { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { .companion-sprite { animation: none; } }

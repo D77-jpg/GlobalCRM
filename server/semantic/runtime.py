@@ -151,7 +151,7 @@ def main(request=None):
         sys.addaudithook(audit)
         globals()["_native_audit"] = True
     options = ort.SessionOptions()
-    options.intra_op_num_threads = 4
+    options.intra_op_num_threads = 1
     options.inter_op_num_threads = 1
     options.enable_mem_pattern = False
     options.log_severity_level = 3

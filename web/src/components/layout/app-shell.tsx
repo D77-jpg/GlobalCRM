@@ -6,7 +6,8 @@
  * 与温润象牙白内容区。移动端自动收起为抽屉。
  */
 import * as React from 'react';
-import { Outlet, useLocation } from 'react-router-dom';
+import { useLocation } from 'react-router-dom';
+import { BusinessWorkspace } from '@/components/workspace/business-workspace';
 import { Sidebar } from './sidebar';
 import { Header } from './header';
 import { useUiStore } from '@/store/ui.store';
@@ -17,6 +18,8 @@ import { CommandPalette } from './command-palette';
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog';
 import { selectIsReadOnly, useAuthStore } from '@/store/auth.store';
 import { useI18n } from '@/i18n';
+import { AgentCompanion } from '@/components/agent/agent-companion';
+import { useProjectStore } from '@/store/project.store';
 
 const LazyAgentPanel = React.lazy(() =>
   import('@/components/agent/agent-panel').then((m) => ({ default: m.AgentPanel })),
@@ -28,6 +31,8 @@ const SIDEBAR_WIDTH_COLLAPSED = '4.25rem';
 export function AppShell(): React.JSX.Element {
   const { t } = useI18n();
   const readOnly = useAuthStore(selectIsReadOnly);
+  const actorId = useAuthStore(s => s.user?.id);
+  const projectId = useProjectStore(s => s.activeProject?.id);
   const collapsed = useUiStore((state) => state.sidebarCollapsed);
   const toggleSidebar = useUiStore((state) => state.toggleSidebar);
   const mobileNavOpen = useUiStore((state) => state.mobileNavOpen);
@@ -80,17 +85,15 @@ export function AppShell(): React.JSX.Element {
             id="workspace-main"
             ref={scrollRef}
             tabIndex={-1}
-            className="workspace-main no-print min-w-0 flex-1 overflow-y-auto bg-background px-4 py-4 sm:px-6 sm:py-5 lg:px-7 xl:px-8"
+            className="workspace-main no-print flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-background"
           >
-            <div className="mx-auto min-w-0 w-full max-w-[var(--workspace-content-width)]">
               {readOnly ? (
                 <div role="status" className="mb-4 flex items-start gap-2.5 rounded-xl border border-amberx/25 bg-amberx-soft/75 px-3.5 py-2.5 text-xs text-amberx">
                   <span className="mt-1 h-1.5 w-1.5 shrink-0 rounded-full bg-amberx" aria-hidden />
                   <span><strong className="font-semibold">{t('role.readOnlyTitle')}</strong> · {t('role.readOnlyDesc')}</span>
                 </div>
               ) : null}
-              <Outlet />
-            </div>
+              <BusinessWorkspace />
           </main>
         </div>
       </div>
@@ -109,9 +112,10 @@ export function AppShell(): React.JSX.Element {
 
       <ScratchpadPanel />
       <CommandPalette />
+      <AgentCompanion />
       {agentMounted ? (
         <React.Suspense fallback={null}>
-          <LazyAgentPanel />
+          <LazyAgentPanel key={`${actorId}:${projectId}`} />
         </React.Suspense>
       ) : null}
     </div>

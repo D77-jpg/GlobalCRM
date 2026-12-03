@@ -1,3 +1,5 @@
+import { reportQuotationAmount } from './quotation-exchange-rate.service';
+import { roundMoney } from '../models/Quotation';
 import { createHash } from 'node:crypto';
 import { Types, type FilterQuery } from 'mongoose';
 import { ApiError } from '../utils/ApiError';
@@ -8,6 +10,8 @@ import { Prospect } from '../models/Prospect';
 import { encryptCredential } from './credential-crypto';
 import { resolveAgentProvider } from './agent/ai-settings.service';
 import { resolveCustomsProviderAdapter } from './customs/providers';
+import { findProjectTradePack } from './project-trade-pack.service';
+import { escapeRegExp } from '../utils/text';
 import {
   CustomsAlert,
   CustomsCompany,
@@ -636,11 +640,17 @@ export async function getCustomerCustomsEvidence(
   // 2. Imported categories & materials
   const categorySet = new Set<string>();
   const materialSet = new Set<string>();
+  const pack = await findProjectTradePack(projectId);
+  const materialPatterns: [string, RegExp][] = pack
+    ? pack.customsMaterials.map(({ label, terms }) => [
+      label, new RegExp('(?<![a-z0-9])(?:' + terms.map(escapeRegExp).join('|') + ')(?![a-z0-9])', 'i'),
+    ])
+    : CUSTOMS_MATERIAL_PATTERNS;
   for (const s of shipments) {
     const desc = String(s.productDescription ?? '').trim();
     if (desc) categorySet.add(desc.slice(0, 80));
     if (s.hsCode) categorySet.add(`HS ${s.hsCode}`);
-    for (const [label, regex] of CUSTOMS_MATERIAL_PATTERNS) {
+    for (const [label, regex] of materialPatterns) {
       if (regex.test(desc)) materialSet.add(label);
     }
   }
@@ -1006,8 +1016,9 @@ export async function getCustomsAttribution(projectId: Types.ObjectId) {
     ],
   }).select('status createdAt').lean();
   const quotations = customerIds.length
-    ? await Quotation.find({ projectId, customerId: { $in: customerIds } }).select('status totalAmount currency customerId').lean()
+    ? await Quotation.find({ projectId, customerId: { $in: customerIds } }).select('status totalAmount currency exchangeRate customerId').lean()
     : [];
+  const amounts = quotations.map(quotation => reportQuotationAmount(quotation, false));
   const prospectStatus = prospects.reduce<Record<string, number>>((acc, prospect) => {
     acc[prospect.status] = (acc[prospect.status] ?? 0) + 1;
     return acc;
@@ -1022,7 +1033,9 @@ export async function getCustomsAttribution(projectId: Types.ObjectId) {
     quotations: {
       total: quotations.length,
       accepted: quotations.filter((quotation) => quotation.status === 'accepted').length,
-      value: quotations.reduce((sum, quotation) => sum + Number(quotation.totalAmount ?? 0), 0),
+      value: roundMoney(amounts.reduce<number>((sum, amount) => sum + (amount ?? 0), 0)),
+      currency: 'USD' as const,
+      unconvertedCount: amounts.filter(amount => amount === undefined).length,
     },
   };
 }

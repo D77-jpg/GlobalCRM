@@ -9,6 +9,14 @@ import type {KnowledgeReview} from '../services/agent/knowledge-types';
 import { Schema, model, Types, type HydratedDocument, type Model } from 'mongoose';
 import { LETTER_STATUS, MAIL_CHANNEL, type LetterStatus, type MailChannel } from '../constants';
 
+export interface QuotationLetterAttachment {
+  inquiryId?: Types.ObjectId;
+  quotationId: Types.ObjectId;
+  quotationNo: string;
+  version: number;
+  etag: string;
+}
+
 export interface IDevelopmentLetter {
   knowledgeReview?: KnowledgeReview;
   knowledgeRechecks?:Record<string,unknown>[];
@@ -21,6 +29,10 @@ export interface IDevelopmentLetter {
   recipientName: string;
   /** 收件人邮箱（快照） */
   recipientEmail: string;
+  cc?: string[];
+  bcc?: string[];
+  replyToMailId?: Types.ObjectId;
+  partialDelivery?: { accepted: number; rejected: number };
   /** 邮件主题 */
   subject: string;
   /** 发送时使用的项目发件身份快照 */
@@ -83,6 +95,7 @@ export interface IDevelopmentLetter {
   mailKind?: 'outreach' | 'inbound_reply' | 'transactional';
   /** 附加的产品资料附件 ID 列表 */
   attachmentIds?: Types.ObjectId[];
+  quotationAttachment?: QuotationLetterAttachment;
   /** 这是本轮开发中的第几封（1=首次开发信，2/3=跟进；回复类邮件不记） */
   outreachStep?: number;
   tracking?: {
@@ -151,6 +164,10 @@ const DevelopmentLetterSchema = new Schema<IDevelopmentLetter>(
       },
       index: true,
     },
+    cc: { type: [String], default: undefined },
+    bcc: { type: [String], default: undefined, select: false },
+    replyToMailId: { type: Schema.Types.ObjectId, ref: 'MailMessage' },
+    partialDelivery: { type: new Schema({ accepted: Number, rejected: Number }, { _id: false }) },
     subject: {
       type: String,
       trim: true,
@@ -211,6 +228,15 @@ const DevelopmentLetterSchema = new Schema<IDevelopmentLetter>(
     markAsDeveloped: { type: Boolean, default: true },
     mailKind: { type: String, enum: ['outreach', 'inbound_reply', 'transactional'], default: 'outreach' },
     attachmentIds: [{ type: Schema.Types.ObjectId, ref: 'CustomerAttachment' }],
+    quotationAttachment: {
+      type: new Schema<QuotationLetterAttachment>({
+        inquiryId: { type: Schema.Types.ObjectId, ref: 'IntegrationInquiry' },
+        quotationId: { type: Schema.Types.ObjectId, ref: 'Quotation', required: true },
+        quotationNo: { type: String, required: true, maxlength: 60 },
+        version: { type: Number, min: 1, required: true },
+        etag: { type: String, required: true, maxlength: 128 },
+      }, { _id: false }),
+    },
     outreachStep: { type: Number, min: 1, max: 3 },
     effectsPending: { type: Boolean, default: false },
     tracking: {
@@ -268,11 +294,14 @@ const DevelopmentLetterSchema = new Schema<IDevelopmentLetter>(
 // 客户详情页按时间倒序拉取历史
 DevelopmentLetterSchema.index({ projectId: 1, customerId: 1, sentAt: -1 });
 DevelopmentLetterSchema.index({ projectId: 1, status: 1, createdAt: -1 });
+DevelopmentLetterSchema.index({ organizationId: 1, projectId: 1, status: 1, updatedAt: -1, _id: -1 }, { name: 'inbox_draft_order' });
+DevelopmentLetterSchema.index({ organizationId: 1, projectId: 1, replyToMailId: 1, status: 1 }, { name: 'inbox_reply_source' });
 DevelopmentLetterSchema.index(
   { projectId: 1, requestKey: 1 },
   { unique: true, partialFilterExpression: { requestKey: { $type: 'string' } } },
 );
 DevelopmentLetterSchema.index({ projectId: 1, status: 1, nextAttemptAt: 1 });
+DevelopmentLetterSchema.index({ projectId: 1, mailAccountId: 1, messageId: 1 }, { name: 'letter_mailbox_message' });
 // Tracking endpoint 只做 token hash 单列索引查找，不扫描邮件内容。
 DevelopmentLetterSchema.index({ 'tracking.openTokenHash': 1 }, { unique: true, sparse: true });
 DevelopmentLetterSchema.index({ 'tracking.links.tokenHash': 1 }, { unique: true, sparse: true });

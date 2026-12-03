@@ -43,6 +43,8 @@ schema.index({ projectId: 1, dedupKey: 1 }, { unique: true });
 schema.index({ projectId: 1, customerId: 1, sentAt: -1 });
 schema.index({ projectId: 1, mailboxUserId: 1, sentAt: -1 });
 schema.index({ projectId: 1, threadId: 1, sentAt: 1 });
+schema.index({ organizationId: 1, projectId: 1, sentAt: -1, _id: -1 }, { name: 'inbox_mail_order' });
+schema.index({ organizationId: 1, projectId: 1, updatedAt: -1, _id: -1 }, { name: 'memory_mail_recent' });
 schema.index({ pendingCompliance: 1 }, { sparse: true });
 export const MailMessage = model('MailMessage', schema);
 

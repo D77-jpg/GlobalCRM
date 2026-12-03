@@ -38,6 +38,7 @@ export interface ICustomerRfq {
   notes?: string;
   /** Linked quotation once converted */
   quotationId?: Types.ObjectId;
+  dealId?: Types.ObjectId;
   createdBy?: Types.ObjectId;
   updatedBy?: Types.ObjectId;
   createdAt: Date;
@@ -86,6 +87,7 @@ const CustomerRfqSchema = new Schema<ICustomerRfq>(
     lines: { type: [RfqLineSchema], default: [] },
     notes: { type: String, trim: true, maxlength: 2000 },
     quotationId: { type: Schema.Types.ObjectId, ref: 'Quotation' },
+    dealId: { type: Schema.Types.ObjectId, ref: 'Deal' },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User' },
     updatedBy: { type: Schema.Types.ObjectId, ref: 'User' },
   },

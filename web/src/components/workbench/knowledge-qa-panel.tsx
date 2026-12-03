@@ -388,7 +388,7 @@ export function KnowledgeQaPanel({ admin }: { admin: boolean }): React.JSX.Eleme
         <div>
           <h3 className="text-xs font-semibold">知识检索命中</h3>
           {!activeTurn ? (
-            <p className="mt-1.5 text-xs text-muted-foreground">提问后这里会展示命中资料的相关性与关联产品参数卡。</p>
+            <p className="mt-1.5 text-xs text-muted-foreground">提问后这里会展示命中资料的版本与关联产品参数卡。</p>
           ) : (
             <div className="mt-2 space-y-1.5">
               {activeTurn.result.matchedDocs.map((d) => (
@@ -396,14 +396,14 @@ export function KnowledgeQaPanel({ admin }: { admin: boolean }): React.JSX.Eleme
                   <div className="flex items-center justify-between gap-2">
                     <span className="truncate font-medium">{d.title}</span>
                     <Badge variant={d.relevance === 'high' ? 'outline' : 'secondary'} className="shrink-0 text-[10px]">
-                      {d.relevance === 'high' ? '高度相关' : '相关'} {d.score}%
+                      {d.version !== undefined ? `v${d.version}` : `${d.relevance === 'high' ? '高度相关' : '相关'} ${d.score}%`}
                     </Badge>
                   </div>
                   <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">{d.excerpt}</p>
                 </div>
               ))}
               {activeTurn.result.matchedDocs.length === 0 ? (
-                <p className="text-xs text-muted-foreground">本次主要由对外口径或产品目录命中</p>
+                <p className="text-xs text-muted-foreground">本次没有可引用的知识文档</p>
               ) : null}
             </div>
           )}

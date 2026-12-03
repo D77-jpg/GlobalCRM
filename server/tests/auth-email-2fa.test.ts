@@ -48,7 +48,10 @@ before(async () => {
   ({ requestPasswordReset } = await import('../src/services/password-reset.service'));
   memory = await MongoMemoryServer.create();
   await mongoose.connect(memory.getUri('d_email_auth_fictional'));
+  const { ensureDefaultOrganization } = await import('../src/services/organization.service');
+  const organization = await ensureDefaultOrganization();
   await User.create({
+    organizationId: organization._id,
     username: 'otp-user',
     passwordHash: await hashPassword('Strong-Passw0rd!'),
     displayName: 'OTP User',
@@ -57,6 +60,7 @@ before(async () => {
     role: 'admin',
   });
   await User.create({
+    organizationId: organization._id,
     username: 'reset-user',
     passwordHash: await hashPassword('Strong-Passw0rd!'),
     displayName: 'Reset User',

@@ -1,3 +1,5 @@
+import { trackBackgroundRun } from '../../background/in-flight';
+import { readAgentQuotation, readApprovedAgentQuotation } from './quotation-context';
 import {ensureCustomerResearch,type CustomerResearchOptions} from '../website/customer-research';
 import {taskContextStamp} from './task-context';
 import {taskEvidenceWorkflow,workflowLabels,workflowHash} from './evidence-workflow';
@@ -41,13 +43,15 @@ import { modelCircuitState } from './model-transport';
 const scope = (actor: AuthUser) => ({projectId: requireProjectId(actor), userId: new Types.ObjectId(actor.id)});
 const validId = (id: string) => { if (!/^[a-f\d]{24}$/i.test(id)) throw ApiError.notFound('任务不存在或无权访问'); return id; };
 // Revalidate background authority against current DB state, never a long-lived JWT or upgraded role.
-export async function taskActor(task: Pick<IAgentTask,'projectId'|'userId'|'actorRole'>): Promise<AuthUser> {
+export async function taskActor(task: Pick<IAgentTask,'projectId'|'userId'|'actorRole'|'sourceQuotationId'|'customerId'>): Promise<AuthUser> {
  const [user, project] = await Promise.all([User.findById(task.userId), Project.findById(task.projectId)]);
  if (!user || user.status === 'disabled' || user.role === 'viewer' || !project || project.status !== 'active'
   || (project.organizationId && String(project.organizationId) !== String(user.organizationId))
   || (user.role !== 'admin' && !user.projectIds.some(p => String(p) === String(task.projectId)))) throw ApiError.notFound('任务权限已失效');
- return {id: user.id, username: user.username, displayName: user.displayName,
-  role: task.actorRole === 'admin' && user.role === 'admin' ? 'admin' : 'user', projectId: String(task.projectId)};
+ const actor:AuthUser={id: user.id, username: user.username, displayName: user.displayName,
+  role: task.actorRole === 'admin' && user.role === 'admin' ? 'admin' : 'user', projectId: String(task.projectId), organizationId: user.organizationId?.toString()};
+ if(task.sourceQuotationId){const current=await readApprovedAgentQuotation(String(task.sourceQuotationId),actor);if(current.quotation.customerId!==task.customerId?.toString())throw ApiError.notFound('报价关联客户已变化');}
+ return actor;
 }
 // What each step actually produced, without shipping its payload to the browser:
 // the task detail must show evidence counts, durations and the verification mode
@@ -86,10 +90,11 @@ function stepMetrics(key: string, payload: unknown) {
 async function dto(task: AgentTaskDocument, actor: AuthUser) {
  const customer = task.customerId ? await getCustomerByIdOrThrow(String(task.customerId), actor) : undefined;
  if(task.sourceMailId)await agentMailOrThrow(String(task.sourceMailId),actor);
- const inputsChanged=Boolean(task.workflowStamp&&task.workflowStamp!==await taskContextStamp(task.customerId?.toString(),task.sourceMailId?.toString(),actor));
+ const inputsChanged=Boolean(task.workflowStamp&&task.workflowStamp!==await taskContextStamp(task.customerId?.toString(),task.sourceMailId?.toString(),actor,task.sourceQuotationId?.toString()));
  const candidates = task.candidates.length ? await Customer.find({
   ...customerScope(actor), _id: {$in: task.candidates.map(c => c.id)}}).select('_id name company').lean() : [];
  return {id: task.id, sessionId: String(task.sessionId), goal: task.goal, status: task.status, version: task.version,
+  ...(task.sourceQuotationId?{sourceQuotationId:String(task.sourceQuotationId)}:{}),
   customerId: task.customerId?.toString(), customerName: customer?.name, analysisId: inputsChanged?undefined:task.analysisId?.toString(), draftId: inputsChanged?undefined:task.draftId?.toString(),needsRefresh:inputsChanged&&!['completed','cancelled'].includes(task.status),
   // A draft written before the inputs changed stays readable for review, but is
   // never presented as the current draft: the UI labels it and keeps 重新准备.
@@ -104,6 +109,7 @@ async function owned(id: string, actor: AuthUser) {
  if (!task) throw ApiError.notFound('任务不存在或无权访问');
  if (task.customerId) await getCustomerByIdOrThrow(String(task.customerId), actor);
  if(task.sourceMailId)await agentMailOrThrow(String(task.sourceMailId),actor);
+ if(task.sourceQuotationId&&(await readAgentQuotation(String(task.sourceQuotationId),actor)).customerId!==task.customerId?.toString())throw ApiError.notFound('报价关联客户已变化');
  return task;
 }
 export async function getAgentTask(id: string, actor: AuthUser) { return dto(await owned(id,actor),actor); }
@@ -128,6 +134,7 @@ export async function listAgentTasks(actor: AuthUser) {
  for (const task of rows) {
   if (task.customerId && !customerMap.has(String(task.customerId))) continue;
   if (task.sourceMailId && !accessibleMails.has(String(task.sourceMailId))) continue;
+  if(task.sourceQuotationId){try{result.push(await dto(await owned(task.id,actor),actor));}catch(error){if(!(error instanceof ApiError)||error.statusCode!==404)throw error;}continue;}
   const customer = task.customerId ? customerMap.get(String(task.customerId)) : undefined;
   const candidates = task.candidates
    .map((c) => customerMap.get(String(c.id)))
@@ -158,30 +165,37 @@ export async function listAgentTasks(actor: AuthUser) {
 export async function createAgentTask(input: {sessionId: string; goal: string; requestKey: string; customerId?:string; parentBatchId?:string; knowledgeIds?:string[]; tokenBudget?:number; outreachStep?:1|2|3}, actor: AuthUser) {
  const session = await AgentSession.findOne({_id: validId(input.sessionId), ...scope(actor), status: 'active'});
  if (!session) throw ApiError.notFound('会话不存在或无权访问');
+ const quotation=session.context.type==='quotation'?await readApprovedAgentQuotation(session.context.resourceId!,actor):undefined;
+ if(quotation){
+  if(!session.quotationCustomerId||quotation.quotation.customerId!==String(session.quotationCustomerId))throw ApiError.notFound('报价关联客户已变化，请重新打开报价并新建会话');
+  if(input.outreachStep||isFirstOutreachCommand(input.goal)||salesMailKind(input.goal)==='sample_reply'||(input.customerId&&input.customerId!==quotation.quotation.customerId))throw ApiError.badRequest('当前报价只能为其所属客户准备报价说明邮件；其他业务请从对应客户或来信发起');
+ }
  if (!input.outreachStep&&!isFirstOutreachCommand(input.goal)&&!isBusinessMailCommand(input.goal)) throw ApiError.badRequest('请明确委托准备邮件草稿');
  const inquiry=session.context.type==='mail'&&session.context.direction==='inbound';
  if(inquiry)await agentMailOrThrow(session.context.resourceId!,actor);
  const outbound=session.context.type==='mail'&&session.context.direction==='outbound'
   ?await getLetter(session.context.resourceId!,actor):undefined;
- const customerId = input.customerId ?? (session.context.type === 'customer' ? session.context.resourceId : outbound?.customerId);
+ const customerId = quotation?.quotation.customerId ?? input.customerId ?? (session.context.type === 'customer' ? session.context.resourceId : outbound?.customerId);
  if (customerId) await getCustomerByIdOrThrow(customerId,actor);
  let kind=salesMailKind(input.goal,inquiry);
+ if(quotation)kind='quotation_explanation';
  if(input.outreachStep)kind='first_outreach';
  else if(kind==='first_outreach'&&customerId&&!/首封|第一封|first (?:outreach|introduction)/i.test(input.goal)&&await DevelopmentLetter.exists({projectId:requireProjectId(actor),customerId,status:{$in:['sent','opened']}}))kind='followup_review';
  const data = {...scope(actor), sessionId: session._id, actorRole: actor.role, goal: input.goal, requestKey: input.requestKey,requestSignature:workflowHash({sessionId:input.sessionId,goal:input.goal,customerId,knowledgeIds:input.knowledgeIds??[],tokenBudget:input.tokenBudget??180000,outreachStep:input.outreachStep}),
-  customerId,kind,outreachStep:input.outreachStep,sourceMailId:inquiry?session.context.resourceId:undefined,parentBatchId:input.parentBatchId,knowledgeIds:input.knowledgeIds??[],tokenBudget:input.tokenBudget??180000,skillVersion:5, status: 'queued', events: [{at: new Date(), message: '已接受草稿准备委托；发送仍由业务员操作。'}]};
+  customerId,kind,...(quotation?{sourceQuotationId:new Types.ObjectId(quotation.quotation.id)}:{}),outreachStep:input.outreachStep,sourceMailId:inquiry?session.context.resourceId:undefined,parentBatchId:input.parentBatchId,knowledgeIds:input.knowledgeIds??[],tokenBudget:input.tokenBudget??180000,skillVersion:5, status: 'queued', events: [{at: new Date(), message: '已接受草稿准备委托；发送仍由业务员操作。'}]};
  let task;
  try { task = await AgentTask.findOneAndUpdate({...scope(actor),requestKey: input.requestKey}, {$setOnInsert: data}, {upsert: true,new: true,runValidators: true}); }
  catch (error) { if ((error as {code?:number}).code !== 11000) throw error; task = await AgentTask.findOne({...scope(actor),requestKey: input.requestKey}); }
  if (!task) throw ApiError.internal('任务保存失败');
- if (task.goal !== input.goal || String(task.sessionId) !== input.sessionId || (task.requestSignature&&task.requestSignature!==data.requestSignature)) throw ApiError.conflict('请求标识已用于其他任务');
+ if (task.goal !== input.goal || String(task.sessionId) !== input.sessionId || (task.requestSignature&&task.requestSignature!==data.requestSignature) || (task.sourceQuotationId?.toString()??'')!==(quotation?.quotation.id??'')) throw ApiError.conflict('请求标识已用于其他任务');
  return dto(task,actor);
 }
 export async function controlAgentTask(id: string, action: 'resume'|'pause'|'cancel', input: {version: number; customerId?: string; query?: string}, actor: AuthUser) {
  const task = await owned(id,actor);
+ if(task.sourceQuotationId&&(input.query||(input.customerId&&input.customerId!==String(task.customerId))))throw ApiError.badRequest('报价任务不能改换客户，请从对应报价重新发起');
  if (task.version !== input.version) throw ApiError.conflict('任务已变化，请刷新后重试');
  if (['completed','cancelled'].includes(task.status)) throw ApiError.conflict('该任务已经结束');
- if (action === 'resume' && !(['paused','waiting_input','failed'].includes(task.status)||(task.status==='awaiting_review'&&task.workflowStamp!==await taskContextStamp(task.customerId?.toString(),task.sourceMailId?.toString(),actor)))) throw ApiError.conflict('该任务不需要恢复');
+ if (action === 'resume' && !(['paused','waiting_input','failed'].includes(task.status)||(task.status==='awaiting_review'&&task.workflowStamp!==await taskContextStamp(task.customerId?.toString(),task.sourceMailId?.toString(),actor,task.sourceQuotationId?.toString())))) throw ApiError.conflict('该任务不需要恢复');
  if (action === 'resume' && task.status === 'failed' && (!task.error?.retryable || task.attempts >= 5)) throw ApiError.conflict('请核对信息后新建任务');
  if (action === 'pause' && !['queued','running'].includes(task.status)) throw ApiError.conflict('只能暂停待执行任务');
  const patch: Record<string,unknown> = {status: action === 'resume' ? 'queued' : action === 'pause' ? 'paused' : 'cancelled'};
@@ -213,7 +227,7 @@ export async function processAgentTask(id?: string, providerOverride?: AgentProv
  const heartbeat = setInterval(() => { void AgentTask.updateOne(fence,{$set:{leaseUntil:new Date(Date.now()+90_000)}}).catch(() => undefined); },10_000);
  heartbeat.unref();
  let expectedStamp:string|undefined;
- const check = async () => {if(Date.now()-attemptStarted>420000)throw new ApiError(429,'单次任务处理超过时限','RATE_LIMITED',[{field:'agent',message:'TASK_WORKFLOW_LIMIT'}]); if(task.parentBatchId && !await AgentBatch.exists({_id:task.parentBatchId,status:'active'}))throw new Error('TASK_INTERRUPTED'); if (!await AgentTask.exists(fence)) throw new Error('TASK_INTERRUPTED'); const actor = await taskActor(task); await assertAutomaticTask(task,actor); if(task.customerId) await getCustomerByIdOrThrow(String(task.customerId),actor);if(task.sourceMailId)await agentMailOrThrow(String(task.sourceMailId),actor);if(expectedStamp&&await taskContextStamp(task.customerId?.toString(),task.sourceMailId?.toString(),actor)!==expectedStamp)throw new ApiError(409,'任务期间资料发生变化，请继续以重新核对','CONFLICT',[{field:'agent',message:'TASK_INPUT_CHANGED'}]);return actor; };
+ const check = async () => {if(Date.now()-attemptStarted>420000)throw new ApiError(429,'单次任务处理超过时限','RATE_LIMITED',[{field:'agent',message:'TASK_WORKFLOW_LIMIT'}]); if(task.parentBatchId && !await AgentBatch.exists({_id:task.parentBatchId,status:'active'}))throw new Error('TASK_INTERRUPTED'); if (!await AgentTask.exists(fence)) throw new Error('TASK_INTERRUPTED'); const actor = await taskActor(task); await assertAutomaticTask(task,actor); if(task.customerId) await getCustomerByIdOrThrow(String(task.customerId),actor);if(task.sourceMailId)await agentMailOrThrow(String(task.sourceMailId),actor);if(expectedStamp&&await taskContextStamp(task.customerId?.toString(),task.sourceMailId?.toString(),actor,task.sourceQuotationId?.toString())!==expectedStamp)throw new ApiError(409,'任务期间资料发生变化，请继续以重新核对','CONFLICT',[{field:'agent',message:'TASK_INPUT_CHANGED'}]);return actor; };
  const change = async (set: Record<string,unknown>, message?:string, complete?:TaskStep) => {
   const result = await AgentTask.updateOne(fence, {$set:set,$inc:{version:1},
    ...(message ? {$push:{events:{$each:[{at:new Date(),message,step:task.currentStep}],$slice:-100}}} : {}),
@@ -224,7 +238,7 @@ export async function processAgentTask(id?: string, providerOverride?: AgentProv
  try {
   let actor = await check();
   const prepareWorkflow=async()=>{
-   actor=await check();const stamp=await taskContextStamp(task.customerId?.toString(),task.sourceMailId?.toString(),actor);
+   actor=await check();const stamp=await taskContextStamp(task.customerId?.toString(),task.sourceMailId?.toString(),actor,task.sourceQuotationId?.toString());
    const suffix=(task.workflowEpoch??0)?'-e'+task.workflowEpoch:'';
    const prior=task.sourceMailId?await AgentMailThreadAnalysis.findOne({projectId:task.projectId,userId:task.userId,requestKey:`task-mail-${task.id}-${task.customerId??'unknown'}${suffix}`}):await AgentCustomerAnalysis.findOne({projectId:task.projectId,userId:task.userId,requestKey:`task-analysis-${task.id}${suffix}`});
    const fresh=prior?.knowledgeReview?await knowledgeFreshness(prior.knowledgeReview,actor):undefined;
@@ -267,7 +281,7 @@ export async function processAgentTask(id?: string, providerOverride?: AgentProv
   if(await hasProtectedCustomerMail(customer.id,actor.projectId!))throw new ApiError(403,'客户已停止营销联系','FORBIDDEN',[{field:'agent',message:'MARKETING_BLOCKED'}]);
   if (!customer.email) { await change({status:'waiting_input'},'客户档案缺少邮箱，请在档案补齐后点击继续。'); return; }
   await step('research_customer','正在分析客户官网、已有产品与经营线索，并核对历史联系。');
-  const research=await taskEvidenceWorkflow(task,token,check).run('research_customer',{customerId:customer.id,website:customer.website??''},()=>ensureCustomerResearch(customer.id,actor,{...researchOptions,requestKey:task.id,retry:task.attempts>1,check}),{tool:'website'});
+  const research=task.sourceQuotationId?{state:'partial' as const,message:'本次处理已核准报价与已有资料，未发起新的客户官网采集。'}:await taskEvidenceWorkflow(task,token,check).run('research_customer',{customerId:customer.id,website:customer.website??''},()=>ensureCustomerResearch(customer.id,actor,{...researchOptions,requestKey:task.id,retry:task.attempts>1,check}),{tool:'website'});
   await check();await change({},research.message,'research_customer');
   const workflow=await prepareWorkflow();
   const epochSuffix=(task.workflowEpoch??0)?'-e'+task.workflowEpoch:'';
@@ -276,7 +290,7 @@ export async function processAgentTask(id?: string, providerOverride?: AgentProv
    const previousOutreach=task.outreachStep&&task.customerId
     ?await previousOutreachDrafts(String(task.projectId),String(task.customerId),task.outreachStep,true)
     :undefined;
-   const analysis=await createCustomerAnalysis({customerId:String(task.customerId),idempotencyKey:`task-analysis-${task.id}${epochSuffix}`},actor,{firstOutreach:task.kind==='first_outreach',userRequest:task.goal,provider:providerOverride,knowledgeIds:task.knowledgeIds.map(String),taskId:task.id,workflow,taskKind:task.kind,customerResearch:research,outreachStep:task.outreachStep,previousOutreach});
+   const analysis=await createCustomerAnalysis({customerId:String(task.customerId),idempotencyKey:`task-analysis-${task.id}${epochSuffix}`},actor,{firstOutreach:task.kind==='first_outreach',userRequest:task.goal,provider:providerOverride,knowledgeIds:task.knowledgeIds.map(String),taskId:task.id,workflow,taskKind:task.kind,customerResearch:research,outreachStep:task.outreachStep,previousOutreach,quotationId:task.sourceQuotationId?.toString()});
    await check(); await change({analysisId:new Types.ObjectId(analysis.id),contextSummary:analysis.facts.filter(f=>f.sourceIds.some(id=>/^(?:profile|timeline|mail-in|mail-out|website|followup|attachment):/.test(id))).map(f=>f.text).join('；').slice(0,1500)},'分析与草稿内容已持久保存。','analyze_customer');
   }
   if (!task.completedSteps.includes('save_draft')) {
@@ -289,14 +303,16 @@ export async function processAgentTask(id?: string, providerOverride?: AgentProv
     actor=await check();
     const project=await Project.findById(task.projectId).select('code slug name companyName industry website mailFrom senderName brandProfile').lean();
     const signature=resolveProjectSalesProfile(project).signature;
+    const quotation=task.sourceQuotationId?await readApprovedAgentQuotation(String(task.sourceQuotationId),actor):undefined;
     const saved=await sendLetter({customerId:String(task.customerId),subject:analysis.emailDraft.subject,
      content:renderLetterContent(analysis.emailDraft.bodyText, await resolveSignerName({projectId:task.projectId,ownerId:(await Customer.findById(task.customerId).select('ownerId').lean())?.ownerId,actorId:actor.id}),signature),
-     saveAsDraft:true,markAsDeveloped:false,agentTaskId:task.id,agentAnalysisId:task.kind==='first_outreach'?analysis.id:undefined,outreachStep:analysis.outreachStep??task.outreachStep,requestKey:`task-draft-${task.id}${epochSuffix}`},actor);
+     saveAsDraft:true,markAsDeveloped:false,agentTaskId:task.id,agentAnalysisId:task.kind==='first_outreach'?analysis.id:undefined,outreachStep:analysis.outreachStep??task.outreachStep,requestKey:`task-draft-${task.id}${epochSuffix}`},actor,quotation?.attachment);
     if(analysis.knowledgeReview)await DevelopmentLetter.updateOne({_id:saved.letter.id,projectId:task.projectId,knowledgeReview:{$exists:false}},{$set:{knowledgeReview:{...analysis.knowledgeReview,bodyHash:draftHash(saved.letter.contentText)}}});
     draft=await DevelopmentLetter.findById(saved.letter.id);
    }
    await check();
    if(!draft || String(draft.customerId)!==String(task.customerId) || (task.kind!=='first_outreach'?String(draft.agentTaskId)!==task.id:String(draft.agentOutreachId)!==String(task.analysisId))) throw ApiError.conflict('草稿关联不一致，请人工核对');
+   if(task.sourceQuotationId&&String(draft.quotationAttachment?.quotationId)!==String(task.sourceQuotationId))throw ApiError.conflict('草稿未绑定当前报价，请人工核对');
    await AgentCustomerAnalysis.updateOne({_id:task.analysisId,projectId:task.projectId,userId:task.userId,emailStatus:{$in:['editable','failed']}},{$set:{emailStatus:'saved',createdLetterId:draft._id},$inc:{version:1}});
    await change({draftId:draft._id},'开发信草稿已保存至 CRM。','save_draft');
    await AgentAction.updateOne({projectId:task.projectId,userId:task.userId,workflowId:task._id,toolName:'prepare_first_outreach_draft'},{$setOnInsert:{
@@ -363,7 +379,7 @@ let worker: ReturnType<typeof setInterval>|undefined;
 let busy=false;
 export function startAgentTaskWorker() {
  if(worker || process.env.NODE_ENV==='test' || process.env.NODE_TEST_CONTEXT) return;
- worker=setInterval(()=>{ if(busy || mongoose.connection.readyState!==1 || modelCircuitState().open)return; busy=true; void observeAgentEvents().then(()=>materializeAgentBatches()).then(()=>processAgentTask()).catch(()=>undefined).finally(()=>{busy=false;}); },2000);
+ worker=setInterval(()=>{ if(busy || mongoose.connection.readyState!==1 || modelCircuitState().open)return; busy=true; void trackBackgroundRun(() => observeAgentEvents().then(()=>materializeAgentBatches()).then(()=>processAgentTask())).catch(()=>undefined).finally(()=>{busy=false;}); },2000);
  worker.unref();
 }
 

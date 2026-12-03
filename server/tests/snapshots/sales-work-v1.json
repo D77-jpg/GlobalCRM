@@ -1,0 +1,6 @@
+{
+  "list": ["day", "items", "limit", "page", "stats", "target", "timezone", "total"],
+  "detail": ["automation", "customer", "task"],
+  "stats": ["completed", "inProgress", "overdue", "pending", "total"],
+  "mutation": ["idempotent", "task"]
+}

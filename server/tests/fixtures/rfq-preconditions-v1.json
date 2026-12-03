@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "header": "If-Match",
+  "format": "\"rfq:<id>:<updatedAtMilliseconds>\"",
+  "staleStatus": 412,
+  "staleCode": "CONFLICT",
+  "legacyWithoutHeader": "compatible",
+  "bodyAndCollectionChanges": false
+}

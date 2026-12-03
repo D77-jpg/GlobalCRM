@@ -1,3 +1,4 @@
+import { quotationCurrencySchema } from './quotation.validator';
 import { z } from 'zod';
 import { AGENT_CUSTOMER_FIELDS } from '../models';
 import { CUSTOMER_PRIORITY, CUSTOMER_STATUS, FOLLOW_UP_METHOD, FOLLOW_UP_RESULT } from '../constants';
@@ -7,6 +8,7 @@ const objectId = z.string().regex(/^[a-f\d]{24}$/i, '资源 ID 格式不正确')
 export const agentContextSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('global') }).strict(),
   z.object({ type: z.literal('customer'), resourceId: objectId }).strict(),
+  z.object({ type: z.literal('quotation'), resourceId: objectId }).strict(),
   z.object({ type: z.literal('mail'), resourceId: objectId, direction: z.enum(['inbound', 'outbound']) }).strict(),
 ]);
 
@@ -107,6 +109,9 @@ export const agentMailAnalysisParamsSchema = z.object({ id: objectId }).strict()
 export const quoteCheckSchema = z.object({
   analysisId: objectId.optional(),
   customerId: objectId.optional(),
+  quotationId: objectId.optional(),
+  currency: quotationCurrencySchema.optional(),
+  expectedExchangeRateVersion: z.uuid().optional(),
   items: z.array(z.object({
     name: z.string().trim().min(1).max(300),
     quantity: z.coerce.number().int().positive().max(1_000_000_000).optional(),

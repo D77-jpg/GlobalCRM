@@ -193,7 +193,7 @@ export function ScratchpadCustomerPreviewView({ previewId, onRecordsChanged }: {
             <label className="flex cursor-pointer items-start gap-2"><Checkbox checked={reviewed} onCheckedChange={(value) => setReviewed(value === true)} /><span>我已核对公司、联系人和联系方式，确认创建。</span></label>
             {preview.duplicates.length > 0 && <label className="flex cursor-pointer items-start gap-2 text-amber-700 dark:text-amber-300"><Checkbox checked={duplicateAccepted} onCheckedChange={(value) => setDuplicateAccepted(value === true)} /><span>我已查看可能重复的客户，仍要继续创建。</span></label>}
           </div>
-          <div className="flex items-start gap-2 text-xs text-muted-foreground"><ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />确认动作会记录操作人、时间和执行结果，并受幂等保护。</div>
+          <div className="flex items-start gap-2 text-xs text-muted-foreground"><ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0" />确认后会记录操作人、时间与结果，重复点击不会重复创建。</div>
           <AlertDialogFooter><AlertDialogCancel disabled={saving}>返回核对</AlertDialogCancel><AlertDialogAction disabled={!reviewed || (preview.duplicates.length > 0 && !duplicateAccepted) || saving} onClick={(event) => { event.preventDefault(); void confirmCreate(); }}>{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}确认创建</AlertDialogAction></AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

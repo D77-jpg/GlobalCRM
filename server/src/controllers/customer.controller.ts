@@ -8,7 +8,7 @@
  * GET    /api/customers/:id            详情
  * POST   /api/customers                新建
  * PUT    /api/customers/:id            更新
- * DELETE /api/customers/:id            删除（级联删开发信）
+ * DELETE /api/customers/:id            移入回收站
  * POST   /api/customers/import         Excel 批量导入
  * POST   /api/customers/bulk/status    批量改状态
  * POST   /api/customers/bulk/delete    批量删除
@@ -35,15 +35,17 @@ import {
   getCustomer,
   importCustomers,
   listCustomers,
+  listArchivedCustomers,
   listCountries,
   listIndustries,
   listOwners,
   listTags,
   updateCustomer,
   checkCustomerDuplicates,
+  restoreCustomer,
 } from '../services/customer.service';
 import { buildCustomersWorkbook, buildImportTemplate } from '../services/excel.service';
-import { recordAudit } from '../services/audit.service';
+import { auditRequestContext, recordAudit } from '../services/audit.service';
 import { previewOutreachSequence, queueOutreachSequence } from '../services/agent/outreach-sequence.service';
 import { applyDraftCleanup, previewDraftCleanup } from '../services/agent/draft-cleanup.service';
 import type { CustomerStatus } from '../constants';
@@ -107,16 +109,17 @@ export const handoffCustomerHandler = asyncHandler(async (req: Request, res: Res
 
 export const deleteCustomerHandler = asyncHandler(async (req: Request, res: Response) => {
   const { id } = req.params;
-  const data = await deleteCustomer(id, req.user);
-  await recordAudit({
-    actor: req.user,
-    action: 'customer.delete',
-    targetType: 'customer',
-    targetId: id,
-    request: req,
-    detail: { deleted: true },
-  });
+  const data = await deleteCustomer(id, req.user!, auditRequestContext(req).requestId);
   sendSuccess(res, data);
+});
+
+export const listArchivedCustomersHandler = asyncHandler(async (req: Request, res: Response) => {
+  const query = req.query as unknown as Pick<ListCustomersQuery, 'page' | 'limit'> & { id?: string };
+  sendSuccess(res, await listArchivedCustomers(query, req.user!));
+});
+
+export const restoreCustomerHandler = asyncHandler(async (req: Request, res: Response) => {
+  sendSuccess(res, await restoreCustomer(req.params.id, req.user!, auditRequestContext(req).requestId));
 });
 
 export const bulkStatusHandler = asyncHandler(async (req: Request, res: Response) => {
@@ -135,17 +138,7 @@ export const bulkStatusHandler = asyncHandler(async (req: Request, res: Response
 
 export const bulkDeleteHandler = asyncHandler(async (req: Request, res: Response) => {
   const { ids } = req.body as { ids: string[] };
-  const result = await bulkDelete(ids, req.user);
-  if (result.deleted === 0) {
-    throw ApiError.notFound('所选客户均不存在或已被删除');
-  }
-  await recordAudit({
-    actor: req.user,
-    action: 'customer.bulk_delete',
-    targetType: 'customer',
-    request: req,
-    detail: { deleted: result.deleted, requested: ids.length },
-  });
+  const result = await bulkDelete(ids, req.user!, auditRequestContext(req).requestId);
   sendSuccess(res, { ...result, requested: ids.length });
 });
 

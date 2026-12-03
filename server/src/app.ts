@@ -5,11 +5,11 @@ import { mountOAuth } from './services/oauth-provider';
  * 只负责「中间件 + 路由」的组合，不监听端口（便于测试时直接 import app）。
  */
 import express, { type Application } from 'express';
+import { captureError } from './services/error-monitor.service';
 import { httpMetricsMiddleware, renderMetrics } from './services/metrics.service';
 import cors from 'cors';
 import helmet from 'helmet';
 import compression from 'compression';
-import morgan from 'morgan';
 import { rateLimit } from 'express-rate-limit';
 
 import env from './config/env';
@@ -59,13 +59,12 @@ const corsOptions: cors.CorsOptions = {
       callback(null, true);
       return;
     }
-    logger.warn(`拒绝跨域请求，origin=${origin} 不在白名单内`);
-    callback(ApiError.forbidden(`来源 ${origin} 未被允许跨域访问`));
+    callback(ApiError.forbidden('来源未被允许跨域访问'));
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'Authorization', 'X-Project-Id', 'X-CSRF-Token'],
-  exposedHeaders: ['X-Project-Id', 'X-Request-Id'],
+  allowedHeaders: ['Content-Type', 'Authorization', 'X-Project-Id', 'X-CSRF-Token', 'If-Match'],
+  exposedHeaders: ['X-Project-Id', 'X-Request-Id', 'ETag'],
   maxAge: 86400,
 };
 
@@ -92,6 +91,22 @@ export function createApp(): Application {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(requestIdMiddleware);
+  app.use((req, res, next) => {
+    const start = performance.now();
+    const logSuccess = !req.path.startsWith('/api/health') && !req.path.startsWith('/api/tracking/');
+    res.once('finish', () => {
+      const status = res.statusCode;
+      if (res.locals.apiErrorCode || (status < 400 && !logSuccess)) return;
+      const level = status >= 500 ? 'error' : status >= 400 ? 'warn' : 'info';
+      const requestId = res.locals.requestId as string;
+      if (status >= 400) {
+        const route = typeof req.route?.path === 'string' ? req.route.path : undefined;
+        captureError(undefined, { status, requestId, method: req.method, route });
+      }
+      safeLog(level, 'http', { status, requestId, durationMs: performance.now() - start });
+    });
+    next();
+  });
   if (env.METRICS_ENABLED) app.use(httpMetricsMiddleware);
 
   /* ---------- 安全与基础中间件 ---------- */
@@ -115,7 +130,7 @@ export function createApp(): Application {
       ? next()
       : crmCors(req, res, next);
   });
-  app.use(compression());
+  app.use(compression({ filter: (req, res) => !String(res.getHeader('Content-Type') ?? '').startsWith('text/event-stream') && compression.filter(req, res) }));
 
   /* ---------- 请求体解析（按路由分层额度） ----------
    * 普通 API 默认上限 2MB，防止全局 25MB 放大内存/DoS 风险；
@@ -131,16 +146,13 @@ export function createApp(): Application {
   });
   const defaultBodyJson = express.json({ limit: '2mb' });
   const defaultBodyUrl = express.urlencoded({ extended: true, limit: '2mb' });
-  const LARGE_BODY_ROUTE = /^\/api\/(?:customers\/import|customers\/[^/]+\/attachments|attachments|knowledge|customs\/import|prospecting\/import|projects|agent\/playbooks)/;
+  const LARGE_BODY_ROUTE = /^\/api\/(?:customers\/import|customers\/[^/]+\/attachments|attachments|knowledge|customs\/import|prospecting\/import|projects|agent\/playbooks|fulfillment\/invoices\/[a-fA-F0-9]{24}\/payments\/?$)/;
   app.use((req, res, next) => (
     req.path.startsWith('/api/channels/whatsapp/webhook/')
       ? webhookBodyJson
       : LARGE_BODY_ROUTE.test(req.path) ? largeBodyJson : defaultBodyJson
   )(req, res, next));
   app.use((req, res, next) => (LARGE_BODY_ROUTE.test(req.path) ? largeBodyUrl : defaultBodyUrl)(req, res, next));
-
-  /* ---------- 访问日志 ---------- */
-  app.use(morgan((tokens,req,res)=>{safeLog('info','http',{status:Number(tokens.status(req,res)),durationMs:Number(tokens['response-time'](req,res))});return undefined;},{skip:req=>req.originalUrl.startsWith('/api/health')||req.originalUrl.startsWith('/api/tracking/')}));
 
   /* ---------- 路由 ---------- */
   app.use('/api', apiLimiter, apiRoutes);

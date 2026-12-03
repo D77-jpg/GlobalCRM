@@ -25,34 +25,13 @@ export function stripReplySubjectPrefix(subject: string): string {
     .trim();
 }
 
-/** HTML 实体 → 字符 */
-const ENTITY_MAP: Record<string, string> = {
-  amp: '&',
-  lt: '<',
-  gt: '>',
-  quot: '"',
-  apos: "'",
-  nbsp: ' ',
-  '#39': "'",
-};
-
-function decodeEntities(text: string): string {
-  return text
-    .replace(/&(#?\w+);/g, (match, entity: string) => {
-      const key = entity.toLowerCase();
-      if (ENTITY_MAP[key] !== undefined) return ENTITY_MAP[key];
-      const numeric = key.startsWith('#') ? Number(key.slice(1)) : Number.NaN;
-      return Number.isFinite(numeric) ? String.fromCharCode(numeric) : match;
-    });
-}
-
 /**
  * 将 HTML 字符串转换为可读纯文本。
  * 块级元素之间插入换行，行内元素直接拼接。
  */
 export function htmlToPlainText(html: string): string {
   if (!html) return '';
-  return html
+  const text = html
     // 移除 style / script 整块内容
     .replace(/<(style|script)[^>]*>[\s\S]*?<\/\1>/gi, '')
     // <br> 与块级闭合标签转换行
@@ -61,9 +40,12 @@ export function htmlToPlainText(html: string): string {
     // 列表项前置符号
     .replace(/<li[^>]*>/gi, '• ')
     // 去掉其余所有标签
-    .replace(/<[^>]+>/g, '')
-    // 解码实体
-    .replace(/&(?:amp|lt|gt|quot|apos|nbsp|#?\w+);/gi, (m) => decodeEntities(m))
+    .replace(/<[^>]+>/g, '');
+  // The HTML parser handles named/decimal/hex entities and full Unicode code points.
+  // Decode the whole text once: serializing a parsed quote-free mail may encode
+  // every non-ASCII character; per-entity regex decoding lost Chinese and accents.
+  return DomUtils.textContent(parseDocument(text, { decodeEntities: true }))
+    .replace(/\u00a0/g, ' ')
     // 压缩多余空白
     .replace(/[ \t\f\v]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')

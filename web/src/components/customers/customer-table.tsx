@@ -8,7 +8,8 @@
  * - 表头支持排序（姓名 / 状态 / 开发信数 / 下次跟进 / 最近联系 / 更新时间）
  */
 import * as React from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link } from 'react-router-dom';
+import { useWorkspaceNavigate as useNavigate } from '@/hooks/use-workspace-navigate';
 import { CalendarClock, Mail, MailOpen, MoreHorizontal, Pencil, Phone, Send, Trash2, TriangleAlert, Users } from 'lucide-react';
 import {
   Table,
@@ -244,6 +245,7 @@ export function CustomerTable({
   onPreview,
 }: CustomerTableProps): React.JSX.Element {
   const secondaryColumnClass = compactColumns ? 'hidden min-[1800px]:table-cell' : 'hidden min-[1360px]:table-cell';
+  const activityColumnClass = compactColumns ? 'hidden min-[1800px]:table-cell' : 'hidden min-[1280px]:table-cell';
   const ownerColumnClass = compactColumns ? 'min-[1360px]:hidden min-[1440px]:table-cell' : '';
   const navigate = useNavigate();
   const pageIds = React.useMemo(() => customers.map((item) => item.id), [customers]);
@@ -415,7 +417,7 @@ export function CustomerTable({
                 activeField={sortBy}
                 activeOrder={sortOrder}
                 onSort={(f) => onSort(f as CustomerSortField)}
-                className={secondaryColumnClass}
+                className={activityColumnClass}
               >
                 下次跟进
               </SortableHeader>
@@ -424,7 +426,7 @@ export function CustomerTable({
                 activeField={sortBy}
                 activeOrder={sortOrder}
                 onSort={(f) => onSort(f as CustomerSortField)}
-                className={secondaryColumnClass}
+                className={activityColumnClass}
               >
                 最近联系
               </SortableHeader>
@@ -510,11 +512,11 @@ export function CustomerTable({
                   )}
                 </TableCell>
 
-                <TableCell className={cn('whitespace-nowrap', secondaryColumnClass)}>
+                <TableCell className={cn('whitespace-nowrap', activityColumnClass)}>
                   <FollowUpCell value={customer.nextFollowUpAt} />
                 </TableCell>
 
-                <TableCell className={cn('whitespace-nowrap text-xs text-muted-foreground', secondaryColumnClass)}>
+                <TableCell className={cn('whitespace-nowrap text-xs text-muted-foreground', activityColumnClass)}>
                   {customer.lastContactAt ? (
                     <Tooltip>
                       <TooltipTrigger asChild>

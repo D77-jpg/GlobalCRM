@@ -95,7 +95,8 @@ tenantTest('failed provider test never overwrites the working configuration', as
   const originalFetch = global.fetch;
   global.fetch = (async () => new Response(JSON.stringify({ error: { code: 'unauthorized' } }), { status: 401 })) as typeof fetch;
   try {
-    await assert.rejects(settings.saveAiSettings({ provider: 'openai', model: 'broken', baseUrl, apiKey: 'replacement' }, admin), { statusCode: 400 });
+    await assert.rejects(settings.saveAiSettings({ provider: 'openai', model: 'broken', baseUrl, apiKey: 'replacement' }, admin),
+      { statusCode: 400, message: /OPENAI_(?:HTTP_)?401/ });
     assert.equal((await settings.getAiSettings(admin)).model, 'model-a');
     assert.equal((await settings.resolveAgentProvider()).model, 'model-a');
   } finally { global.fetch = originalFetch; }
@@ -189,10 +190,11 @@ tenantTest('dual-edition: self_hosted allows exact whitelisted internal AI gatew
   assert.equal(cookieMod.secureCookieFlag({ isProd: true, edition: 'self_hosted', cookieSecure: true }), true);
 
   // 6. Mail tracking skips private/loopback URLs in self_hosted mode only
-  assert.equal(editionMod.shouldSkipMailTrackingForUrl('http://192.168.1.100:5173', 'self_hosted'), true);
-  assert.equal(editionMod.shouldSkipMailTrackingForUrl('http://localhost:5000', 'self_hosted'), true);
-  assert.equal(editionMod.shouldSkipMailTrackingForUrl('https://crm.example.com', 'self_hosted'), false);
-  assert.equal(editionMod.shouldSkipMailTrackingForUrl('http://localhost:5000', 'saas'), false);
+  assert.equal(editionMod.publicMailOrigin('https://192.168.1.100:5173'), null);
+  assert.equal(editionMod.publicMailOrigin('https://localhost:5000'), null);
+  assert.equal(editionMod.publicMailOrigin('https://[::ffff:127.0.0.1]'), null);
+  assert.equal(editionMod.publicMailOrigin('http://crm.example.com'), null);
+  assert.equal(editionMod.publicMailOrigin('https://crm.example.com/'), 'https://crm.example.com');
 
   // 7. Deployment feature profile defaults
   const saasProfile = editionMod.resolveDeploymentProfile({ edition: 'saas', allowedInternalOrigins: [] });

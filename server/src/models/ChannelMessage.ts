@@ -12,6 +12,19 @@ export interface IChannelAttachment {
   quotationNo?: string;
 }
 
+export interface WhatsAppMedia {
+  id: string;
+  phoneNumberId: string;
+  sha256?: string;
+  status: 'pending' | 'running' | 'stored' | 'failed';
+  attempts: number;
+  nextAttemptAt?: Date;
+  lease?: string;
+  leaseUntil?: Date;
+  mimeType?: string;
+  size?: number;
+}
+
 export interface IChannelMessage {
   projectId: Types.ObjectId;
   conversationId: Types.ObjectId;
@@ -20,6 +33,8 @@ export interface IChannelMessage {
   direction: 'inbound' | 'outbound';
   deliveryStatus: ChannelDeliveryStatus;
   externalMessageId?: string;
+  sourceMailId?: Types.ObjectId;
+  media?: WhatsAppMedia;
   text: string;
   zhTranslation?: string;
   detectedLang?: string;
@@ -55,6 +70,13 @@ const ChannelMessageSchema = new Schema<IChannelMessage>({
     default: 'received',
   },
   externalMessageId: { type: String, trim: true, maxlength: 200 },
+  sourceMailId: { type: Schema.Types.ObjectId, ref: 'MailMessage' },
+  media: { type: new Schema<WhatsAppMedia>({
+    id: { type: String, required: true }, phoneNumberId: { type: String, required: true }, sha256: String,
+    status: { type: String, enum: ['pending', 'running', 'stored', 'failed'], required: true },
+    attempts: { type: Number, default: 0 }, nextAttemptAt: Date, lease: String, leaseUntil: Date,
+    mimeType: String, size: Number,
+  }, { _id: false }) },
   text: { type: String, required: true, maxlength: 20000 },
   zhTranslation: { type: String, maxlength: 20000 },
   detectedLang: { type: String, trim: true, maxlength: 32 },
@@ -71,6 +93,9 @@ ChannelMessageSchema.index(
   { unique: true, partialFilterExpression: { externalMessageId: { $type: 'string' } } },
 );
 ChannelMessageSchema.index({ projectId: 1, sentAt: -1 });
+ChannelMessageSchema.index({ 'media.nextAttemptAt': 1, 'media.status': 1 }, {
+  name: 'channel_media_due', partialFilterExpression: { 'media.nextAttemptAt': { $type: 'date' } },
+});
 
 export const ChannelMessage = model<IChannelMessage, ChannelMessageModel>('ChannelMessage', ChannelMessageSchema);
 export default ChannelMessage;

@@ -1,5 +1,7 @@
 /** Local-only administration, never imports bootstrap/mail workers. Credentials via private config file. */
 import mongoose from 'mongoose';
+import { drainBackgroundRuns } from '../background/in-flight';
+import { stopParserProcesses } from '../services/knowledge/parser-process';
 import { readFile, writeFile } from 'node:fs/promises';
 import { z } from 'zod';
 import { knowledgeOperations, codeVersion, workingTreeDirty } from '../services/knowledge/operations';
@@ -24,8 +26,15 @@ async function main() {
         startKnowledgeDocumentWorker();
         startKnowledgeIndexWorker();
         await writeFile(config.receiptFile, JSON.stringify({ pid: process.pid, codeSha: codeVersion(), workingTreeDirty: workingTreeDirty(), startedAt: new Date(), mode: 'knowledge-only', mailWorkers: false, agentWorkers: false }));
-        const close = async () => { stopKnowledgeDocumentWorker(); stopKnowledgeIndexWorker(); semanticPool.close(); if (stop)
-            clearInterval(stop); await mongoose.disconnect(); };
+        const close = async () => {
+            stopKnowledgeDocumentWorker();
+            stopKnowledgeIndexWorker();
+            stopParserProcesses();
+            semanticPool.close();
+            if (stop) clearInterval(stop);
+            await drainBackgroundRuns();
+            await mongoose.disconnect();
+        };
         process.once('SIGINT', () => void close());
         process.once('SIGTERM', () => void close());
         stop = setInterval(() => undefined, 1000);

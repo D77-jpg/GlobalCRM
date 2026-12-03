@@ -8,6 +8,7 @@ import {buildKnowledgeBundle,factContextFromRequest,knowledgeFreshness,auditGrou
 import {collectConditionalEvidence} from './conditional-facts';
 import {workflowStage,type EvidenceWorkflow} from './evidence-workflow';
 import {ApiError} from '../../utils/ApiError';
+import {readApprovedAgentQuotation} from './quotation-context';
 export type SalesMailKind='first_outreach'|'inquiry_reply'|'quotation_explanation'|'sample_reply'|'followup_review';
 export const salesSubjects:Record<SalesMailKind,string>={first_outreach:'A brief introduction',inquiry_reply:'Regarding your inquiry',quotation_explanation:'Quotation details for review',sample_reply:'Regarding your sample request',followup_review:'Following up on your requirements'};
 export function salesMailKind(request:string,inbound=false):SalesMailKind{
@@ -48,9 +49,10 @@ function evidenceRank(source:KnowledgeSource){return Math.max(0,...Object.values
 export function trimEvidenceBudget(bundle:KnowledgeBundle,topics:PolicyTopic[]){
  const answers=(source:KnowledgeSource)=>source.category!=='sales_rules'&&source.terms.some(term=>topics.includes(term.topic));
  const rules=bundle.sources.filter(source=>source.category==='sales_rules');
- const ranked=bundle.sources.filter(source=>source.category!=='sales_rules').sort((a,b)=>Number(answers(b))-Number(answers(a))||evidenceRank(b)-evidenceRank(a));
+ const bound=bundle.sources.filter(source=>source.quotationBinding);
+ const ranked=bundle.sources.filter(source=>source.category!=='sales_rules'&&!source.quotationBinding).sort((a,b)=>Number(answers(b))-Number(answers(a))||evidenceRank(b)-evidenceRank(a));
  const kept:KnowledgeSource[]=[];
- for(const source of [...rules,...ranked]){
+ for(const source of [...bound,...rules,...ranked]){
   const next=[...kept,source];
   if(next.length>EVIDENCE_SOURCE_LIMIT)continue;
   if(JSON.stringify(knowledgeForModel({...bundle,sources:next})).length>EVIDENCE_CHAR_LIMIT)continue;
@@ -60,15 +62,22 @@ export function trimEvidenceBudget(bundle:KnowledgeBundle,topics:PolicyTopic[]){
  bundle.sources=kept;
  return dropped;
 }
-export async function prepareSalesEvidence(actor:AuthUser,input:{request:string;history:string;productHint:string;kind:SalesMailKind;customerId?:string;ids?:string[]},workflow?:EvidenceWorkflow){
+export async function prepareSalesEvidence(actor:AuthUser,input:{request:string;history:string;productHint:string;kind:SalesMailKind;customerId?:string;ids?:string[];quotationId?:string},workflow?:EvidenceWorkflow){
+ const quotation=input.quotationId?await readApprovedAgentQuotation(input.quotationId,actor):undefined;
+ if(quotation&&quotation.quotation.customerId!==input.customerId)throw ApiError.notFound('报价不属于当前客户');
  const requirements=await workflowStage(workflow,'extract_requirements',input,async()=>extractSalesRequirements(input.request,input.history,input.kind));
  const rules=await workflowStage(workflow,'load_rules',{projectId:actor.projectId,role:actor.role},()=>rulesFor(actor),{tool:'rules'});
  // Search for business evidence, not the user's workflow verbs or recipient/location
  // boilerplate. Quantity/destination remain explicit scope inputs, not relevance noise.
- const query=[input.productHint,requirements.topics.slice(0,3).map(t=>topicQuery[t]).join(' ')].filter(Boolean).join(' ')||input.request;
+ const query=[quotation?quotation.source.products.join(' '):input.productHint,requirements.topics.slice(0,3).map(t=>topicQuery[t]).join(' ')].filter(Boolean).join(' ')||input.request;
  const contextQuery=[query,input.request].join(' ');
  let bundle=await workflowStage(workflow,'retrieve_0',{query,customerId:input.customerId},()=>buildKnowledgeBundle(actor,query,{customerId:input.customerId,ids:input.ids,...requirements.known}),{tool:'knowledge'});
  const sources=new Map<string,KnowledgeSource>();for(const s of [...rules,...bundle.sources])sources.set(s.sourceId,sources.has(s.sourceId)?mergeSource(sources.get(s.sourceId)!,s):s);
+ if(quotation){
+  for(const[id,source]of sources)if(source.kind==='quotation')sources.delete(id);
+  sources.set(quotation.source.sourceId,quotation.source);
+  bundle.factContext={...bundle.factContext,customerId:input.customerId,quotationId:quotation.quotation.id,quotationVersion:quotation.quotation.version,products:quotation.source.products};
+ }
  const supplemental=()=>requirements.topics.filter(topic=>!collectConditionalEvidence({...bundle,sources:[...sources.values()]}).some(f=>f.topic===topic&&f.status==='applicable'));
  // At most two supplemental queries, deterministically planned from actual missing policy topics.
  const queried=new Set<PolicyTopic>();
@@ -79,10 +88,14 @@ export async function prepareSalesEvidence(actor:AuthUser,input:{request:string;
   bundle.issues.push(...extra.issues);if(['retrieval_failed','index_stale','index_not_ready'].includes(extra.status)){bundle.status=extra.status;break;}
   for(const s of extra.sources)sources.set(s.sourceId,sources.has(s.sourceId)?mergeSource(sources.get(s.sourceId)!,s):s);
  }
- bundle.sources=[...sources.values()];if(['no_match','expired'].includes(bundle.status)&&bundle.sources.some(s=>s.category!=='sales_rules'))bundle.status='ready';
+ bundle.sources=[...sources.values()];
+ if(quotation){bundle.sources=bundle.sources.filter(source=>source.kind!=='quotation');bundle.sources.push(quotation.source);}
+ if(['no_match','expired'].includes(bundle.status)&&bundle.sources.some(s=>s.category!=='sales_rules'))bundle.status='ready';
  const dropped=evidenceWithinBudget(bundle)?0:trimEvidenceBudget(bundle,requirements.topics);
  if(dropped)bundle.issues.push({code:'evidence_budget',message:'资料较多，本次只采用 '+bundle.sources.length+' 条最相关资料（另有 '+dropped+' 条未纳入，邮件不会引用）。需要覆盖更多主题时请补充检索关键词或先整理知识库。'});
- bundle.topics=requirements.topics;bundle.factContext=factContextFromRequest(contextQuery,bundle,{...requirements.known,customerId:input.customerId});bundle.facts=collectConditionalEvidence(bundle);
+ if(quotation&&!bundle.sources.some(source=>source.quotationId===quotation.quotation.id))throw new ApiError(413,'完整报价依据超过本次邮件范围，请拆分处理','PAYLOAD_TOO_LARGE');
+ bundle.topics=requirements.topics;bundle.factContext=factContextFromRequest(contextQuery,bundle,{...requirements.known,customerId:input.customerId,
+  ...(quotation?{quotationId:quotation.quotation.id,quotationVersion:quotation.quotation.version,products:quotation.source.products}:{})});bundle.facts=collectConditionalEvidence(bundle);
  if(!evidenceWithinBudget(bundle))throw new ApiError(413,'完整依据超过单稿上限，请缩小问题范围；未截断条件','PAYLOAD_TOO_LARGE');
  if(requirements.historyLimited)bundle.issues.push({code:'history_limit',message:'历史资料超出本轮整理范围，请核对更早往来'});
  await assertSalesEvidenceCurrent(bundle,actor,input.customerId);

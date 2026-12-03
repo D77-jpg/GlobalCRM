@@ -7,7 +7,7 @@ import type { ImapFlow } from 'imapflow';
 import net from 'node:net';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import type { MongoMemoryServer } from 'mongodb-memory-server';
+import type { MongoMemoryReplSet } from 'mongodb-memory-server';
 
 // Explicit overrides ensure tests NEVER send mail or access a supplied .env inbox.
 process.env.NODE_ENV = 'test';
@@ -33,10 +33,11 @@ let tracking: typeof import('../src/services/mail-tracking.service');
 let config: Record<string, unknown>;
 let server: Server;
 let base: string;
-// 测试数据库自举：有 MONGODB_URI 用之（CI service container），否则启动 MongoMemoryServer。
+// 测试数据库自举：有 MONGODB_URI 用之（CI service container），否则启动本机测试副本集。
 // 绝不读取 tmp/test-db.json（开发 fixture 遗留），绝不连接开发/生产库。
 let mailTestMongoUri: string;
-let memoryServer: MongoMemoryServer | undefined;
+let memoryServer: MongoMemoryReplSet | undefined;
+let hasTransactions: boolean;
 let adminToken: string, salesToken: string, otherToken: string, ironSalesToken: string;
 let adminId: string, salesId: string, otherId: string, ironSalesId: string;
 let projectId: string, ironhueProjectId: string;
@@ -69,31 +70,36 @@ before(async () => {
   if (process.env.MONGODB_URI) {
     mailTestMongoUri = process.env.MONGODB_URI;
   } else {
-    const { MongoMemoryServer } = await import('mongodb-memory-server');
-    memoryServer = await MongoMemoryServer.create();
+    const { MongoMemoryReplSet } = await import('mongodb-memory-server');
+    memoryServer = await MongoMemoryReplSet.create({ replSet: { count: 1 } });
     mailTestMongoUri = memoryServer.getUri();
     process.env.MONGODB_URI = mailTestMongoUri; // 保证任何读取 env 的代码路径也指向自举实例
   }
   db = await import('mongoose');
   await db.default.connect(mailTestMongoUri, { dbName: `v21_mail_tests_${suffix}` });
+  const topology = await db.default.connection.db!.admin().command({ hello: 1 });
+  hasTransactions = Boolean(topology.setName || topology.msg === 'isdbgrid');
   models = await import('../src/models'); mailModels = await import('../src/models/MailMessage');
   sync = await import('../src/services/mail-sync.service'); queue = await import('../src/services/mail-queue.service'); security = await import('../src/services/mail-security'); tracking = await import('../src/services/mail-tracking.service');
   config = (await import('../src/config/env')).default as unknown as Record<string, unknown>;
   const projectService = await import('../src/services/project.service');
   await projectService.bootstrapProjects();
-  projectId = String((await models.Project.findOne({ slug: 'genesis-bags' }))!._id);
+  const fixtureProject = await models.Project.findOne({ slug: 'genesis-bags' });
+  assert.ok(fixtureProject?.organizationId);
+  const organizationId = fixtureProject.organizationId;
+  projectId = String(fixtureProject._id);
   ironhueProjectId = String((await models.Project.findOne({ slug: 'ironhue' }))!._id);
   await Promise.all([models.Project.init(), models.Customer.init(), models.DevelopmentLetter.init(), mailModels.MailMessage.init(), mailModels.MailSyncState.init(), models.User.init(),
     models.UserMailAccount.init(), models.MailQuotaBucket.init(), models.MailAccountAudit.init()]);
   const auth = await import('../src/services/auth.service');
   for (const role of ['admin', 'sales', 'other']) {
-    const user = await models.User.create({ username: `${role}${suffix}`, passwordHash: await models.hashPassword('fixture-password'), role: role === 'admin' ? 'admin' : 'user', status: 'active', projectIds: [projectId], defaultProjectId: projectId });
+    const user = await models.User.create({ organizationId, username: `${role}${suffix}`, passwordHash: await models.hashPassword('fixture-password'), role: role === 'admin' ? 'admin' : 'user', status: 'active', projectIds: [projectId], defaultProjectId: projectId });
     const result = await auth.login(user.username, 'fixture-password');
     if (role === 'admin') { adminToken = result.token; adminId = String(user._id); }
     if (role === 'sales') { salesToken = result.token; salesId = String(user._id); }
     if (role === 'other') { otherToken = result.token; otherId = String(user._id); }
   }
-  const ironSales = await models.User.create({ username: `iron${suffix}`, passwordHash: await models.hashPassword('fixture-password'), role: 'user', status: 'active', projectIds: [ironhueProjectId], defaultProjectId: ironhueProjectId });
+  const ironSales = await models.User.create({ organizationId, username: `iron${suffix}`, passwordHash: await models.hashPassword('fixture-password'), role: 'user', status: 'active', projectIds: [ironhueProjectId], defaultProjectId: ironhueProjectId });
   ironSalesId = String(ironSales._id);
   ironSalesToken = (await auth.login(ironSales.username, 'fixture-password')).token;
   const app = (await import('../src/app')).createApp();
@@ -283,11 +289,24 @@ test('34 IMAP sync persists UID cursor and isolates poison mail', async () => {
 });
 test('35 IMAP authentication errors are sanitized and lease released', async () => { const fake = { on() {}, close() {}, async connect() { throw { authenticationFailed: true, message: 'DO-NOT-LOG' }; } }; await sync.syncInbox(() => fake as unknown as ImapFlow); const state = await mailModels.MailSyncState.findById(sync.mailboxKey()); assert.match(state!.lastError!, /身份验证/); assert.ok(!state?.leaseOwner); config.IMAP_ENABLED = false; });
 test('36 worker disables a pending task for disabled sender', async () => { const id = await scheduled(); await models.User.updateOne({ _id: salesId }, { $set: { status: 'disabled' } }); await due(id); await queue.processMailJob(id, accepted); assert.equal((await models.DevelopmentLetter.findById(id))?.status, 'cancelled'); await models.User.updateOne({ _id: salesId }, { $set: { status: 'active' } }); });
-test('37 deleting a customer removes email content and prevents reimport', async () => { const c = await request('POST', '/customers', adminToken, { name: 'Delete mail', email: `delete.${suffix}@example.com`, ownerId: adminId }, 201); const source = mime(`delete-${suffix}`, `delete.${suffix}@example.com`, { attachment: true }); const doc = await sync.importMail(source, 'fixture'); await request('DELETE', `/customers/${c.id}`); await request('GET', `/mail/${doc._id}`, adminToken, undefined, 404); const tombstone = await sync.importMail(source, 'fixture'); assert.equal(tombstone.deleted, true); assert.equal(tombstone.html, ''); assert.equal(tombstone.attachments.length, 0); });
+test('37 customer archive preserves the original mail and deduplication key', async () => {
+  const c = await request('POST', '/customers', adminToken, { name: 'Archive mail', email: `archive.${suffix}@example.com`, ownerId: adminId }, 201);
+  const source = mime(`archive-${suffix}`, `archive.${suffix}@example.com`, { attachment: true });
+  const original = await sync.importMail(source, 'fixture');
+  await request('DELETE', `/customers/${c.id}`, adminToken, undefined, hasTransactions ? 200 : 409);
+  await request('GET', `/mail/${original._id}`, adminToken, undefined, hasTransactions ? 404 : 200);
+  const repeated = await sync.importMail(source, 'fixture');
+  assert.equal(repeated.id, original.id);
+  assert.equal(repeated.html, original.html);
+  assert.equal(repeated.attachments.length, original.attachments.length);
+});
 test('38 oversized message and missing sender fail independently', async () => { await assert.rejects(sync.importMail(Buffer.from('Subject: Broken\r\n\r\nNo sender'), 'fixture')); const prior = config.IMAP_MAX_MESSAGE_SIZE; config.IMAP_MAX_MESSAGE_SIZE = 4; await assert.rejects(sync.importMail(Buffer.alloc(5), 'fixture')); config.IMAP_MAX_MESSAGE_SIZE = prior; const d = await sync.importMail(mime(`valid-after-broken-${suffix}`), 'fixture'); assert.ok(d._id); });
 
 test('39 real Nodemailer SMTP protocol preserves headers and classifies 450/550', async () => {
+  const interruptedId = await scheduled();
+  await due(interruptedId);
   let rejection = 0; let data = ''; let deliveries = 0;
+  const envelope: string[] = [];
   const sockets = new Set<net.Socket>();
   const smtpServer = net.createServer(socket => {
     sockets.add(socket); socket.on('close', () => sockets.delete(socket)); socket.write('220 fixture ESMTP\r\n');
@@ -299,7 +318,10 @@ test('39 real Nodemailer SMTP protocol preserves headers and classifies 450/550'
         if (inData) { if (line === '.') { deliveries++; inData = false; socket.write('250 accepted\r\n'); } else data += line + '\r\n'; continue; }
         if (/^EHLO/i.test(line)) socket.write('250-fixture\r\n250 AUTH PLAIN\r\n');
         else if (/^AUTH/i.test(line)) socket.write('235 authenticated\r\n');
-        else if (/^RCPT/i.test(line) && rejection) socket.write(`${rejection} rejected\r\n`);
+        else if (/^RCPT/i.test(line)) {
+          envelope.push(line);
+          socket.write(rejection || line.includes('reject-copy@example.test') ? `${rejection || 550} rejected\r\n` : '250 accepted\r\n');
+        }
         else if (/^DATA/i.test(line)) { inData = true; socket.write('354 send data\r\n'); }
         else if (/^QUIT/i.test(line)) socket.end('221 goodbye\r\n');
         else socket.write('250 ok\r\n');
@@ -311,9 +333,63 @@ test('39 real Nodemailer SMTP protocol preserves headers and classifies 450/550'
   Object.assign(config, { MAIL_TRANSPORT: 'smtp', smtpConfigured: true, SMTP_HOST: '127.0.0.1', SMTP_PORT: (smtpServer.address() as net.AddressInfo).port, SMTP_SECURE: false, SMTP_REQUIRE_TLS: false, SMTP_USER: 'fixture', SMTP_PASS: 'fixture-only' });
   try {
     const payload = { to: 'fixture@example.com', subject: 'Protocol check', html: '<p>Fixture</p>', messageId: '<protocol@fixture>', inReplyTo: '<original@fixture>', references: ['<original@fixture>'] };
+    const blocked = await mailer.sendMail({ ...payload, requireUnsubscribe: true });
+    assert.equal(blocked.accepted, false);
+    assert.equal(deliveries, 0);
     const ok = await mailer.sendMail(payload); assert.equal(ok.accepted, true); assert.equal(deliveries, 1); assert.match(data, /Message-ID: <protocol@fixture>/i); assert.match(data, /In-Reply-To: <original@fixture>/i); assert.match(data, /References: <original@fixture>/i);
     rejection = 450; const temporary = await mailer.sendMail(payload); assert.equal(temporary.retryable, true); assert.equal(temporary.uncertain, false);
     rejection = 550; const permanent = await mailer.sendMail(payload); assert.equal(permanent.retryable, false); assert.equal(permanent.uncertain, false); assert.equal(deliveries, 1);
+
+    rejection = 0;
+    let writeFailure: { mock: { restore(): void } } | undefined;
+    try {
+      await assert.rejects(queue.processMailJob(interruptedId, async queued => {
+        const result = await mailer.sendMail(queued);
+        assert.equal(result.accepted, true);
+        assert.ok(queued.messageId && data.includes(queued.messageId));
+        assert.match(data, /List-Unsubscribe-Post: List-Unsubscribe=One-Click/i);
+        writeFailure = mock.method(models.DevelopmentLetter, 'updateOne', () => {
+          throw new Error('synthetic terminal write failure');
+        });
+        return result;
+      }), /synthetic terminal write failure/);
+    } finally {
+      writeFailure?.mock.restore();
+    }
+    assert.equal(deliveries, 2);
+    assert.equal((await models.DevelopmentLetter.findById(interruptedId))?.status, 'sending');
+    await models.DevelopmentLetter.updateOne({ _id: interruptedId }, { $set: { claimedAt: new Date(0) } });
+    await queue.runMailQueue();
+    const recovered = await models.DevelopmentLetter.findById(interruptedId);
+    assert.equal(recovered?.needsReview, true);
+    assert.equal(recovered?.attempts, 1);
+    await request('POST', `/letters/${interruptedId}/resend`, salesToken, {}, 409);
+    // The receiver already holds this exact Message-ID. Resolve the pending job using that receipt.
+    assert.ok(recovered?.messageId && data.includes(recovered.messageId));
+    const countBeforeResolution = (await models.Customer.findById(customerId))!.letterCount;
+    await request('POST', `/mail/${interruptedId}/resolve`, adminToken, { outcome: 'sent' });
+    await queue.runMailQueue();
+    const resolved = await models.DevelopmentLetter.findById(interruptedId);
+    assert.equal(resolved?.messageId, recovered.messageId);
+    assert.equal(resolved?.status, 'sent');
+    assert.equal(resolved?.needsReview, false);
+    assert.equal(resolved?.attempts, 1);
+    assert.equal((await models.Customer.findById(customerId))!.letterCount, countBeforeResolution + 1);
+    await request('POST', `/mail/${interruptedId}/resolve`, adminToken, { outcome: 'sent' }, 409);
+    assert.equal(deliveries, 2);
+
+    data = ''; envelope.length = 0;
+    const partial = await mailer.sendMail({ ...payload,
+      cc: ['keep-copy@example.test', 'reject-copy@example.test'], bcc: ['hidden-copy@example.test'],
+    });
+    assert.deepEqual(partial.partialDelivery, { accepted: 3, rejected: 1 });
+    assert.equal(partial.accepted, true);
+    assert.equal(partial.retryable, undefined);
+    assert.equal(deliveries, 3);
+    assert.deepEqual(envelope.sort(), ['fixture@example.com', 'keep-copy@example.test', 'reject-copy@example.test', 'hidden-copy@example.test']
+      .map(address => `RCPT TO:<${address}>`).sort());
+    assert.match(data, /^Cc: .*keep-copy@example\.test/im);
+    assert.doesNotMatch(data, /^Bcc:|hidden-copy@example\.test/im);
   } finally {
     mailer.closeMailer(); for (const socket of sockets) socket.destroy();
     await new Promise<void>(r => smtpServer.close(() => r()));
@@ -329,6 +405,56 @@ test('40 new worker process resumes persisted scheduled task', async () => {
   let output = ''; child.stdout.on('data', d => { output += d; }); child.stderr.on('data', d => { output += d; });
   const code = await new Promise<number | null>(r => child.on('exit', r));
   assert.equal(code, 0, output); const job = await models.DevelopmentLetter.findById(id); assert.equal(job?.status, 'sent'); assert.equal(job?.attempts, 1);
+});
+
+test('previously queued generated links use the current origin and retain the original tokens', async () => {
+  const oldOrigin = 'http://localhost:5173';
+  const key = tracking.generateTrackingToken();
+  const click = tracking.generateTrackingToken();
+  const id = await scheduled();
+  const original = await models.DevelopmentLetter.findById(id);
+  assert.ok(original);
+  const oldFooter = original.content.match(/<div data-compliance="unsubscribe"[\s\S]*?<\/div>/)?.[0];
+  assert.ok(oldFooter);
+  await models.DevelopmentLetter.updateOne({ _id: id }, { $set: {
+    content: original.content.replaceAll('https://crm.fixture.test', oldOrigin),
+    contentText: original.contentText.replaceAll('https://crm.fixture.test', oldOrigin),
+    deliveryContent: `<a href="${oldOrigin}/api/tracking/c/${click}">Catalog</a><img src="${oldOrigin}/api/tracking/o/${key}.gif">` + oldFooter.replaceAll('https://crm.fixture.test', oldOrigin),
+    tracking: { prepared: true, enabled: false, openTokenHash: tracking.hashTrackingToken(key), links: [{ tokenHash: tracking.hashTrackingToken(click), originalUrl: 'https://catalog.fixture.test/item' }] },
+  } });
+  await due(id);
+  await queue.processMailJob(id, async payload => {
+    assert.ok(!payload.html.includes(oldOrigin) && !payload.text?.includes(oldOrigin));
+    assert.ok(payload.html.includes(`https://crm.fixture.test/api/tracking/o/${key}.gif`));
+    assert.ok(payload.html.includes(`https://crm.fixture.test/api/tracking/c/${click}`));
+    assert.equal((payload.html.match(/data-compliance=/g) ?? []).length, 1);
+    assert.match(payload.headers?.['List-Unsubscribe'] ?? '', /^<https:\/\/crm\.fixture\.test\/api\/unsubscribe\//);
+    return accepted();
+  });
+  assert.equal((await models.DevelopmentLetter.findById(id))?.status, 'sent');
+  assert.equal((await models.DevelopmentLetter.findById(id))?.tracking?.enabled, true);
+});
+
+test('generated one-click opt-out cancels the intended buyer’s queued outreach through HTTP', async () => {
+  const recipient = `opt-out-${suffix}@example.test`;
+  const created = await request('POST', '/customers', salesToken, { name: 'Fictional opt-out buyer', email: recipient }, 201);
+  const id = await scheduled({ customerId: created.id });
+  const unrelated = await scheduled();
+  const queued = await models.DevelopmentLetter.findById(id);
+  const link = queued?.contentText.match(/Unsubscribe: (https:\/\/\S+)/)?.[1];
+  assert.ok(link);
+  const url = new URL(link);
+  assert.equal(url.origin, 'https://crm.fixture.test');
+  const localPath = base + url.pathname.slice('/api'.length);
+  assert.equal((await fetch(localPath)).status, 200);
+  assert.equal((await models.DevelopmentLetter.findById(id))?.status, 'scheduled');
+  const oneClick = await fetch(localPath, {
+    method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: 'List-Unsubscribe=One-Click',
+  });
+  assert.equal(oneClick.status, 200);
+  assert.equal((await models.DevelopmentLetter.findById(id))?.status, 'cancelled');
+  assert.equal((await models.DevelopmentLetter.findById(unrelated))?.status, 'scheduled');
+  assert.equal(await models.EmailSuppression.countDocuments({ email: recipient, reason: 'unsubscribe' }), 1);
 });
 
 test('41 sent jobs cannot be cancelled or delivered twice', async () => { await request('POST', `/mail/${sentId}/cancel`, salesToken, {}, 409); let sends = 0; await queue.processMailJob(sentId, async () => { sends++; return accepted(); }); assert.equal(sends, 0); });
@@ -353,10 +479,15 @@ test('46 administrator resolves uncertainty without automatic resend', async () 
   assert.equal((await models.DevelopmentLetter.findById(id))!.attempts, 1);
   await request('POST', `/mail/${id}/resolve`, adminToken, { outcome: 'not_sent' }, 409);
 });
-test('47 deleting scheduled customer cancels pending send and cleans mail', async () => {
-  const c = await request('POST', '/customers', salesToken, { name: 'Delete scheduled', email: `delete-task.${suffix}@example.com` }, 201);
-  const id = await scheduled({ customerId: c.id }); await request('DELETE', `/customers/${c.id}`, salesToken);
-  let sends = 0; await queue.processMailJob(id, async () => { sends++; return accepted(); }); assert.equal(sends, 0);
+test('47 archiving a customer cancels and retains the pending send', async () => {
+  const c = await request('POST', '/customers', salesToken, { name: 'Archive scheduled', email: `archive-task.${suffix}@example.com` }, 201);
+  const id = await scheduled({ customerId: c.id });
+  await request('DELETE', `/customers/${c.id}`, salesToken, undefined, hasTransactions ? 200 : 409);
+  assert.equal((await models.DevelopmentLetter.findById(id))?.status, hasTransactions ? 'cancelled' : 'scheduled');
+  if (hasTransactions) await due(id);
+  let sends = 0;
+  await queue.processMailJob(id, async () => { sends++; return accepted(); });
+  assert.equal(sends, 0);
 });
 test('48 real ImapFlow protocol imports raw MIME with durable UID and dedup', async () => {
   const source = mime(`protocol-imap-${suffix}`, email, { reply: sentMessageId });
@@ -815,7 +946,10 @@ test('79 SMTP accepts the same mailbox password and POP3 verification authentica
   const mailer = localRequire('nodemailer');
   const { Pop3Client } = localRequire('../src/services/pop3-client.ts');
   let smtpVerified = 0, popVerified = 0, popListed = 0, retrieved = 0;
-  const mocks = [mock.method(mailer, 'createTransport', (options: any) => {
+  const dns = localRequire('node:dns/promises');
+  const mocks = [mock.method(dns, 'lookup', async () => [{ address: '1.1.1.1', family: 4 }]),
+    mock.method(mailer, 'createTransport', (options: any) => {
+    assert.equal(options.host, '1.1.1.1'); assert.equal(options.tls.servername, 'smtp.example.com');
     assert.equal(options.port, 25); assert.equal(options.secure, false); assert.equal(options.requireTLS, false);
     assert.equal(options.auth.pass, 'fixture-authorization-code');
     return { async verify() { smtpVerified++; }, close() {} };
@@ -1068,6 +1202,85 @@ test('开发信跟进节奏：3/7/14 排期、回信停表、三次无回复弃�
   assert.ok((doc?.tags ?? []).includes('三次无回复'));
   assert.ok(doc?.outreachAbandonedAt);
 });
+
+test('P0-2 only due contacted buyers with no genuine response are marked lost', async () => {
+  const sentAt = new Date(Date.now() - 15 * 86_400_000);
+  const dueAt = new Date(Date.now() - 86_400_000);
+  const manualPlan = new Date(Date.now() + 2 * 86_400_000);
+  const fixture = async (key: string, status: 'contacted' | 'negotiating' = 'contacted') => {
+    const email = `p0-followup-${key}-${suffix}@example.test`;
+    const customer = await request('POST', '/customers', salesToken, { name: 'Fictional outreach buyer', email }, 201);
+    await models.Customer.updateOne({ _id: customer.id }, { $set: { status, outreachStep: 3, outreachLastAt: sentAt, nextFollowUpAt: dueAt } });
+    return customer.id as string;
+  };
+  const channelId = await fixture('channel');
+  const manualId = await fixture('manual');
+  const negotiatedId = await fixture('negotiating', 'negotiating');
+  const autoReplyId = await fixture('auto-reply');
+  const conversation = await request('POST', '/channels/conversations', salesToken, {
+    channel: 'whatsapp', customerId: channelId, externalContactId: `p0-inbound-${suffix}`,
+  }, 201);
+  await request('POST', `/channels/conversations/${conversation.conversation.id}/messages`, salesToken, {
+    direction: 'inbound', text: 'Fictional buyer requests a sample.', autoTranslate: false,
+  }, 201);
+  await request('POST', `/customers/${manualId}/follow-ups`, salesToken, {
+    method: 'phone', result: 'interested', content: 'Fictional buyer requested a follow-up.',
+    nextFollowUpAt: manualPlan.toISOString(),
+  }, 201);
+  await mailModels.MailMessage.create({
+    projectId, customerId: autoReplyId, dedupKey: `p0-ooo-${suffix}`, threadId: `p0-ooo-${suffix}`,
+    subject: 'Automatic Reply: Out of Office', from: `p0-out-of-office-${suffix}@example.test`, sentAt: new Date(),
+  });
+
+  await Promise.all(Array.from({ length: 2 }, () => request('GET', '/mail/outreach-followups', salesToken)));
+  const [channel, manual, negotiated, autoReply] = await Promise.all(
+    [channelId, manualId, negotiatedId, autoReplyId].map(id => models.Customer.findById(id).lean()),
+  );
+  assert.equal(channel?.status, 'replied');
+  assert.equal(channel?.nextFollowUpAt, null);
+  assert.equal(manual?.status, 'replied');
+  assert.equal(manual?.nextFollowUpAt?.toISOString(), manualPlan.toISOString());
+  assert.equal(negotiated?.status, 'negotiating');
+  assert.equal(String(negotiated?.ownerId), salesId);
+  assert.equal(autoReply?.status, 'lost');
+  assert.equal(await models.CustomerEvent.countDocuments({ projectId, customerId: autoReplyId, toStatus: 'lost' }), 1);
+});
+
+test('P0-2 a concurrent quote and owner handoff invalidate a stale lost decision', async () => {
+  const { id } = await request('POST', '/customers', salesToken, {
+    name: 'Fictional handoff buyer', email: `p0-race-${suffix}@example.test`,
+  }, 201);
+  await models.Customer.updateOne({ _id: id }, { $set: {
+    status: 'contacted', outreachStep: 3,
+    outreachLastAt: new Date(Date.now() - 15 * 86_400_000), nextFollowUpAt: new Date(Date.now() - 86_400_000),
+  } });
+
+  const updateOne = models.Customer.updateOne.bind(models.Customer);
+  let interleaved = false;
+  const race = mock.method(models.Customer, 'updateOne', async (...args: Parameters<typeof updateOne>) => {
+    const [filter, change] = args;
+    if (!interleaved && String(filter?._id) === id && (change as { $set?: { status?: string } })?.$set?.status === 'lost') {
+      interleaved = true;
+      await request('POST', `/customers/${id}/quotations`, salesToken, {
+        title: 'Fictional concurrent quote', currency: 'USD', markCustomerAsQuoting: true,
+        items: [{ productName: 'Fixture SKU', quantity: 10, unitPrice: 2 }],
+      }, 201);
+      await request('POST', `/customers/${id}/handoff`, adminToken, { ownerId: otherId }, 200);
+    }
+    return updateOne(...args);
+  });
+  try {
+    await request('GET', '/mail/outreach-followups', salesToken);
+  } finally {
+    race.mock.restore();
+  }
+  assert.ok(interleaved);
+  const final = await models.Customer.findById(id).lean();
+  assert.equal(final?.status, 'quoting');
+  assert.equal(String(final?.ownerId), otherId);
+  assert.equal(await models.CustomerEvent.countDocuments({ projectId, customerId: id, toStatus: 'lost' }), 0);
+});
+
 test('开发信序列：第 2/3 封按上一封的 Message-ID 接入同一线程，并保留 outreachStep', async () => {
   const sequenceCustomer = await models.Customer.create({
     projectId, ownerId: salesId, name: `Thread Sequence ${suffix}`, email: `thread.sequence.${suffix}@example.com`,
@@ -1178,4 +1391,217 @@ test('跟进草稿：按上一封生成第 2 封，不带签名；没发过信�
     status: 'pending', source: 'manual',
   });
   await request('POST', '/letters/follow-up-draft', salesToken, { customerId: String(bare._id) }, 400, '');
+});
+
+test('P0-3 mail threads enforce mailbox privacy for each message', async () => {
+  const thread = `p0-private-thread-${suffix}`;
+  const payload = { projectId, customerId, threadId: thread, from: 'fictional-thread@example.test', sentAt: new Date() };
+  const shared = await mailModels.MailMessage.create({ ...payload, dedupKey: `${thread}-shared`, visibility: 'project_shared' });
+  const mine = await mailModels.MailMessage.create({ ...payload, dedupKey: `${thread}-mine`, mailboxUserId: salesId });
+  const other = await mailModels.MailMessage.create({ ...payload, dedupKey: `${thread}-other`, mailboxUserId: otherId });
+  await mailModels.MailMessage.create({ ...payload, dedupKey: `${thread}-deleted`, mailboxUserId: salesId, deleted: true });
+  const draft = await request('POST', '/letters', salesToken, {
+    customerId, subject: 'Fictional related letter', content: '<p>Fictional reply</p>',
+    scheduledAt: new Date(Date.now() + 3600000).toISOString(), requestKey: randomUUID(),
+  }, 201);
+  await models.DevelopmentLetter.updateOne({ _id: draft.letter.id }, { $set: { threadId: thread } });
+  const received = (await request('GET', `/mail/${mine.id}`, salesToken)).thread;
+  const outgoing = (await request('GET', `/mail/${draft.letter.id}?direction=outbound`, salesToken)).thread;
+  const adminView = (await request('GET', `/mail/${shared.id}`, adminToken)).thread;
+  const inboundIds = (items: { id: string; direction: string }[]) =>
+    items.filter(item => item.direction === 'inbound').map(item => item.id).sort();
+  assert.deepEqual(inboundIds(received), [mine.id, shared.id].sort());
+  assert.deepEqual(inboundIds(outgoing), [mine.id, shared.id].sort());
+  assert.deepEqual(inboundIds(adminView), [shared.id]);
+  await request('GET', `/mail/${other.id}`, salesToken, undefined, 404);
+  await request('POST', `/mail/${other.id}/read`, salesToken, { read: true }, 404);
+  await request('POST', `/mail/${mine.id}/read`, salesToken, { read: true });
+  assert.equal((await request('GET', `/mail/${mine.id}`, salesToken)).mail.read, true);
+});
+
+test('P0-3 own unassigned mail is readable and linkable to an owned customer only', async () => {
+  const mailbox = { mailAccountId: personalMailAccountId, userId: salesId, address: personalMailbox };
+  const mail = await sync.importMail(mime(`personal-unassigned-${suffix}`, `unassigned-${suffix}@example.test`),
+    'p0-personal-unassigned', projectId, mailbox);
+  assert.equal(mail.customerId, null);
+  const inbox = await request('GET', '/mail?limit=100', salesToken);
+  assert.ok(inbox.items.some((item: { id: string }) => item.id === mail.id));
+  assert.equal((await request('GET', `/mail/${mail.id}`, salesToken)).customer, null);
+  await request('POST', `/mail/${mail.id}/read`, salesToken, { read: true });
+  assert.equal((await request('GET', `/mail/${mail.id}`, salesToken)).mail.read, true);
+  for (const token of [adminToken, otherToken]) {
+    await request('GET', `/mail/${mail.id}`, token, undefined, 404);
+    await request('POST', `/mail/${mail.id}/claim-customer`, token, {}, 404);
+  }
+  await request('GET', `/mail/${mail.id}`, ironSalesToken, undefined, 404, ironhueProjectId);
+  await request('POST', `/mail/${mail.id}/link`, salesToken, { customerId: otherCustomerId }, 404);
+  assert.equal((await request('POST', `/mail/${mail.id}/link`, salesToken, { customerId })).customerId, customerId);
+  assert.equal((await request('GET', `/mail/${mail.id}`, salesToken)).customer.id, customerId);
+});
+
+test('P0-3 alternate email association is consistent for new and historical personal mail', async () => {
+  const alternate = `alternate-${suffix}@example.test`;
+  const contacts = [{ email: alternate, source: 'fixture', roleCategory: 'procurement' }];
+  await models.Customer.updateOne({ _id: customerId }, { $set: { alternateContacts: contacts } });
+  await models.Customer.updateOne({ _id: otherCustomerId }, { $set: { alternateContacts: contacts } });
+  const mailbox = { mailAccountId: personalMailAccountId, userId: salesId, address: personalMailbox };
+  const mail = await sync.importMail(mime(`alternate-new-${suffix}`, alternate), 'p0-alt', projectId, mailbox);
+  assert.equal(String(mail.customerId), customerId);
+  const historical = await mailModels.MailMessage.create({
+    projectId, from: alternate, threadId: `alternate-historical-${suffix}`, dedupKey: `alternate-historical-${suffix}`,
+    mailboxUserId: salesId, mailAccountId: personalMailAccountId, sentAt: new Date(),
+  });
+  const shared = await sync.importMail(mime(`alternate-shared-${suffix}`, alternate), 'p0-alt-shared', projectId);
+  assert.equal(shared.customerId, null);
+  await sync.relinkMailCustomers({ projectId });
+  assert.equal(String((await mailModels.MailMessage.findById(historical.id))?.customerId), customerId);
+  assert.equal((await mailModels.MailMessage.findById(shared.id))?.customerId, null);
+});
+
+test('P0-3 real IMAP Sent sync keeps a separate cursor and private, deduplicated history', async () => {
+  const { ImapFlow: ActualImapFlow } = await import('imapflow');
+  const { PersonalSentMessage } = await import('../src/models/PersonalSentMessage');
+  await PersonalSentMessage.init();
+  await models.UserMailAccount.updateOne({ _id: personalMailAccountId }, { $set: {
+    status: 'active', imapEnabled: true, imapProtocol: 'imap', imapVerificationStatus: 'verified',
+  } });
+  const native = await request('POST', '/letters', salesToken, { customerId, subject: 'Fictional CRM sent', content: '<p>Test</p>', requestKey: randomUUID() }, 201);
+  await models.DevelopmentLetter.updateOne({ _id: native.letter.id }, { $set: { mailAccountId: personalMailAccountId } });
+  const externalId = `<sent-fixture-${suffix}@example.test>`;
+  const messages = [native.letter.messageId, externalId].map(id => Buffer.from([
+    `From: ${personalMailbox}`, `To: ${email}`, 'Cc: copies@example.test', 'Bcc: hidden@example.test',
+    'Subject: Fictional sent archive', `Message-ID: ${id}`, 'Content-Type: text/plain; charset=utf-8', '', 'Fictional content.',
+  ].join('\r\n')));
+  let validity = 69;
+  let sentSources = 0;
+  const sockets = new Set<net.Socket>();
+  const protocol = net.createServer(socket => {
+    sockets.add(socket); socket.on('close', () => sockets.delete(socket));
+    socket.write('* OK [CAPABILITY IMAP4rev1 SPECIAL-USE] fixture ready\r\n');
+    let buffer = '';
+    let sent = false;
+    socket.on('data', chunk => {
+      buffer += chunk.toString();
+      for (let end = buffer.indexOf('\r\n'); end >= 0; end = buffer.indexOf('\r\n')) {
+        const line = buffer.slice(0, end);
+        buffer = buffer.slice(end + 2);
+        const [tag] = line.split(' ');
+        if (/ CAPABILITY/i.test(line)) socket.write(`* CAPABILITY IMAP4rev1 SPECIAL-USE\r\n${tag} OK capabilities\r\n`);
+        else if (/ LIST /i.test(line)) socket.write(`* LIST (\\Sent) "/" "Sent"\r\n${tag} OK list\r\n`);
+        else if (/ (EXAMINE|SELECT) /i.test(line)) {
+          sent = /Sent/i.test(line);
+          socket.write(`* FLAGS (\\Seen)\r\n* ${sent ? 2 : 0} EXISTS\r\n* OK [UIDVALIDITY ${sent ? validity : 1}] valid\r\n* OK [UIDNEXT ${sent ? 3 : 1}] next\r\n${tag} OK [READ-ONLY] selected\r\n`);
+        } else if (/ SEARCH /i.test(line)) socket.write(`* SEARCH${sent ? ' 1 2' : ''}\r\n${tag} OK search\r\n`);
+        else if (/ FETCH /i.test(line)) {
+          const uid = Number(line.match(/FETCH (\d+)/i)?.[1]);
+          const source = messages[uid - 1];
+          if (/BODY/i.test(line)) {
+            sentSources++;
+            socket.write(Buffer.concat([Buffer.from(`* ${uid} FETCH (UID ${uid} BODY[]<0> {${source.length}}\r\n`), source, Buffer.from(`)\r\n${tag} OK fetched\r\n`)]));
+          } else socket.write(`* ${uid} FETCH (UID ${uid} RFC822.SIZE ${source.length})\r\n${tag} OK fetched\r\n`);
+        } else if (/ LOGOUT/i.test(line)) socket.end(`* BYE closing\r\n${tag} OK logout\r\n`);
+        else socket.write(`${tag} OK accepted\r\n`);
+      }
+    });
+  });
+  await new Promise<void>(resolve => protocol.listen(0, '127.0.0.1', resolve));
+  const factory = (options: ConstructorParameters<typeof ActualImapFlow>[0]) => new ActualImapFlow({
+    ...options, host: '127.0.0.1', port: (protocol.address() as net.AddressInfo).port, secure: false, doSTARTTLS: false, socketTimeout: 3000,
+  });
+  try {
+    assert.equal(await sync.syncPersonalInbox(projectId, salesId, factory), true);
+    assert.equal(sentSources, 2);
+    const archived = await PersonalSentMessage.findOne({ messageId: externalId });
+    assert.ok(archived);
+    assert.equal(String(archived.customerId), customerId);
+    assert.equal(await PersonalSentMessage.countDocuments({ messageId: native.letter.messageId }), 0);
+    await sync.syncPersonalInbox(projectId, salesId, factory);
+    assert.equal(sentSources, 2);
+    validity++;
+    await sync.syncPersonalInbox(projectId, salesId, factory);
+    assert.equal(sentSources, 4);
+    assert.equal(await PersonalSentMessage.countDocuments({ messageId: externalId }), 1);
+    assert.equal(await mailModels.MailMessage.countDocuments({ messageId: externalId }), 0);
+    const sent = await request('GET', '/mail?folder=sent&limit=100', salesToken);
+    const list = sent.items.find((row: { id: string }) => row.id === archived.id);
+    assert.equal(list.source, 'mailbox');
+    assert.ok(!list.bcc?.length);
+    const detail = await request('GET', `/mail/${archived.id}?direction=outbound`, salesToken);
+    assert.deepEqual(detail.mail.cc, ['copies@example.test']);
+    assert.deepEqual(detail.mail.bcc, ['hidden@example.test']);
+    for (const token of [otherToken, adminToken]) {
+      await request('GET', `/mail/${archived.id}?direction=outbound`, token, undefined, 404);
+    }
+  } finally {
+    for (const socket of sockets) socket.destroy();
+    await new Promise<void>(resolve => protocol.close(() => resolve()));
+  }
+});
+
+test('P0-3 group reply keeps the reviewed envelope through a draft and schedule, checks suppression and stops on partial delivery', async () => {
+  const customerAddress = `group-${suffix}@example.test`;
+  const { id: groupCustomer } = await request('POST', '/customers', salesToken, { name: 'Group fixture customer', email: customerAddress }, 201);
+  const source = mime(`group-${suffix}`, customerAddress, { subject: 'Fictional group RFQ' }).toString()
+    .replace('To: sales@example.com', `To: ${personalMailbox}, another-buyer@example.test`)
+    .replace('Cc: copy@example.com', 'Cc: copy@example.test\r\nBcc: inbound-hidden@example.test');
+  const parent = await sync.importMail(Buffer.from(source), 'group-reply', projectId, {
+    mailAccountId: personalMailAccountId, userId: salesId, address: personalMailbox,
+  });
+  assert.equal(String(parent.customerId), groupCustomer);
+  const baseBody = { customerId: groupCustomer, subject: 'Re: Fictional group RFQ', content: '<p>Fictional reply</p>', markAsDeveloped: false };
+  const cc = ['another-buyer@example.test', 'copy@example.test'];
+  const bcc = ['outgoing-hidden@example.test'];
+  const requestKey = randomUUID();
+  const input = { ...baseBody, replyToId: parent.id, requestKey, saveAsDraft: true, cc: [...cc, personalMailbox, cc[0]], bcc: [...bcc, cc[0], customerAddress] };
+  await request('POST', '/letters', salesToken, { ...baseBody, cc }, 400);
+  await request('POST', `/mail/${parent.id}/reply`, adminToken, { ...baseBody, cc }, 404);
+  const draft = await request('POST', '/letters', salesToken, input, 201);
+  const id = draft.letter.id;
+  assert.deepEqual(draft.letter.cc, cc);
+  assert.deepEqual(draft.letter.bcc, bcc);
+  assert.equal((await request('POST', '/letters', salesToken, input, 201)).letter.id, id);
+  await request('POST', '/letters', salesToken, { ...input, bcc: ['different@example.test'] }, 409);
+  assert.deepEqual((await request('GET', `/letters/${id}`, salesToken)).bcc, bcc);
+  assert.equal((await request('GET', `/letters/${id}`, adminToken)).bcc, undefined);
+  await request('POST', `/letters/${id}/resend`, adminToken, { saveAsDraft: true, bcc: [] }, 404);
+  const list = await request('GET', `/letters?customerId=${groupCustomer}`, salesToken);
+  assert.equal(list.items.find((row: { id: string }) => row.id === id)?.bcc, undefined);
+  await request('POST', `/letters/${id}/review`, salesToken, { decision: 'approve' });
+  await request('POST', `/letters/${id}/resend`, salesToken, { bcc: [] }, 409);
+  const scheduledAt = new Date(Date.now() + 3600000).toISOString();
+  const result = await request('POST', `/letters/${id}/resend`, salesToken, { scheduledAt }, 201);
+  assert.equal(result.letter.id, id);
+  assert.equal(result.letter.status, 'scheduled');
+  assert.deepEqual(result.letter.bcc, bcc);
+  const { suppressEmail } = await import('../src/services/mail-compliance.service');
+  await suppressEmail({ projectId, email: bcc[0], reason: 'unsubscribe', source: 'admin' });
+  await due(id);
+  await queue.processMailJob(id, async () => { assert.fail('suppressed envelope entered SMTP'); });
+  assert.equal((await models.DevelopmentLetter.findById(id))?.status, 'cancelled');
+
+  const retried = await request('POST', `/letters/${id}/resend`, salesToken, { bcc: [], scheduledAt }, 201);
+  const retryId = retried.letter.id;
+  await due(retryId);
+  const temporaryMessageIds: string[] = [];
+  await queue.processMailJob(retryId, async payload => {
+    temporaryMessageIds.push(payload.messageId!);
+    assert.deepEqual(payload.cc, cc);
+    return { accepted: false, channel: 'mock', retryable: true, durationMs: 0 };
+  });
+  assert.equal((await models.DevelopmentLetter.findById(retryId))?.status, 'retrying');
+  await due(retryId);
+  await queue.processMailJob(retryId, async payload => {
+    assert.equal(payload.messageId, temporaryMessageIds[0]);
+    assert.equal(payload.to, customerAddress);
+    assert.equal(payload.inReplyTo, parent.messageId);
+    assert.deepEqual(payload.cc, cc);
+    assert.deepEqual(payload.bcc ?? [], []);
+    return { accepted: true, channel: 'smtp', durationMs: 0, partialDelivery: { accepted: 2, rejected: 1 } };
+  });
+  await queue.processMailJob(retryId, async () => { assert.fail('accepted recipients would receive a duplicate'); });
+  const detail = await request('GET', `/mail/${retryId}?direction=outbound`, salesToken);
+  assert.deepEqual(detail.mail.partialDelivery, { accepted: 2, rejected: 1 });
+  assert.equal(detail.mail.threadId, parent.threadId);
+  assert.equal(detail.mail.status, 'sent');
+  await request('POST', `/letters/${retryId}/resend`, salesToken, {}, 409);
 });

@@ -138,7 +138,15 @@ export const defaultCustomerFormValues: CustomerFormValues = {
 const hasVisibleText = (html: string): boolean =>
   html.replace(/<[^>]*>/g, '').replace(/&nbsp;/gi, ' ').trim().length > 0;
 
+export const splitCopyRecipients = (value: string): string[] => value.split(/[,;，；]/).map(address => address.trim()).filter(Boolean);
+const copyInput = z.string().max(4030).refine(value => {
+  const recipients = splitCopyRecipients(value);
+  return recipients.length <= 20 && recipients.every(email => email.length <= 200 && z.email().safeParse(email).success);
+}, { message: '请填写有效的邮箱地址，每栏最多 20 个' }).optional();
+
 export const sendLetterSchema = z.object({
+  cc: copyInput,
+  bcc: copyInput,
   subject: z.string().trim().min(1, '邮件主题为必填项').max(300, '邮件主题不能超过 300 个字'),
   content: z
     .string()

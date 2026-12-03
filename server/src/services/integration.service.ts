@@ -9,6 +9,8 @@
  * 更新边界：首次交接创建或关联；后续自动同步只补齐空字段，
  * 不覆盖销售人工维护的字段（负责人、阶段、跟进、报价、备注）。
  */
+import { activeExchangeRate, getProjectExchangeRate } from './quotation-exchange-rate.service';
+import { quotationApprovalPolicy } from './quotation-approval-policy.service';
 import { createHash, randomUUID } from 'node:crypto';
 import { Types } from 'mongoose';
 import {
@@ -103,7 +105,8 @@ async function findByExternalRef(
   sourceSystem: string,
   externalId: string,
 ): Promise<CustomerDocument | null> {
-  return Customer.findOne({ projectId, externalSystem: sourceSystem, externalId });
+  const filter = { projectId, externalSystem: sourceSystem, externalId };
+  return await Customer.findOne(filter) ?? Customer.findOne({ ...filter, archivedAt: { $type: 'date' } });
 }
 
 const IDEMPOTENCY_LEASE_MS = 30_000;
@@ -261,7 +264,8 @@ export async function upsertCustomer(input: {
       // 未关联：邮箱辅助判重（仅同项目）
       let customer: CustomerDocument | null = null;
       if (body.email) {
-        customer = await findIntegrationCustomerByEmail(projectId, body.email);
+        customer = await findIntegrationCustomerByEmail(projectId, body.email)
+          ?? await Customer.findOne({ projectId, email: body.email, archivedAt: { $type: 'date' } });
       }
 
       if (customer) {
@@ -491,6 +495,8 @@ export async function createQuotationDraft(input: {
 
     if (!quotation) {
       const { items, totalAmount } = computeQuotationTotals(body.items);
+      const exchangeRate = activeExchangeRate(await getProjectExchangeRate(projectId));
+      const approval = await quotationApprovalPolicy(projectId, { items, currency: body.currency, exchangeRate });
       for (let attempt = 0; attempt < 5 && !quotation; attempt += 1) {
         const quotationNo = await generateIntegrationQuotationNo(projectId);
         try {
@@ -502,6 +508,7 @@ export async function createQuotationDraft(input: {
             title: body.title,
             items,
             currency: body.currency,
+            exchangeRate,
             totalAmount,
             validityDate: body.validityDate ? new Date(body.validityDate) : undefined,
             paymentTerms: body.paymentTerms,
@@ -509,6 +516,7 @@ export async function createQuotationDraft(input: {
             moq: body.moq,
             notes: body.notes,
             status: 'draft',
+            ...(approval.required ? { approvalStatus: 'pending_approval' } : {}),
             version: 1,
             proposalTrace: body.proposalTrace,
             integrationIdempotencyKey,

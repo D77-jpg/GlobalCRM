@@ -1,0 +1,10 @@
+# Dedicated local acceptance project. Existing rehearsal networks remain live.
+networks:
+  internal:
+    ipam:
+      config:
+        - subnet: 10.252.248.0/27
+  rehearsal_ingress:
+    ipam:
+      config:
+        - subnet: 10.252.248.32/27

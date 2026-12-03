@@ -42,8 +42,24 @@ const c4=JSON.parse(c4Bytes);
 const c5Bytes=readFileSync('docs/integration/snapshots/globalsite-c5.json','utf8').replace(/\r\n/g,'\n');
 assert.equal(createHash('sha256').update(c5Bytes).digest('hex'),'35adc47dbdd5aac4f283cb93403fc41b8b184d74911032311adcdc731e5f07f5','C5 frozen snapshot drift');
 const c5=JSON.parse(c5Bytes);
+const inboxBytes = readFileSync('docs/integration/snapshots/globalcrm-p1-3-inbox.json', 'utf8').replace(/\r\n/g, '\n');
+assert.equal(createHash('sha256').update(inboxBytes).digest('hex'), '5fcd7bea2a3a4531a9ff8fd13ce9e90c0da242a5804a144a1d78b4d78137f8db',
+  'P1-3 inbox frozen snapshot drift');
+const inbox = JSON.parse(inboxBytes);
 function validate(document) {
   document=structuredClone(document);
+  if (document['x-globalcrm-p1-3-inbox']) {
+    assert.deepEqual(document['x-globalcrm-p1-3-inbox'], inbox.metadata, 'P1-3 metadata frozen');
+    delete document['x-globalcrm-p1-3-inbox'];
+    for (const [path, definition] of Object.entries(inbox.paths)) {
+      assert.deepEqual(document.paths[path], definition, 'P1-3 operation frozen: ' + path);
+      delete document.paths[path];
+    }
+    for (const [name, definition] of Object.entries(inbox.schemas)) {
+      assert.deepEqual(document.components.schemas[name], definition, 'P1-3 schema frozen: ' + name);
+      delete document.components.schemas[name];
+    }
+  }
   if(document['x-globalsite-c5']){
     assert.deepEqual(document['x-globalsite-c5'],c5.metadata,'C5 metadata frozen');delete document['x-globalsite-c5'];
     for(const [p,v] of Object.entries(c5.paths)){assert.deepEqual(document.paths[p],v,'C5 operation frozen: '+p);delete document.paths[p];}
@@ -155,6 +171,9 @@ validate(frozen);
 const result = validate(candidate);
 assert.equal(result.draftCount, 6, 'S1 must include all six reviewed draft operations');
 const cases = [
+ ['P1-3 user session removed', d => { d.paths['/inbox'].get.security = []; }],
+ ['P1-3 quotation version optional', d => { d.components.schemas.GlobalCrmInboxQuotationSelection.required = ['quotationId']; }],
+ ['P1-3 metadata removed', d => { delete d['x-globalcrm-p1-3-inbox']; }],
  ['C5 PKCE weakened',d=>{d.paths['/oidc/auth'].get.parameters=[]}],
  ['C5 userinfo auth removed',d=>{d.paths['/oidc/me'].get.security=[]}],
  ['C5 identity data widened',d=>{d.components.schemas.C5UserInfo.additionalProperties=true}],

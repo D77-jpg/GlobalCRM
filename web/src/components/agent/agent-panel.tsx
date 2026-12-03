@@ -2,7 +2,11 @@ import * as React from 'react';
 import {PendingDrafts} from '@/components/letters/pending-drafts';
 import {usePendingDrafts} from '@/hooks/use-pending-drafts';
 import {acceptsKnowledgeHandoff} from '@/lib/knowledge-sales';
-import { WorkspaceDrawer } from '@/components/common/workspace';
+import { AgentCompanionFrame } from './agent-companion';
+import { useCompanionState } from './companion-state';
+import { useI18n } from '@/i18n';
+import { pollingDelay } from '@/lib/polling-delay';
+import { agentContextKey, routeAgentContext, selectPageAgentSession } from '@/lib/agent-context';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Archive,
@@ -19,7 +23,6 @@ import {
   Clock3,
   FileClock,
   Loader2,
-  MailSearch,
   MoreHorizontal,
   Pencil,
   Plus,
@@ -46,12 +49,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Textarea } from '@/components/ui/textarea';
 import { useEscapeKey, useIsMobile } from '@/hooks/use-ui';
 import { apiGet, apiPost, apiPut, toErrorMessage } from '@/lib/api';
+import { aiStageLabel, postAiEvents, type AiStage } from '@/lib/ai-events';
 import { formatDateTime, formatRelative } from '@/lib/format';
-import { CUSTOMER_STATUS_LABEL } from '@/constants';
 import { useAuthStore } from '@/store/auth.store';
 import { useProjectStore } from '@/store/project.store';
 import { useUiStore } from '@/store/ui.store';
-import type { AgentAction, AgentRecordedWorkflow, AgentContext, AgentMessage, AgentSession, AgentStatus, AgentUsage, Customer, DevelopmentLetter } from '@/types';
+import type { AgentAction, AgentRecordedWorkflow, AgentContext, AgentMessage, AgentSession, AgentStatus, AgentUsage, Customer, DevelopmentLetter, Quotation } from '@/types';
 import {AgentEventInbox} from './agent-event-inbox';
 import {AgentBatches} from './agent-batches';
 import {AgentKnowledge} from './agent-knowledge';
@@ -59,6 +62,7 @@ import { AgentTasks, type AgentTask } from './agent-tasks';
 import { taskCounts } from '@/lib/agent-workflow';
 import { AgentMessageContent } from './agent-message-content';
 import { AgentActionDetail } from './agent-action-detail';
+import { ControlledActions } from './controlled-actions';
 import { ScratchpadCustomerPreviewView } from './scratchpad-customer-preview';
 import { CustomerAnalysisView } from './customer-analysis';
 import { MailThreadAnalysisView } from './mail-thread-analysis';
@@ -74,29 +78,10 @@ const EMPTY_USAGE: AgentUsage = {
   estimatedCostUsd: 0, toolSuccessRate: 0, approvals: { approved: 0, rejected: 0, pending: 0 },
 };
 
-function routeContext(pathname: string, search: string): AgentContext {
-  const customerMatch = /^\/customers\/([a-f\d]{24})(?:\/|$)/i.exec(pathname);
-  if (customerMatch?.[1]) return { type: 'customer', resourceId: customerMatch[1] };
-  if (pathname === '/mail' || pathname.startsWith('/mail/')) {
-    const params = new URLSearchParams(search);
-    const id = params.get('id');
-    if (id && /^[a-f\d]{24}$/i.test(id)) {
-      return { type: 'mail', resourceId: id, direction: params.get('direction') === 'outbound' ? 'outbound' : 'inbound' };
-    }
-  }
-  return { type: 'global' };
-}
-
-function sessionContextLabel(session: AgentSession): string {
+function sessionContextLabel(session: AgentSession, quotationLabel: string): string {
   if (session.context.type === 'global') return '项目会话';
-  const type = session.context.type === 'customer' ? '客户' : '邮件';
+  const type = session.context.type === 'customer' ? '客户' : session.context.type === 'quotation' ? quotationLabel : '邮件';
   return session.contextName ? `${type} · ${session.contextName}` : `${type}会话`;
-}
-
-function sameContext(left: AgentContext, right: AgentContext): boolean {
-  return left.type === right.type
-    && ('resourceId' in left ? left.resourceId : '') === ('resourceId' in right ? right.resourceId : '')
-    && ('direction' in left ? left.direction : '') === ('direction' in right ? right.direction : '');
 }
 
 function suggestions(context: AgentContext): string[] {
@@ -105,7 +90,7 @@ function suggestions(context: AgentContext): string[] {
   return ['总结今天的销售工作区', '有哪些逾期客户需要优先处理？', '给我一份今日工作建议'];
 }
 
-function actionLabel(toolName: string): string {
+function actionLabel(toolName: string, quotationLabel: string): string {
   const labels: Record<string, string> = {
     search_customers: '查找客户',
     prepare_first_outreach_draft: '准备并保存开发信草稿',
@@ -114,6 +99,7 @@ function actionLabel(toolName: string): string {
     get_mail_thread: '读取邮件往来',
     get_customer_followups: '读取跟进记录',
     get_customer_quotations: '读取报价记录',
+    get_current_quotation: quotationLabel,
     get_dashboard_summary: '读取仪表盘',
     extract_scratchpad_customer: '提取随手记客户',
     extract_mail_customer: '从邮件提取客户',
@@ -136,11 +122,11 @@ function actionLabel(toolName: string): string {
 }
 
 export function AgentPanel(): React.JSX.Element | null {
+  const { t } = useI18n();
   const user = useAuthStore((state) => state.user);
   const project = useProjectStore((state) => state.activeProject);
   const open = useUiStore((state) => state.agentOpen);
   const setOpen = useUiStore((state) => state.setAgentOpen);
-  const toggleOpen = useUiStore((state) => state.toggleAgent);
   const customerPreviewId = useUiStore((state) => state.agentCustomerPreviewId);
   const customerAnalysisId = useUiStore((state) => state.agentCustomerAnalysisId);
   const customerAnalysisCustomerId = useUiStore((state) => state.agentCustomerAnalysisCustomerId);
@@ -156,19 +142,37 @@ export function AgentPanel(): React.JSX.Element | null {
   const navigate = useNavigate();
   const openCustomerPreview = useUiStore((state) => state.openAgentCustomerPreview);
   const [selectedActionId, setSelectedActionId] = React.useState<string | null>(null);
-  const context = React.useMemo(() => routeContext(location.pathname, location.search), [location.pathname, location.search]);
+  const context = React.useMemo(() => routeAgentContext(location.pathname, location.search), [location.pathname, location.search]);
+  const routeKey = agentContextKey(context);
+  const loadedRoute = React.useRef('');
+  const routePending = open && loadedRoute.current !== routeKey;
 
   const [status, setStatus] = React.useState<AgentStatus | null>(null);
   const [sessions, setSessions] = React.useState<AgentSession[]>([]);
   const [activeSessionId, setActiveSessionId] = React.useState('');
+  const activeSessionRef = React.useRef(activeSessionId);
+  activeSessionRef.current = activeSessionId;
+  const activeSession = sessions.find((session) => session.id === activeSessionId);
+  const activeContext = activeSession?.context ?? context;
+  const contextKey = `${project?.id}:${agentContextKey(activeContext)}`;
   const [messages, setMessages] = React.useState<AgentMessage[]>([]);
   const [usage, setUsage] = React.useState<AgentUsage>(EMPTY_USAGE);
   const [actions, setActions] = React.useState<AgentAction[]>([]);
-  const [draft, setDraft] = React.useState('');
+  const setCompanionActivity = useCompanionState(s => s.setActivity);
+  const wasSending = React.useRef(false);
+  // Keep unfinished input per business object in memory, never in storage.
+  const [drafts, setDrafts] = React.useState<Record<string, string>>({});
+  const draft = drafts[contextKey] ?? '';
+  const setDraft = React.useCallback((value: string) => setDrafts(previous => ({ ...previous, [contextKey]: value })), [contextKey]);
   const [loading, setLoading] = React.useState(false);
   const [sending, setSending] = React.useState(false);
-  const analyzing=sending;
+  const [streamStage, setStreamStage] = React.useState<AiStage>('retrieving');
+  const [streamText, setStreamText] = React.useState('');
+  const activeStream = React.useRef<AbortController | null>(null);
+  const retryMessage = React.useRef<{ sessionId: string; content: string; key: string } | null>(null);
   const [error, setError] = React.useState('');
+  const approvalPending = actions.some(action => action.approvalStatus === 'pending');
+  React.useEffect(() => () => setCompanionActivity('idle'), [setCompanionActivity]);
   const [tab, setTab] = React.useState('chat');
   const selectedBatchIds=useUiStore(s=>s.agentBatchCustomerIds);
   const clearBatchSelection=useUiStore(s=>s.clearAgentBatchSelection);
@@ -176,12 +180,12 @@ export function AgentPanel(): React.JSX.Element | null {
   const clearPromptHandoff = useUiStore((s) => s.clearAgentPromptHandoff);
   React.useEffect(()=>{if(selectedBatchIds.length)setTab('batches');},[selectedBatchIds]);
   React.useEffect(() => {
-    if (!open || !promptHandoff) return;
+    if (!open || !promptHandoff || routePending) return;
     setTab('chat');
     setDraft(promptHandoff.prompt);
     clearPromptHandoff(promptHandoff.requestId);
     window.requestAnimationFrame(() => textareaRef.current?.focus());
-  }, [open, promptHandoff, clearPromptHandoff]);
+  }, [open, promptHandoff, clearPromptHandoff, routePending, setDraft]);
   const [focusTaskId,setFocusTaskId]=React.useState<string|null>(null);
   const [autoOpenTaskId, setAutoOpenTaskId] = React.useState<string|null>(null);
   const [recordsError, setRecordsError] = React.useState('');
@@ -194,23 +198,37 @@ export function AgentPanel(): React.JSX.Element | null {
   const textareaRef = React.useRef<HTMLTextAreaElement>(null);
   const scrollRef = React.useRef<HTMLDivElement>(null);
 
-  const activeSession = sessions.find((session) => session.id === activeSessionId);
-  const activeContext = activeSession?.context ?? context;
   const [customerInfo, setCustomerInfo] = React.useState<{ key: string; customer: Customer } | null>(null);
+  const [quotationInfo, setQuotationInfo] = React.useState<{ key: string; quotation: Quotation } | null>(null);
   const [workflowTasks, setWorkflowTasks] = React.useState<AgentTask[]>([]);
   const [tasksLoaded, setTasksLoaded] = React.useState(false);
   const [tasksError, setTasksError] = React.useState('');
-  const contextKey = project?.id + ':' + (activeContext.type === 'customer' ? activeContext.resourceId : '');
+  React.useEffect(() => () => { activeStream.current?.abort(); }, [contextKey]);
+  React.useEffect(() => {
+    if (loadedRoute.current === routeKey) return;
+    activeStream.current?.abort(); activeStream.current = null;
+    retryMessage.current = null; setSending(false); setStreamText('');
+  }, [routeKey]);
   const currentCustomer = customerInfo?.key === contextKey ? customerInfo.customer : null;
-  const pendingDrafts=usePendingDrafts(context.type==='customer'?context.resourceId:undefined,open);
+  const currentQuotation = quotationInfo?.key === contextKey ? quotationInfo.quotation : null;
+  const pendingDrafts=usePendingDrafts(activeContext.type==='customer'?activeContext.resourceId:undefined,open&&activeContext.type!=='quotation');
   const contextualTasks = workflowTasks.filter(task => activeContext.type === 'customer'
     ? task.customerId === activeContext.resourceId
-    : activeContext.type === 'mail' ? task.sourceMailId === activeContext.resourceId : true);
+    : activeContext.type === 'mail' ? task.sourceMailId === activeContext.resourceId
+    : activeContext.type === 'quotation' ? task.sourceQuotationId?.toLowerCase() === activeContext.resourceId.toLowerCase() : true);
   const contextCounts = taskCounts(contextualTasks);
   // 待审核任务通常已经有对应草稿；草稿清单已经代表这份工作，不能再重复计数。
-  const reviewTasksWithoutDraft = contextualTasks.filter(task => task.status === 'awaiting_review' && !task.draftId && !task.staleDraftId).length;
+  const reviewTasksWithoutDraft = contextualTasks.filter(task => task.status === 'awaiting_review' && (activeContext.type === 'quotation' || !task.draftId && !task.staleDraftId)).length;
   const taskTodoCount = contextCounts.attention + reviewTasksWithoutDraft;
   const hasPendingWork = pendingDrafts.total > 0 || taskTodoCount > 0 || contextCounts.active > 0;
+  const reviewTaskCount = contextualTasks.filter(task => task.status === 'awaiting_review').length;
+  React.useEffect(() => {
+    if (sending || contextCounts.active > 0) setCompanionActivity('working');
+    else if (approvalPending || reviewTaskCount > 0 || pendingDrafts.total > 0) setCompanionActivity('review');
+    else if (wasSending.current && !open) setCompanionActivity('answer');
+    else if (open) setCompanionActivity('idle');
+    wasSending.current = sending;
+  }, [sending, contextCounts.active, reviewTaskCount, pendingDrafts.total, open, approvalPending, setCompanionActivity]);
   const workSummary = [
     pendingDrafts.total > 0 ? `草稿待审核 ${pendingDrafts.total} 封` : reviewTasksWithoutDraft > 0 ? `任务待审核 ${reviewTasksWithoutDraft} 项` : '',
     contextCounts.attention > 0 ? `任务需处理 ${contextCounts.attention} 项` : '',
@@ -222,24 +240,23 @@ export function AgentPanel(): React.JSX.Element | null {
   };
 
   React.useEffect(() => {
-    if (!open || !user?.id || !project?.id) return;
+    if ((!open && contextCounts.active === 0) || !user?.id || !project?.id) return;
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
-    setWorkflowTasks([]);
-    setTasksLoaded(false);
-    setTasksError('');
     const poll = async () => {
+      let nextDelay = 3000;
       try {
         const rows = await apiGet<AgentTask[]>('/agent/tasks');
         if (active) { setWorkflowTasks(rows); setTasksLoaded(true); setTasksError(''); }
       } catch (reason) {
+        nextDelay = pollingDelay(reason, 3000);
         if (active) setTasksError(toErrorMessage(reason, '待办暂未更新，请稍后重试'));
       }
-      if (active) timer = setTimeout(() => void poll(), 3000);
+      if (active) timer = setTimeout(() => void poll(), nextDelay);
     };
     void poll();
     return () => { active = false; clearTimeout(timer); };
-  }, [open, project?.id, user?.id]);
+  }, [open, project?.id, user?.id, contextCounts.active]);
 
   React.useEffect(() => {
     setCustomerInfo(null);
@@ -248,6 +265,16 @@ export function AgentPanel(): React.JSX.Element | null {
     void apiGet<Customer>('/customers/' + activeContext.resourceId)
       .then(customer => { if (active) setCustomerInfo({ key: contextKey, customer }); })
       .catch(() => { if (active) setCustomerInfo(null); });
+    return () => { active = false; };
+  }, [open, contextKey, activeContext]);
+
+  React.useEffect(() => {
+    setQuotationInfo(null);
+    if (!open || activeContext.type !== 'quotation') return;
+    let active = true;
+    void apiGet<Quotation>('/quotations/' + activeContext.resourceId)
+      .then(quotation => { if (active) setQuotationInfo({ key: contextKey, quotation }); })
+      .catch(() => { if (active) setQuotationInfo(null); });
     return () => { active = false; };
   }, [open, contextKey, activeContext]);
 
@@ -270,7 +297,7 @@ export function AgentPanel(): React.JSX.Element | null {
 
   const loadSessions = React.useCallback(async () => {
     const nextSessions = await apiGet<AgentSession[]>('/agent/sessions');
-    const visibleSessions = nextSessions.filter((item) => item.messageCount > 0);
+    const visibleSessions = nextSessions.filter((item) => item.messageCount > 0 || item.id === activeSessionRef.current);
     setSessions(visibleSessions);
     return visibleSessions;
   }, []);
@@ -293,20 +320,26 @@ export function AgentPanel(): React.JSX.Element | null {
       if (handoff && acceptsKnowledgeHandoff(handoff, project?.id, user?.id, context)) {
         setActiveSessionId('');
         setMessages([]);
-        setDraft(handoff.prompt);
+        setDrafts(previous => ({ ...previous, [`${project?.id}:${routeKey}`]: handoff.prompt }));
         setTab('chat');
         useUiStore.getState().clearKnowledgeHandoff(handoff.requestId);
       } else {
-        const matching = nextSessions.find((item) => sameContext(item.context, context));
+        const matching = selectPageAgentSession(nextSessions, activeSessionRef.current, context, loadedRoute.current !== routeKey);
+        if ((matching?.id ?? '') !== activeSessionRef.current) setMessages([]);
         setActiveSessionId(matching?.id ?? '');
         if (handoff) useUiStore.getState().clearKnowledgeHandoff(handoff.requestId);
       }
+      loadedRoute.current = routeKey;
     } catch (reason) {
-      if (loadId === panelLoad.current) setError(toErrorMessage(reason, '销售助手暂时无法加载，请重试'));
+      if (loadId === panelLoad.current) {
+        if (loadedRoute.current !== routeKey) { setActiveSessionId(''); setMessages([]); }
+        loadedRoute.current = routeKey;
+        setError(toErrorMessage(reason, '销售助手暂时无法加载，请重试'));
+      }
     } finally {
       if (loadId === panelLoad.current) setLoading(false);
     }
-  }, [context, loadRecords, loadSessions, project?.id, user?.id]);
+  }, [context, loadRecords, loadSessions, project?.id, user?.id, routeKey]);
 
   React.useEffect(() => {
     if (open && user && project) void loadPanel();
@@ -314,6 +347,7 @@ export function AgentPanel(): React.JSX.Element | null {
   }, [open, user, project, loadPanel, cancelPanelLoad]);
 
   React.useEffect(() => {
+    if (sending) return;
     if (!activeSessionId) {
       setMessages([]);
       return;
@@ -325,7 +359,7 @@ export function AgentPanel(): React.JSX.Element | null {
       .catch((reason) => { if (!cancelled) setError(toErrorMessage(reason)); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [activeSessionId]);
+  }, [activeSessionId, sending]);
 
   React.useEffect(() => {
     if (open && !isMobile) window.requestAnimationFrame(() => textareaRef.current?.focus());
@@ -350,34 +384,21 @@ export function AgentPanel(): React.JSX.Element | null {
   }, [clearMailAnalysis, context, mailAnalysisDirection, mailAnalysisId, mailAnalysisMailId]);
 
   React.useEffect(() => {
-    scrollRef.current?.scrollTo({ top: messages.length || sending ? scrollRef.current.scrollHeight : 0, behavior: 'smooth' });
-  }, [messages, sending]);
-
-  React.useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'a') {
-        event.preventDefault();
-        toggleOpen();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [toggleOpen]);
-
-  React.useEffect(() => {
-    if (!isMobile || !open) return;
-    const previous = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => { document.body.style.overflow = previous; };
-  }, [isMobile, open]);
+    if (!open || tab !== 'chat') return;
+    const frame = window.requestAnimationFrame(() => {
+      scrollRef.current?.scrollTo({ top: messages.length || sending ? scrollRef.current.scrollHeight : 0, behavior: 'auto' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [messages, sending, open, tab]);
 
   useEscapeKey(
     () => setOpen(false),
     open && !selectedActionId && !sessionListOpen && !sessionActionsOpen && !renameOpen && !archiveOpen,
   );
 
-  async function createSession(): Promise<AgentSession> {
+  async function createSession(signal: AbortSignal): Promise<AgentSession> {
     const created = await apiPost<AgentSession>('/agent/sessions', { context });
+    signal.throwIfAborted();
     setActiveSessionId(created.id);
     setMessages([]);
     return created;
@@ -401,6 +422,11 @@ export function AgentPanel(): React.JSX.Element | null {
   }
 
   function startNewSession() {
+    activeStream.current?.abort();
+    activeStream.current = null;
+    retryMessage.current = null;
+    setSending(false);
+    setStreamText('');
     setActiveSessionId('');
     setMessages([]);
     setError('');
@@ -427,39 +453,60 @@ export function AgentPanel(): React.JSX.Element | null {
 
   async function sendMessage(value = draft) {
     const content = value.trim();
-    if (!content || sending) return;
+    if (!content || sending || loading || routePending) return;
     setSending(true);
+    setStreamStage('retrieving');
+    setStreamText('');
+    const controller = new AbortController();
+    activeStream.current = controller;
     setError('');
     setDraft('');
     try {
-      const session = activeSessionId ? sessions.find((item) => item.id === activeSessionId) : await createSession();
+      const session = activeSessionId ? sessions.find((item) => item.id === activeSessionId) : await createSession(controller.signal);
       if (!session) throw new Error('请选择或新建会话');
+      controller.signal.throwIfAborted();
       const optimistic: AgentMessage = {
         id: `pending-${Date.now()}`, sessionId: session.id, role: 'user', content, status: 'completed', createdAt: new Date().toISOString(),
       };
       setMessages((current) => [...current, optimistic]);
-      const result = await apiPost<SendResult>(`/agent/sessions/${session.id}/messages`, {
-        content,
-        idempotencyKey: globalThis.crypto?.randomUUID?.() ?? `agent-${Date.now()}-${Math.random().toString(36).slice(2)}`,
-      }, { timeout: 180_000 });
+      const previous = retryMessage.current;
+      const key = previous?.sessionId === session.id && previous.content === content
+        ? previous.key : globalThis.crypto?.randomUUID?.() ?? `agent-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      retryMessage.current = { sessionId: session.id, content, key };
+      const result = await postAiEvents<SendResult>(`/agent/sessions/${session.id}/messages`, { content, idempotencyKey: key }, update => {
+        if (controller.signal.aborted) return;
+        if (update.type === 'stage') setStreamStage(update.stage);
+        else setStreamText(update.text);
+      }, controller.signal);
+      controller.signal.throwIfAborted();
+      retryMessage.current = null;
       setMessages((current) => [
         ...current.filter((item) => item.id !== optimistic.id && item.id !== result.userMessage.id && item.id !== result.assistantMessage.id),
         result.userMessage,
         result.assistantMessage,
       ]);
       if(result.assistantMessage.batchId)setTab('batches');
-      if (result.assistantMessage.taskId) {setAutoOpenTaskId(result.assistantMessage.taskId);setTab('tasks');}
+      if (result.assistantMessage.taskId) {
+        setAutoOpenTaskId(result.assistantMessage.taskId); setTab('tasks');
+        void apiGet<AgentTask[]>('/agent/tasks').then(rows => { setWorkflowTasks(rows); setTasksLoaded(true); setTasksError(''); })
+          .catch(reason => setTasksError(toErrorMessage(reason, '待办暂未更新，请稍后重试')));
+      }
       if (result.assistantMessage.uiAction) openOutreachComposer(result.assistantMessage.uiAction);
-      if (result.degraded) toast.warning('当前为降级回复，请核对关键信息后再使用');
+      if (result.degraded) toast.warning('当前回复已简化处理，请核对关键信息后再使用');
       await Promise.all([loadRecords(), loadSessions()]);
     } catch (reason) {
+      if (controller.signal.aborted) return;
       setMessages((current) => current.filter((item) => !item.id.startsWith('pending-')));
       setDraft(content);
       const message = toErrorMessage(reason, '消息发送失败');
       setError(message.includes('请求超时') ? '助手处理时间较长，本次请求已超时，请稍后重试。' : message);
     } finally {
-      setSending(false);
-      window.requestAnimationFrame(() => textareaRef.current?.focus());
+      if (activeStream.current === controller) {
+        activeStream.current = null;
+        setStreamText('');
+        setSending(false);
+        window.requestAnimationFrame(() => textareaRef.current?.focus());
+      }
     }
   }
 
@@ -497,22 +544,16 @@ export function AgentPanel(): React.JSX.Element | null {
     }
   }
 
-  async function startMailAnalysis(){if(activeContext.type==='mail'&&!sending)await sendMessage('请整理当前询盘并准备回复邮件，不要发送');}
 
   if (!open || !user || !project) return null;
 
   return (
-    <WorkspaceDrawer
-      title="AI 助手"
-      onClose={() => setOpen(false)}
-      className="fixed inset-y-0 right-0 z-40 flex w-full flex-col workspace-drawer border-border/70 bg-card shadow-[var(--shadow-pop)] sm:inset-y-3 sm:right-3 sm:w-[min(500px,calc(100vw-1.5rem))] sm:rounded-xl sm:border lg:w-[520px]"
-    >
+    <AgentCompanionFrame title={t('companion.open')} onClose={() => setOpen(false)} expanded={messages.length > 0 || sending || tab !== 'chat'} wide={tab !== 'chat'}>
       {/* Calm, Minimal Header */}
-      <div className="flex h-12 shrink-0 items-center gap-2.5 border-b border-border/80 bg-card px-4">
-        <Sparkles className="h-4 w-4 shrink-0 text-indigo-600 dark:text-indigo-400" aria-hidden />
-        <div className="flex min-w-0 flex-1 items-center gap-2">
-          <h2 className="text-sm font-semibold text-foreground">AI 助手</h2>
-          <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+      <div className="flex min-h-11 shrink-0 items-center gap-1 px-4 pt-2">
+        <div className="flex min-w-0 flex-1 items-center gap-2 text-xs text-muted-foreground">
+          <span className="truncate">{routePending ? t('companion.switching') : activeContext.type === 'customer' ? `${currentCustomer?.company || currentCustomer?.name || activeSession?.contextName || t('companion.customer')} · ${t('companion.customer')}` : activeContext.type === 'quotation' ? `${currentQuotation?.quotationNo || activeSession?.contextName || t('companion.quotation')} · ${t('companion.quotation')}` : activeContext.type === 'mail' ? `${activeSession?.contextName || t('companion.mail')}` : `${project.name} · ${t('companion.global')}`}</span>
+          <span className="sr-only">
             <span
               className={`h-1.5 w-1.5 rounded-full ${
                 !status ? 'bg-slate-400' : status.available ? 'bg-emerald-500' : 'bg-amber-500'
@@ -520,9 +561,6 @@ export function AgentPanel(): React.JSX.Element | null {
               aria-hidden
             />
             {!status ? '连接中' : status.mode === 'mock' ? '演示模式' : status.available ? '在线' : '暂不可用'}
-          </span>
-          <span className="hidden truncate text-[11px] text-muted-foreground/80 sm:inline">
-            · {project.name}
           </span>
         </div>
         {(customerPreviewId||customerAnalysisId||mailAnalysisId)&&<DropdownMenu>
@@ -533,10 +571,20 @@ export function AgentPanel(): React.JSX.Element | null {
             {mailAnalysisId&&<DropdownMenuItem onSelect={()=>setTab('mail-analysis')}>邮件助理</DropdownMenuItem>}
           </DropdownMenuContent>
         </DropdownMenu>}
-        <Button type="button" variant="ghost" size="icon" className="h-8 w-8" onClick={startNewSession} title="开始新对话" aria-label="开始新会话">
-          <Plus className="h-4 w-4 text-muted-foreground" />
-        </Button>
-        <Button type="button" variant="ghost" size="icon" className="h-8 w-8" onClick={() => setOpen(false)} aria-label="关闭销售助手">
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><Button type="button" variant="ghost" size="icon" className="h-9 w-9 shrink-0" aria-label={t('companion.more')}><MoreHorizontal className="h-4 w-4" aria-hidden /></Button></DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-h-[70vh] max-w-[calc(100vw-2rem)] overflow-y-auto">
+            <DropdownMenuItem onSelect={() => { startNewSession(); setTab('chat'); }}>{t('companion.new')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setTab('chat')}>{t('companion.chat')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setTab('tasks')}>{t('companion.tasks')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => { setOpen(false); useCompanionState.getState().showBriefing('feed'); }}>{t('briefing.title')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => setTab('tools')}>{t('companion.tools')}</DropdownMenuItem>
+            <DropdownMenuItem onSelect={() => useCompanionState.getState().move(null)}>{t('companion.corner')}</DropdownMenuItem>
+            <DropdownMenuSeparator />
+            {(activeContext.type === 'quotation' ? [t('companion.quoteCheck'), t('companion.quoteTerms'), t('companion.quoteDraft')] : suggestions(activeContext)).slice(0, 4).map(prompt => <DropdownMenuItem key={prompt} disabled={sending || loading || routePending} onSelect={() => void sendMessage(prompt)} className="max-w-80 whitespace-normal">{prompt}</DropdownMenuItem>)}
+          </DropdownMenuContent>
+        </DropdownMenu>
+        <Button type="button" variant="ghost" size="icon" className="h-9 w-9 shrink-0" onClick={() => setOpen(false)} aria-label={t('companion.close')}>
           <X className="h-4 w-4 text-muted-foreground" />
         </Button>
       </div>
@@ -551,7 +599,7 @@ export function AgentPanel(): React.JSX.Element | null {
 
       <Tabs value={tab} onValueChange={setTab} className="flex min-h-0 flex-1 flex-col">
         {/* Clean Minimal Underline Navigation */}
-        <div className="shrink-0 border-b border-border/80 px-4">
+        <div className="hidden">
           <TabsList aria-label="助手功能" className="flex h-10 w-full justify-start gap-5 rounded-none bg-transparent p-0 [&>button]:relative [&>button]:h-10 [&>button]:rounded-none [&>button]:border-b-2 [&>button]:border-transparent [&>button]:bg-transparent [&>button]:px-0.5 [&>button]:text-xs [&>button]:font-medium [&>button]:text-muted-foreground [&>button]:shadow-none [&>button]:data-[state=active]:border-indigo-600 [&>button]:data-[state=active]:font-semibold [&>button]:data-[state=active]:text-foreground dark:[&>button]:data-[state=active]:border-indigo-400">
             <TabsTrigger value="chat" className="gap-1.5"><MessageSquare className="h-3.5 w-3.5" aria-hidden />对话</TabsTrigger>
             <TabsTrigger value="tasks" className="gap-1.5" onClick={() => { setFocusTaskId(null); setAutoOpenTaskId(null); }}>
@@ -624,12 +672,12 @@ export function AgentPanel(): React.JSX.Element | null {
                 <DropdownMenuLabel>最近会话</DropdownMenuLabel>
                 {sessions.length === 0 && <DropdownMenuItem disabled className="min-h-10">还没有已保存的会话</DropdownMenuItem>}
                 {sessions.map((session) => (
-                  <DropdownMenuItem key={session.id} className="min-h-12 items-start py-2" onSelect={() => setActiveSessionId(session.id)}>
+                  <DropdownMenuItem key={session.id} className="min-h-12 items-start py-2" onSelect={() => { startNewSession(); setActiveSessionId(session.id); }}>
                     {session.id === activeSessionId ? <Check className="mt-0.5 h-4 w-4 text-indigo-600" aria-hidden /> : <span className="h-4 w-4 shrink-0" />}
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium" title={session.title}>{session.title}</span>
                       <span className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-                        <span className="min-w-0 truncate">{sessionContextLabel(session)}</span>
+                        <span className="min-w-0 truncate">{sessionContextLabel(session, t('companion.quotation'))}</span>
                         <span aria-hidden>·</span>
                         <span className="shrink-0">{formatRelative(session.lastMessageAt ?? session.updatedAt)}</span>
                       </span>
@@ -657,97 +705,12 @@ export function AgentPanel(): React.JSX.Element | null {
             ) : null}
           </div>}
 
-          {activeContext.type === 'customer' && (
-            <div aria-label="当前会话客户" className="flex shrink-0 items-center gap-2.5 border-b border-border/60 bg-surface/40 px-4 py-2 text-xs">
-              <span className="h-2 w-2 shrink-0 rounded-full bg-indigo-500" aria-hidden />
-              <span className="truncate font-semibold text-foreground">{currentCustomer?.company || currentCustomer?.name || activeSession?.contextName || '客户资料'}</span>
-              {currentCustomer ? (
-                <span className="truncate text-muted-foreground">
-                  {[currentCustomer.country, CUSTOMER_STATUS_LABEL[currentCustomer.status]].filter(Boolean).join(' · ')}
-                </span>
-              ) : null}
-            </div>
-          )}
-
-          <div ref={scrollRef} className="min-h-0 flex-1 space-y-5 overflow-x-hidden overflow-y-auto px-5 py-5" aria-live="polite" aria-busy={loading || sending}>
-            {loading && messages.length === 0 && <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />正在加载会话…</div>}
+          <div ref={scrollRef} className="min-h-0 flex-1 space-y-4 overflow-x-hidden overflow-y-auto px-4 py-3" aria-live="polite" aria-busy={loading || sending}>
+            {(loading || routePending) && (routePending || messages.length === 0) && <div className="flex items-center justify-center gap-2 py-5 text-sm text-muted-foreground"><Loader2 className="h-4 w-4 animate-spin" />正在加载会话…</div>}
 
             {/* Clean, Minimal, Card-Free Empty State */}
-            {!loading && messages.length === 0 && (
-              <div className="flex min-h-full flex-col justify-between py-2">
-                <div className="space-y-6">
-                  <div className="space-y-1.5 pt-2">
-                    <p className="text-base font-semibold tracking-tight text-foreground">
-                      {activeContext.type === 'customer'
-                        ? '这位客户，想从哪里推进？'
-                        : activeContext.type === 'mail'
-                          ? '一起处理这封来信'
-                          : '有什么可以帮你？'}
-                    </p>
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      {activeContext.type === 'customer'
-                        ? '结合客户档案、官网与历史往来起草邮件或梳理策略。'
-                        : activeContext.type === 'mail'
-                          ? '提炼客户诉求、对照口径并准备回复草稿。'
-                          : '直接问我客户跟进、开发信撰写、知识库口径或业绩分析。'}
-                    </p>
-                  </div>
-
-                  {/* Single Compact Pending Strip (No Multi-Card Stacking!) */}
-                  {hasPendingWork && (
-                    <button
-                      type="button"
-                      onClick={() => setTab('tasks')}
-                      className="group flex w-full items-center justify-between gap-3 rounded-xl bg-amber-50/75 px-3.5 py-2.5 text-left text-xs transition-colors hover:bg-amber-50 dark:bg-amber-500/10 dark:hover:bg-amber-500/15"
-                    >
-                      <span className="flex min-w-0 items-center gap-2">
-                        <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" aria-hidden />
-                        <span className="truncate font-medium text-amber-950 dark:text-amber-100">{workSummary}</span>
-                      </span>
-                      <span className="shrink-0 font-medium text-amber-700 group-hover:underline dark:text-amber-300">
-                        去处理 →
-                      </span>
-                    </button>
-                  )}
-
-                  {/* Contextual One-Click Action for Customer / Mail */}
-                  {activeContext.type === 'customer' && (
-                    <Button type="button" size="sm" className="gap-2" onClick={() => void sendMessage('请分析这个客户，结合官网与历史往来准备合适的邮件，不要发送')} disabled={sending}>
-                      <Send className="h-3.5 w-3.5" aria-hidden />分析客户并准备邮件
-                    </Button>
-                  )}
-                  {activeContext.type === 'mail' && (
-                    <Button type="button" size="sm" className="gap-2" onClick={() => void startMailAnalysis()} disabled={analyzing}>
-                      {analyzing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <MailSearch className="h-3.5 w-3.5" />}整理来信并准备回复
-                    </Button>
-                  )}
-
-                  {/* Minimal Hairline Prompt Suggestions (Zero Boxed Cards) */}
-                  <div>
-                    <p className="mb-1 text-[11px] font-medium text-muted-foreground">快捷提问</p>
-                    <div className="divide-y divide-border/55">
-                      {suggestions(activeContext)
-                        .filter(item => activeContext.type !== 'customer' || !item.includes('第一封'))
-                        .map(item => (
-                          <button
-                            key={item}
-                            type="button"
-                            disabled={sending}
-                            onClick={() => void sendMessage(item)}
-                            className="group -mx-2 flex w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-lg px-2 py-2.5 text-left text-[0.8125rem] text-foreground/90 transition-colors hover:bg-surface disabled:opacity-50"
-                          >
-                            <span>{item}</span>
-                            <ChevronRight className="h-3.5 w-3.5 shrink-0 text-muted-foreground/50 transition-transform group-hover:translate-x-0.5 group-hover:text-foreground" aria-hidden />
-                          </button>
-                        ))}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* Clean Editorial Message Stream */}
-            {messages.map((message) => (
+            {!loading && !routePending && messages.length === 0 && <p className="text-base font-semibold">{t('companion.greeting')}</p>}
+            {(routePending ? [] : messages).map((message) => (
               <article
                 key={message.id}
                 className={
@@ -762,16 +725,16 @@ export function AgentPanel(): React.JSX.Element | null {
                     AI 助手 · 请核对关键信息
                   </p>
                 )}
-                {message.role === 'assistant' ? <AgentMessageContent content={message.content} /> : <p className="whitespace-pre-wrap break-words leading-relaxed">{message.content}</p>}
+                {message.role === 'assistant' ? <AgentMessageContent content={message.content} onNavigateInternal={(target) => navigate(target)} /> : <p className="whitespace-pre-wrap break-words leading-relaxed">{message.content}</p>}
                 {message.batchId&&<Button variant="outline" size="sm" className="mt-3" onClick={()=>setTab('batches')}>查看批量计划</Button>}
                 {message.taskId && <Button variant="outline" size="sm" className="mt-3" onClick={()=>showTask(message.taskId!)}>查看任务进度</Button>}
                 {message.role === 'assistant' && message.uiAction && <Button type="button" size="sm" className="mt-3" onClick={() => openOutreachComposer(message.uiAction!)}>打开首封开发信</Button>}
               </article>
             ))}
             {sending && (
-              <div className="flex items-center gap-2 py-2 text-xs text-muted-foreground">
-                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-500" />
-                正在读取资料并分析…
+              <div className="space-y-1 py-2 text-xs text-muted-foreground">
+                <p className="flex items-center gap-2"><Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-indigo-500" />{aiStageLabel[streamStage]}</p>
+                {streamText && <p className="whitespace-pre-wrap break-words rounded-md border border-border p-2">{streamText}</p>}
               </div>
             )}
           </div>
@@ -793,13 +756,13 @@ export function AgentPanel(): React.JSX.Element | null {
                 }}
                 maxLength={8000}
                 rows={2}
-                disabled={sending}
-                placeholder={activeContext.type === 'customer' ? '例如：结合客户需求，准备一封英文跟进信…' : '输入问题或任务指令…'}
+                disabled={sending || loading || routePending}
+                placeholder={t('companion.placeholder')}
                 className="min-h-10 max-h-32 resize-none border-0 bg-transparent p-0 text-sm shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
               />
               <div className="mt-1.5 flex items-center justify-between gap-2">
                 <span className="text-[11px] text-muted-foreground">Enter 发送 · 邮件均需人工确认</span>
-                <Button type="submit" size="icon" className="h-7 w-7 shrink-0 rounded-lg" disabled={!draft.trim() || sending} aria-label="发送消息">
+                <Button type="submit" size="icon" className="h-7 w-7 shrink-0 rounded-lg" disabled={!draft.trim() || sending || loading || routePending} aria-label="发送消息">
                   {sending ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Send className="h-3.5 w-3.5" />}
                 </Button>
               </div>
@@ -813,21 +776,23 @@ export function AgentPanel(): React.JSX.Element | null {
 
         <TabsContent value="inbox" className="m-0 flex min-h-0 flex-1 flex-col"><AgentEventInbox key={`${project.id}:${user.id}`} onTask={showTask}/></TabsContent>
         <TabsContent value="batches" className="m-0 flex min-h-0 flex-1 flex-col"><AgentBatches key={`${project.id}:${user.id}`} selectedIds={selectedBatchIds} onClearSelection={clearBatchSelection} onTask={showTask} onDraft={openTaskDraft}/></TabsContent>
-        <TabsContent value="knowledge" className="m-0 flex min-h-0 flex-1 flex-col"><AgentKnowledge key={`${project.id}:${user.id}`} admin={user.role==='admin'} customerId={context.type==='customer'?context.resourceId:undefined}/></TabsContent>
-        <TabsContent value="tasks" className="m-0 flex min-h-0 flex-1 flex-col focus-visible:ring-0"><AgentTasks drafts={<PendingDrafts feed={pendingDrafts} onOpenDraft={openPendingDraft}/>} key={`${project.id}:${user.id}`} tasks={workflowTasks} loaded={tasksLoaded} loadError={tasksError} onTaskUpdated={updated => setWorkflowTasks(rows => rows.map(task => task.id === updated.id ? updated : task))} autoOpenTaskId={autoOpenTaskId} onOpenDraft={openTaskDraft} onMailAnalysis={showTaskMail} focusTaskId={focusTaskId}/></TabsContent>
+        <TabsContent value="knowledge" className="m-0 flex min-h-0 flex-1 flex-col"><AgentKnowledge key={`${project.id}:${user.id}`} admin={user.role==='admin'} customerId={activeContext.type==='customer'?activeContext.resourceId:undefined}/></TabsContent>
+        <TabsContent value="tasks" className="m-0 flex min-h-0 flex-1 flex-col focus-visible:ring-0"><AgentTasks drafts={activeContext.type === 'quotation' ? undefined : <PendingDrafts feed={pendingDrafts} onOpenDraft={openPendingDraft}/>} description={activeContext.type === 'quotation' ? t('companion.quoteTasks') : undefined} emptyDescription={activeContext.type === 'quotation' ? t('companion.quoteTasksEmpty') : undefined} key={`${project.id}:${user.id}`} tasks={activeContext.type === 'quotation' ? contextualTasks : workflowTasks} loaded={tasksLoaded} loadError={tasksError} onTaskUpdated={updated => setWorkflowTasks(rows => rows.map(task => task.id === updated.id ? updated : task))} autoOpenTaskId={autoOpenTaskId} onOpenDraft={openTaskDraft} onMailAnalysis={showTaskMail} focusTaskId={focusTaskId}/></TabsContent>
 
         <TabsContent value="records" className="m-0 min-h-0 flex-1 overflow-y-auto p-4 focus-visible:ring-0">
           <div className="grid grid-cols-2 gap-3">
             <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">处理次数</p><p className="mt-1 text-xl font-semibold tabular-nums">{usage.runs}</p></div>
             <div className="rounded-lg border p-3"><p className="text-xs text-muted-foreground">已完成</p><p className="mt-1 text-xl font-semibold tabular-nums">{usage.completed}</p></div>
           </div>
+          <ControlledActions key={contextKey} customerId={activeContext.type === 'customer' ? activeContext.resourceId : undefined}
+            canApprove={user.role === 'admin' || user.role === 'project_admin'} canPropose={user.role !== 'viewer'} />
           <div className="mt-5 flex items-center justify-between gap-2"><h3 className="text-sm font-semibold">操作与确认记录</h3><Button type="button" variant="outline" size="sm" onClick={() => { setRecordsError(''); void loadRecords().catch((reason) => setRecordsError(toErrorMessage(reason, '运行记录加载失败'))); }}>刷新记录</Button></div>
           {recordsError && <p role="alert" className="mt-3 text-sm text-destructive">{recordsError}</p>}
           <div className="mt-3 space-y-2">
             {actions.length === 0 && <div className="rounded-lg border border-dashed p-8 text-center text-sm text-muted-foreground">还没有操作记录</div>}
-            {actions.map((action) => (
-              <button key={action.id} type="button" onClick={() => setSelectedActionId(action.id)} aria-label={`查看记录：${actionLabel(action.toolName)}`} className="w-full rounded-lg border p-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                <div className="flex items-start justify-between gap-3"><p className="text-sm font-medium">{actionLabel(action.toolName)}</p><Badge variant={action.executionStatus === 'succeeded' ? 'developed' : action.executionStatus === 'failed' ? 'failed' : 'muted'}>{action.executionStatus === 'succeeded' ? '成功' : action.executionStatus === 'failed' ? '失败' : action.executionStatus === 'rejected' ? '已取消' : '处理中'}</Badge></div>
+            {actions.filter(action => action.toolName !== 'controlled_sales_proposal').map((action) => (
+              <button key={action.id} type="button" onClick={() => setSelectedActionId(action.id)} aria-label={`查看记录：${actionLabel(action.toolName, t('companion.readQuotation'))}`} className="w-full rounded-lg border p-3 text-left transition-colors hover:bg-muted/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                <div className="flex items-start justify-between gap-3"><p className="text-sm font-medium">{actionLabel(action.toolName, t('companion.readQuotation'))}</p><Badge variant={action.executionStatus === 'succeeded' ? 'developed' : action.executionStatus === 'failed' ? 'failed' : 'muted'}>{action.executionStatus === 'succeeded' ? '成功' : action.executionStatus === 'failed' ? '失败' : action.executionStatus === 'rejected' ? '已取消' : '处理中'}</Badge></div>
                 <p className="mt-1 text-xs text-muted-foreground">{action.resultSummary || '等待执行'} · {action.approvalStatus === 'not_required' ? action.riskLevel === 'read' ? '资料查询' : '已委托处理' : action.approvalStatus === 'approved' ? '用户已确认' : '用户已取消'}</p>
                 <p className="mt-2 flex items-center justify-between gap-2 text-[11px] text-muted-foreground"><span className="flex items-center gap-1"><Clock3 className="h-3 w-3" />{formatDateTime(action.createdAt)}</span><span className="flex items-center gap-1">查看详情<ChevronRight className="h-3 w-3" /></span></p>
               </button>
@@ -836,7 +801,7 @@ export function AgentPanel(): React.JSX.Element | null {
         </TabsContent>
       </Tabs>
 
-      <AgentActionDetail actionId={selectedActionId} label={actionLabel(actions.find((action) => action.id === selectedActionId)?.toolName ?? '')} onClose={() => setSelectedActionId(null)} onOpenWorkflow={openRecordedWorkflow} />
+      <AgentActionDetail actionId={selectedActionId} label={actionLabel(actions.find((action) => action.id === selectedActionId)?.toolName ?? '', t('companion.readQuotation'))} onClose={() => setSelectedActionId(null)} onOpenWorkflow={openRecordedWorkflow} />
 
       <Dialog open={renameOpen} onOpenChange={(next) => { if (!sessionSaving) setRenameOpen(next); }}>
         <DialogContent>
@@ -869,6 +834,6 @@ export function AgentPanel(): React.JSX.Element | null {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </WorkspaceDrawer>
+    </AgentCompanionFrame>
   );
 }

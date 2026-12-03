@@ -2,6 +2,16 @@ import {z} from 'zod';
 import {QUOTATION_CURRENCY} from '../constants';
 import {idParamsSchema,isoDateSchema,optionalText,paginationQuerySchema} from './common';
 
+const cartonDimension = z.number().finite().min(0.01).max(2_000);
+const cartonWeight = z.number().finite().min(0.001).max(10_000);
+export const cartonSchema = z.object({
+  lengthCm: cartonDimension, widthCm: cartonDimension, heightCm: cartonDimension,
+  pcsPerCarton: z.number().int().min(1).max(1_000_000),
+  grossKg: cartonWeight, netKg: cartonWeight,
+}).strict().refine(carton => carton.grossKg >= carton.netKg, {
+  path: ['grossKg'], message: '箱毛重不能小于箱净重',
+});
+
 const skuSchema=z.string().trim().min(1,'SKU 不能为空').max(80,'SKU 不能超过 80 个字符')
   .regex(/^[A-Za-z0-9._-]+$/,'SKU 只能包含字母、数字、点、下划线和连字符')
   .transform(value=>value.toUpperCase());
@@ -53,19 +63,32 @@ const productFieldsSchema=z.object({
   moq:optionalText(120),
   leadTime:optionalText(120),
   imageUrl:z.string().trim().max(600000).optional(),
-  unitCost:z.coerce.number().min(0).max(1_000_000_000).optional(),
+  unitCost:z.coerce.number().min(0).max(1_000_000_000).nullable().optional(),
+  unitCostCurrency:z.enum(QUOTATION_CURRENCY).nullable().optional(),
   targetMarginPct:z.coerce.number().min(0).max(99).optional(),
+  hsCode: z.string().trim().regex(/^\d{6,10}$/, 'HS 编码须为 6 至 10 位数字').nullable().optional(),
+  taxRebateRate: z.number().finite().min(0).max(100).nullable().optional(),
+  carton: cartonSchema.nullable().optional(),
+  floorPrice:z.number().positive().max(1_000_000_000).nullable().optional(),
+  floorPriceCurrency:z.enum(QUOTATION_CURRENCY).nullable().optional(),
   notes:optionalText(4000),
   source:optionalText(500),
   effectiveFrom:isoDateSchema.optional(),
   effectiveUntil:isoDateSchema.optional(),
 }).strict();
 
+function hasCompleteFloorPrice(value: { floorPrice?: number | null; floorPriceCurrency?: string | null }) {
+  return (value.floorPrice === undefined) === (value.floorPriceCurrency === undefined)
+    && (value.floorPrice === null) === (value.floorPriceCurrency === null);
+}
+
+const floorPriceIssue = { path: ['floorPriceCurrency'], message: '请同时设置或清空销售底价与币种' };
+
 export const createProductSchema=productFieldsSchema.superRefine((value,ctx)=>{
   if(value.effectiveFrom&&value.effectiveUntil&&value.effectiveUntil<=value.effectiveFrom){
     ctx.addIssue({code:'custom',path:['effectiveUntil'],message:'失效时间必须晚于生效时间'});
   }
-});
+}).refine(hasCompleteFloorPrice, floorPriceIssue);
 
 const updateFieldsSchema=productFieldsSchema.omit({status:true,specs:true,priceTiers:true}).partial().extend({
   status:z.enum(['active','archived']).optional(),
@@ -95,7 +118,7 @@ export const updateProductSchema=updateFieldsSchema.refine(
 ).refine(
   value=>!value.effectiveFrom||!value.effectiveUntil||value.effectiveUntil>value.effectiveFrom,
   {path:['effectiveUntil'],message:'失效时间必须晚于生效时间'},
-);
+).refine(hasCompleteFloorPrice, floorPriceIssue);
 
 export const importProductsSchema=z.object({
   products:z.array(createProductSchema).min(1,'至少导入一个产品').max(500,'单次最多导入 500 个产品'),

@@ -41,9 +41,13 @@ before(async () => {
   models = await import('../src/models');
   const projectService = await import('../src/services/project.service');
   await projectService.bootstrapProjects();
-  projectId = String((await models.Project.findOne({ slug: 'genesis-bags' }))!._id);
+  const project = await models.Project.findOne({ slug: 'genesis-bags' });
+  assert.ok(project?.organizationId);
+  const organizationId = project.organizationId;
+  projectId = String(project._id);
   const auth = await import('../src/services/auth.service');
   const admin = await models.User.create({
+    organizationId,
     username: `customs-admin-${suffix}`,
     passwordHash: await models.hashPassword('fixture-password'),
     role: 'admin',
@@ -52,6 +56,7 @@ before(async () => {
     defaultProjectId: projectId,
   });
   const sales = await models.User.create({
+    organizationId,
     username: `customs-sales-${suffix}`,
     passwordHash: await models.hashPassword('fixture-password'),
     role: 'user',

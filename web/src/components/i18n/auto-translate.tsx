@@ -14,7 +14,7 @@ const TRANSLATABLE_ATTRS = ['placeholder', 'title', 'aria-label', 'alt'] as cons
 
 const originalText = new WeakMap<Text, string>();
 const originalAttrs = new WeakMap<Element, Record<string, string>>();
-let originalTitle: string | null = null;
+let translatedTitle: { original: string; translated: string } | null = null;
 
 function translateAttribute(element: Element, name: string): void {
   const value = element.getAttribute(name);
@@ -79,17 +79,20 @@ function restore(): void {
     if (!originals) continue;
     for (const [name, value] of Object.entries(originals)) element.setAttribute(name, value);
   }
-  if (originalTitle) document.title = originalTitle;
-  originalTitle = null;
+  if (translatedTitle && document.title === translatedTitle.translated) document.title = translatedTitle.original;
+  translatedTitle = null;
 }
 
 function translateTitle(): void {
-  if (!/[\u4e00-\u9fff]/.test(document.title)) return;
-  if (!originalTitle) originalTitle = document.title;
-  document.title = document.title
+  const original = document.title;
+  if (!/[\u4e00-\u9fff]/.test(original)) return;
+  const translated = original
     .split(' · ')
     .map((part) => (part === '客户开发信管理工具' ? 'GlobalCRM' : translateText(part, false)))
     .join(' · ');
+  if (translated === original) return;
+  translatedTitle = { original, translated };
+  document.title = translated;
 }
 
 export function AutoTranslate(): null {

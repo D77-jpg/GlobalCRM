@@ -1,3 +1,4 @@
+import { reportQuotationAmount } from './quotation-exchange-rate.service';
 /**
  * 仪表盘「销售工作区」聚合
  * ------------------------------------------------------------------
@@ -165,6 +166,7 @@ export interface DecisionAnalytics {
     negotiating: number;
     accepted: number;
     acceptedAmount: number;
+    unconvertedCount: number;
     pipelineAmount: number;
     pendingApproval: number;
   };
@@ -234,7 +236,7 @@ export async function getDecisionAnalytics(
       .select('name company country status priority grade intentScore sampleStatus nextFollowUpAt lastContactAt updatedAt')
       .lean(),
     Quotation.find({ ...refScope, ...createdFilter })
-      .select('customerId status approvalStatus totalAmount grandTotal')
+      .select('customerId status approvalStatus totalAmount grandTotal estimatedFreight currency exchangeRate')
       .lean(),
     CustomerWorkbenchItem.find({ ...refScope, status: { $in: ['open', 'result_ready'] } })
       .select('customerId kind status')
@@ -287,14 +289,16 @@ export async function getDecisionAnalytics(
   let accepted = 0;
   let acceptedAmount = 0;
   let pipelineAmount = 0;
+  let unconvertedCount = 0;
   let pendingApproval = 0;
   const activeQuoteCustomerIds = new Set<string>();
   for (const q of quotations) {
-    const amt = typeof q.grandTotal === 'number' ? q.grandTotal : Number(q.totalAmount ?? 0);
+    const amt = reportQuotationAmount(q);
+    if (amt === undefined && ['sent', 'negotiating', 'accepted'].includes(q.status)) unconvertedCount += 1;
     if (q.status === 'draft') draft += 1;
-    else if (q.status === 'sent') { sent += 1; pipelineAmount += amt; activeQuoteCustomerIds.add(String(q.customerId)); }
-    else if (q.status === 'negotiating') { negotiating += 1; pipelineAmount += amt; activeQuoteCustomerIds.add(String(q.customerId)); }
-    else if (q.status === 'accepted') { accepted += 1; acceptedAmount += amt; }
+    else if (q.status === 'sent') { sent += 1; pipelineAmount += amt ?? 0; activeQuoteCustomerIds.add(String(q.customerId)); }
+    else if (q.status === 'negotiating') { negotiating += 1; pipelineAmount += amt ?? 0; activeQuoteCustomerIds.add(String(q.customerId)); }
+    else if (q.status === 'accepted') { accepted += 1; acceptedAmount += amt ?? 0; }
     if (q.approvalStatus === 'pending_approval') pendingApproval += 1;
   }
 
@@ -365,6 +369,7 @@ export async function getDecisionAnalytics(
       accepted,
       acceptedAmount: roundMoney(acceptedAmount),
       pipelineAmount: roundMoney(pipelineAmount),
+      unconvertedCount,
       pendingApproval,
     },
     openQuestionsCount,

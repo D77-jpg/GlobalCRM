@@ -2,9 +2,7 @@
  * System authentication emails.
  *
  * These messages are intentionally sent through the system mail channel
- * (`sendMail` without a project id), not through a sales mailbox. In local
- * mock mode the code/link is also printed to the server console so developers
- * can complete the flow without SMTP credentials.
+ * (`sendMail` without a project id), not through a sales mailbox.
  */
 import env from '../config/env';
 import { PRODUCT_NAME } from '../constants/brand';
@@ -29,15 +27,6 @@ export function buildPasswordResetUrl(token: string): string {
   return `${appBaseUrl()}/reset-password?token=${encodeURIComponent(token)}`;
 }
 
-function logMockSecret(label: string, secret: string): void {
-  if (env.MAIL_TRANSPORT === 'mock' && env.NODE_ENV !== 'production') {
-    // The structured logger deliberately strips free-text messages. In local
-    // mock mode print the OTP/reset link so the flow can be completed without
-    // SMTP; this branch never runs in production.
-    console.warn(`[auth-mail][mock] ${label}: ${secret}`);
-  }
-}
-
 export async function sendTwoFactorEmail(
   email: string,
   displayName: string,
@@ -55,7 +44,6 @@ export async function sendTwoFactorEmail(
 <p style="font-size:28px;font-weight:700;letter-spacing:6px">${code}</p>
 <p>验证码 ${expiresMinutes} 分钟内有效。如非本人操作，请忽略本邮件。</p>`,
   });
-  logMockSecret(`登录 OTP（${email}）`, code);
   return result.accepted;
 }
 
@@ -78,6 +66,5 @@ export async function sendPasswordResetEmail(
 <p><a href="${safeUrl}">${safeUrl}</a></p>
 <p>如非本人操作，请忽略本邮件。</p>`,
   });
-  logMockSecret(`重置密码链接（${email}）`, resetUrl);
   return result.accepted;
 }

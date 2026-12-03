@@ -69,11 +69,8 @@ const HEADER_BOILERPLATE_PATTERNS: RegExp[] = [
   /^Reply\s+Now$/i,
   /^View\s+Details$/i,
   /^\[Message\]$/i,
+  /^(?:buyer(?:'s)?\s+e-?mail|买家(?:电子)?邮箱)\s*[:：]/i,
 ];
-
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 function htmlToRoughText(html?: string): string {
   if (!html) return '';
@@ -160,6 +157,9 @@ export function parseAlibabaInquiryMail(input: AlibabaMailInput): ParsedAlibabaI
   const subject = String(input.subject || '').trim();
   const rawText = String(input.text || '').trim() || htmlToRoughText(input.html).trim();
   const feedbackId = extractFeedbackId(rawText);
+  const emailMatch = rawText.match(/^\s*(?:buyer(?:'s)?\s+e-?mail|买家(?:电子)?邮箱)\s*[:：]\s*([a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,})\s*$/im);
+  const address = emailMatch?.[1]?.toLowerCase();
+  const buyerEmail = address && address.length <= 160 && !/@(?:[^@.]+\.)*alibaba\.com$/.test(address) ? address : undefined;
 
   let buyerName: string | undefined;
   let buyerCountry: string | undefined;
@@ -270,25 +270,20 @@ export function parseAlibabaInquiryMail(input: AlibabaMailInput): ParsedAlibabaI
     feedbackId,
     buyerName: finalBuyerName.slice(0, 150),
     buyerCountry,
+    buyerEmail,
     messageText: messageText.slice(0, 15000),
     hasAttachmentNotice,
     isAssignedNotice,
   };
 }
 
-function buildExternalContactId(parsed: ParsedAlibabaInquiry, mailId: string): string {
-  const slug = parsed.buyerName
-    .toLowerCase()
-    .replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 90);
-  if (slug.length >= 3 && !slug.startsWith('alibaba-buyer')) {
-    return `alibaba:${slug}`;
-  }
+function buildExternalContactId(parsed: ParsedAlibabaInquiry, mailId: string, mailboxOwner?: string): string {
+  const suffix = mailboxOwner ? `:owner:${mailboxOwner}` : '';
   if (parsed.feedbackId) {
-    return `alibaba:fb:${parsed.feedbackId}`;
+    return `alibaba:fb:${parsed.feedbackId}${suffix}`;
   }
-  return `alibaba:mail:${mailId}`;
+  if (parsed.buyerEmail) return `alibaba:buyer:${createHash('sha256').update(parsed.buyerEmail).digest('hex')}${suffix}`;
+  return `alibaba:mail:${mailId}${suffix}`;
 }
 
 export interface AlibabaMailDocLike {
@@ -323,7 +318,6 @@ export interface IngestAlibabaMailResult {
 
 export async function ingestAlibabaMailToChannel(
   mailDoc: AlibabaMailDocLike,
-  options?: { fallbackOwnerId?: string },
 ): Promise<IngestAlibabaMailResult> {
   const parsed = parseAlibabaInquiryMail({
     from: mailDoc.from ?? undefined,
@@ -348,31 +342,13 @@ export async function ingestAlibabaMailToChannel(
     ? new Date(mailDoc.sentAt)
     : new Date();
 
-  // Try matching an existing CRM customer strictly inside this project (exact case-insensitive name match)
-  let matchedCustomerId: Types.ObjectId | undefined = mailDoc.customerId
-    ? new Types.ObjectId(String(mailDoc.customerId))
-    : undefined;
-  let matchedCustomerOwnerId: Types.ObjectId | undefined;
-
-  if (!matchedCustomerId && parsed.buyerName && !parsed.buyerName.startsWith('Alibaba Buyer')) {
-    const existingCustomer = await Customer.findOne({
-      projectId: projectOid,
-      name: new RegExp(`^${escapeRegex(parsed.buyerName)}$`, 'i'),
-    }).select('_id ownerId').lean();
-    if (existingCustomer) {
-      matchedCustomerId = existingCustomer._id;
-      matchedCustomerOwnerId = existingCustomer.ownerId;
-    }
-  }
-
-  const ownerOid = mailDoc.mailboxUserId
-    ? new Types.ObjectId(String(mailDoc.mailboxUserId))
-    : matchedCustomerOwnerId
-      ?? (options?.fallbackOwnerId && Types.ObjectId.isValid(options.fallbackOwnerId)
-        ? new Types.ObjectId(options.fallbackOwnerId)
-        : undefined);
-
-  const externalContactId = buildExternalContactId(parsed, String(mailDoc._id));
+  const mailboxOwner = mailDoc.mailboxUserId ? String(mailDoc.mailboxUserId) : undefined;
+  const customerScope = { projectId: projectOid, ...(mailboxOwner ? { ownerId: mailboxOwner } : {}) };
+  let matched = parsed.buyerEmail ? await Customer.findOne({ ...customerScope, email: parsed.buyerEmail }).select('_id ownerId').lean() : null;
+  if (!matched && mailDoc.customerId) matched = await Customer.findOne({ ...customerScope, _id: mailDoc.customerId }).select('_id ownerId').lean();
+  const matchedCustomerId = matched?._id;
+  const ownerOid = mailboxOwner ?? matched?.ownerId;
+  const externalContactId = buildExternalContactId(parsed, String(mailDoc._id), mailboxOwner);
   const baseTags = ['Alibaba 询盘'];
   if (parsed.hasAttachmentNotice) baseTags.push('含附件');
 
@@ -396,7 +372,7 @@ export async function ingestAlibabaMailToChannel(
         contactEmail: parsed.buyerEmail,
         status: 'open',
         tags: baseTags,
-        unreadCount: 1,
+        unreadCount: 0,
         mode: 'manual_assist',
         lastMessagePreview: parsed.messageText.slice(0, 200),
         lastMessageDirection: 'inbound',
@@ -413,25 +389,15 @@ export async function ingestAlibabaMailToChannel(
         throw err;
       }
     }
-  } else {
-    if (!conv.contactCountry && parsed.buyerCountry) conv.contactCountry = parsed.buyerCountry;
-    if (!conv.customerId && matchedCustomerId) conv.customerId = matchedCustomerId;
-    if (!conv.ownerId && ownerOid) conv.ownerId = ownerOid;
-    const tagSet = new Set(conv.tags || []);
-    for (const t of baseTags) tagSet.add(t);
-    conv.tags = [...tagSet].slice(0, 12);
-    conv.unreadCount = (conv.unreadCount || 0) + 1;
-    if (!conv.lastMessageAt || sentAt.getTime() >= new Date(conv.lastMessageAt).getTime()) {
-      conv.lastMessagePreview = parsed.messageText.slice(0, 200);
-      conv.lastMessageDirection = 'inbound';
-      conv.lastMessageAt = sentAt;
-      if (conv.status === 'resolved') conv.status = 'open';
-    }
-    await conv.save();
   }
 
   if (!conv) {
     return { status: 'skipped', reason: 'duplicate' };
+  }
+  if (matchedCustomerId && !conv.customerId && (!conv.ownerId || String(conv.ownerId) === String(ownerOid))) {
+    const linked = await ChannelConversation.findOneAndUpdate({ _id: conv._id, projectId: projectOid,
+      ownerId: conv.ownerId ?? null, customerId: null }, { $set: { customerId: matchedCustomerId, ownerId: ownerOid } }, { new: true });
+    if (linked) conv = linked;
   }
 
   try {
@@ -443,11 +409,18 @@ export async function ingestAlibabaMailToChannel(
       direction: 'inbound',
       deliveryStatus: 'received',
       externalMessageId,
+      sourceMailId: mailDoc._id,
       text: parsed.messageText,
       attachments: [],
       senderName: parsed.buyerName,
       sentAt,
     });
+    const scope = { _id: conv._id, projectId: projectOid };
+    await ChannelConversation.updateOne(scope, { $inc: { unreadCount: 1 }, $addToSet: { tags: { $each: baseTags } } });
+    await ChannelConversation.updateOne({ ...scope, lastMessageAt: { $lte: sentAt } }, {
+      $set: { lastMessageAt: sentAt, lastMessagePreview: parsed.messageText.slice(0, 200), lastMessageDirection: 'inbound' },
+    });
+    if (conv.customerId) await Customer.updateOne({ _id: conv.customerId, projectId: projectOid }, { $max: { lastContactAt: sentAt } });
     return {
       status: 'imported',
       conversationId: String(conv._id),
@@ -476,6 +449,7 @@ export async function syncAlibabaInquiriesFromMail(
 
   const filter: Record<string, unknown> = {
     projectId: projectOid,
+    deleted: { $ne: true },
     from: { $regex: '@(?:email|service)\\.alibaba\\.com$', $options: 'i' },
   };
 
@@ -502,18 +476,17 @@ export async function syncAlibabaInquiriesFromMail(
 
   for (const doc of docs) {
     try {
-      const res = await ingestAlibabaMailToChannel(doc, { fallbackOwnerId: actor.id });
+      const res = await ingestAlibabaMailToChannel(doc);
       if (res.status === 'imported') {
         imported += 1;
         if (res.conversationId) touched.add(res.conversationId);
       } else {
         skipped += 1;
       }
-    } catch (err) {
+    } catch {
       skipped += 1;
       logger.warn('Alibaba 询盘邮件解析同步单条失败，已跳过继续', {
         projectId,
-        error: err instanceof Error ? err.message : 'unknown',
       });
     }
   }

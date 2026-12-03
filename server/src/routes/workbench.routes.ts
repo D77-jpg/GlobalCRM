@@ -4,6 +4,7 @@ import { requireAuth, requireRole } from '../middleware/auth.middleware';
 import { validate } from '../middleware/validate.middleware';
 import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess } from '../utils/pagination';
+import { parseRfqMatch, rfqEtag } from '../utils/rfq-precondition';
 import {
   confirmProjectPolicy,
   createProjectPolicy,
@@ -16,6 +17,7 @@ import {
 } from '../services/workbench-policy.service';
 import {
   answerKnowledgeQuestion,
+  checkWorkbenchDraft,
   createCustomerWorkbenchItem,
   deleteCustomerWorkbenchItem,
   draftMultiChannelInquiry,
@@ -35,13 +37,14 @@ import {
   listRfqs,
   updateRfq,
 } from '../services/workbench-rfq.service';
+import { RFQ_TRADE_FIELDS } from '../models/Project';
+import { findProjectTradePack, getProjectTradePack, updateProjectTradePack } from '../services/project-trade-pack.service';
 import {
   composeDeterministicKbReply,
-  runDeterministicGuard,
   runGuardrailSelftest,
-  scoreWorkbenchReply,
 } from '../services/agent/deterministic-guard.service';
 import { ProjectPolicy } from '../models';
+import { acceptsAiEvents, sendAiEvents } from '../utils/ai-event-stream';
 import { requireProjectId } from '../utils/access';
 import { QUOTATION_CURRENCY } from '../constants';
 
@@ -144,8 +147,19 @@ router.put('/config', requireRole('admin', 'project_admin'), validate({
 
 /* -------------------- Deterministic Guardrails & Selftest -------------------- */
 
+const replyScenarioEnum = z.enum(['auto', 'inquiry', 'followup', 'sample_artwork', 'order_logistics', 'complaint', 'acknowledgement']);
+const inboundAttachmentList = z.array(z.object({
+  name: z.string().min(1).max(200),
+  status: z.enum(['read', 'partial', 'binary', 'unread']),
+  text: z.string().max(12000).optional(),
+  note: z.string().max(300).optional(),
+})).max(12).optional();
+
 router.post('/guardrails/check', validate({
   body: z.object({
+    scenario: replyScenarioEnum.optional(),
+    inboundAttachments: inboundAttachmentList,
+    customerId: z.string().regex(/^[a-fA-F0-9]{24}$/).optional(),
     subject: z.string().max(500).default(''),
     body: z.string().max(30000),
     inboundText: z.string().max(50000).optional(),
@@ -158,30 +172,8 @@ router.post('/guardrails/check', validate({
     destination: z.string().max(160).optional(),
   }),
 }), asyncHandler(async (req, res) => {
-  const projectId = requireProjectId(req.user!);
-  const [policies, config] = await Promise.all([
-    ProjectPolicy.find({ projectId }).lean(),
-    getProjectWorkbenchConfig(req.user!),
-  ]);
-  const ctx = {
-    brandKey: config.brandKey,
-    policies,
-    redlines: config.guardrailRedlines,
-    inboundText: req.body.inboundText,
-    threadText: req.body.threadText,
-    contactName: req.body.contactName,
-    attachedOutFiles: req.body.attachedOutFiles,
-    channel: req.body.channel ?? 'email',
-    complaintLevel: req.body.complaintLevel ?? '',
-    threadSubject: req.body.threadSubject,
-    destination: req.body.destination,
-  };
-  const checks = runDeterministicGuard(req.body.subject, req.body.body, ctx);
-  const score = scoreWorkbenchReply(req.body.subject, req.body.body, ctx);
-  sendSuccess(res, { checks, score });
+  sendSuccess(res, await checkWorkbenchDraft(req.body, req.user!));
 }));
-
-const replyScenarioEnum = z.enum(['auto', 'inquiry', 'followup', 'sample_artwork', 'order_logistics', 'complaint', 'acknowledgement']);
 
 router.post('/guardrails/kb-compose', validate({
   body: z.object({
@@ -288,17 +280,13 @@ router.post('/draft-inquiry', validate({
     threadText: z.string().max(100000).optional(),
     contactName: z.string().max(200).optional(),
     attachedOutFiles: z.array(z.string().max(200)).max(20).optional(),
-    inboundAttachments: z.array(z.object({
-      name: z.string().min(1).max(200),
-      status: z.enum(['read', 'partial', 'binary', 'unread']),
-      text: z.string().max(12000).optional(),
-      note: z.string().max(300).optional(),
-    })).max(12).optional(),
+    inboundAttachments: inboundAttachmentList,
     instruction: z.string().max(1000).optional(),
     complaintLevel: z.enum(['', 'R1', 'R2', 'R3', 'R4']).optional(),
     destination: z.string().max(160).optional(),
   }),
 }), asyncHandler(async (req, res) => {
+  if (acceptsAiEvents(req)) return sendAiEvents(res, progress => draftMultiChannelInquiry(req.body, req.user!, progress));
   sendSuccess(res, await draftMultiChannelInquiry(req.body, req.user!));
 }));
 
@@ -366,6 +354,32 @@ const rfqLineSchema = z.object({
   pricingStatus: z.enum(['pending', 'approved']).optional(),
 });
 
+const tradePackInput = z.object({
+  expectedVersion: z.number().int().min(0).max(1_000_000_000),
+  requiredRfqFields: z.array(z.enum(RFQ_TRADE_FIELDS)).min(2).max(RFQ_TRADE_FIELDS.length)
+    .refine(fields => fields.includes('product') && fields.includes('qty') && new Set(fields).size === fields.length),
+  minimumQuantity: z.number().int().min(1).max(1_000_000_000),
+  sizeDimensions: z.number().int().min(0).max(3),
+  packagingChecks: z.boolean(),
+  ownDomains: z.array(z.string().trim().toLowerCase().max(253)
+    .regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/)).max(25),
+  customsMaterials: z.array(z.object({
+    label: z.string().trim().min(1).max(80),
+    terms: z.array(z.string().trim().min(1).max(60)).min(1).max(25),
+  }).strict()).max(20),
+}).strict().refine(value => value.sizeDimensions === 0 || value.requiredRfqFields.includes('size'), {
+  path: ['sizeDimensions'], message: '设置尺寸项数时必须将尺寸列为必填',
+});
+
+router.get('/trade-pack', asyncHandler(async (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  sendSuccess(res, await getProjectTradePack(req.user!));
+}));
+router.put('/trade-pack', validate({ body: tradePackInput }), asyncHandler(async (req, res) => {
+  const { expectedVersion, ...fields } = tradePackInput.parse(req.body);
+  sendSuccess(res, await updateProjectTradePack(req.user!, expectedVersion, fields));
+}));
+
 router.get('/rfqs', asyncHandler(async (req, res) => {
   sendSuccess(res, await listRfqs(req.user!, typeof req.query.customerId === 'string' ? req.query.customerId : undefined));
 }));
@@ -377,7 +391,8 @@ router.post('/rfqs/evaluate', validate({
     incoterm: z.string().max(40).optional(),
   }),
 }), asyncHandler(async (req, res) => {
-  sendSuccess(res, evaluateRfq(req.body.lines, req.body.destination, req.body.incoterm));
+  const rules = await findProjectTradePack(requireProjectId(req.user!));
+  sendSuccess(res, evaluateRfq(req.body.lines, req.body.destination, req.body.incoterm, rules));
 }));
 
 router.post('/rfqs', validate({
@@ -405,11 +420,13 @@ router.put('/rfqs/:id', validate({
     notes: z.string().trim().max(2000).optional(),
   }),
 }), asyncHandler(async (req, res) => {
-  sendSuccess(res, await updateRfq(req.params.id, req.body, req.user!));
+  const result = await updateRfq(req.params.id, req.body, req.user!, parseRfqMatch(req.get('If-Match')));
+  res.setHeader('ETag', rfqEtag(result.id, result.updatedAt));
+  sendSuccess(res, result);
 }));
 
 router.delete('/rfqs/:id', validate({ params: idParams }), asyncHandler(async (req, res) => {
-  await deleteRfq(req.params.id, req.user!);
+  await deleteRfq(req.params.id, req.user!, parseRfqMatch(req.get('If-Match')));
   sendSuccess(res, { deleted: true });
 }));
 
@@ -421,7 +438,7 @@ router.get('/rfqs/:id/costing-xlsx', validate({ params: idParams }), asyncHandle
 }));
 
 router.post('/rfqs/:id/convert-quotation', validate({ params: idParams }), asyncHandler(async (req, res) => {
-  sendSuccess(res, await convertRfqToQuotation(req.params.id, req.user!), 201);
+  sendSuccess(res, await convertRfqToQuotation(req.params.id, req.user!, undefined, parseRfqMatch(req.get('If-Match'))), 201);
 }));
 
 export default router;

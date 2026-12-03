@@ -1,0 +1,4 @@
+{
+  "previewKeys": ["customer", "scope", "selection", "sourceFingerprint", "sourceTitle"],
+  "catalogueKeys": ["customer", "hasMore", "memoryVersions", "needsSharedSource", "references", "scope"]
+}

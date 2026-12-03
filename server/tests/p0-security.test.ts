@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { test, before, after, beforeEach } from 'node:test';
+import { test, before, after, beforeEach, mock } from 'node:test';
 import { Types } from 'mongoose';
 import { MongoMemoryServer } from 'mongodb-memory-server';
 import mongoose from 'mongoose';
@@ -103,4 +103,63 @@ test('audit records preserve actor/action and can be queried by administrators',
   assert.equal(page.total, 1);
   assert.equal(page.items[0]?.actorId, actorId);
   assert.deepEqual(page.items[0]?.detail, { role: 'user' });
+});
+
+test('tenant scope without a valid organization blocks all model operations', async () => {
+  const { runWithTenant } = await import('../src/models/tenant-context');
+  const a = new Types.ObjectId();
+  const b = new Types.ObjectId();
+  await User.create({ username: 'scope-fixture-a', passwordHash: 'fixture-hash', organizationId: a });
+  await User.create({ username: 'scope-fixture-b', passwordHash: 'fixture-hash', organizationId: b });
+  const forbidden = (error: { statusCode: number }) => error.statusCode === 403;
+  await runWithTenant({ source: 'tenant-guard-fixture' }, async () => {
+    await assert.rejects(User.find({}).exec(), forbidden);
+    await assert.rejects(User.aggregate([{ $limit: 1 }]).exec(), forbidden);
+    await assert.rejects(User.updateMany({}, { $set: { displayName: 'blocked' } }).exec(), forbidden);
+    await assert.rejects(User.create({ username: 'scope-fixture-invalid', passwordHash: 'fixture-hash' }), forbidden);
+    await assert.rejects(User.bulkWrite([{ deleteMany: { filter: {} } }]), forbidden);
+  });
+  await runWithTenant({ organizationId: String(a) }, async () => {
+    assert.equal(await User.countDocuments(), 1);
+    assert.equal(await User.countDocuments({ organizationId: b }), 0);
+  });
+  assert.equal(await runWithTenant({ bypass: true }, () => User.countDocuments()), 2);
+});
+
+test('mail endpoint policy pins validated DNS results and distinguishes transient DNS failures', async () => {
+  const dns = (await import('node:dns/promises')).default;
+  const { resolveMailEndpoint } = await import('../src/services/mail-egress');
+  const lookup = mock.method(dns, 'lookup', async () => [{ family: 4, address: '1.1.1.1' }]);
+  try {
+    assert.deepEqual(await resolveMailEndpoint('smtp', 'Smtp.Example.com.', 587), {
+      host: '1.1.1.1', servername: 'smtp.example.com',
+    });
+    assert.deepEqual(lookup.mock.calls[0].arguments, ['smtp.example.com', { family: 4, all: true }]);
+    await assert.rejects(resolveMailEndpoint('imap', 'imap.example.com', 587), { code: 'MAIL_EGRESS_BLOCKED' });
+    assert.equal(lookup.mock.callCount(), 1);
+    lookup.mock.mockImplementation(async () => [{ family: 4, address: '1.1.1.1' }, { family: 4, address: '192.0.2.15' }]);
+    await assert.rejects(resolveMailEndpoint('pop3', 'pop.example.com', 995), { code: 'MAIL_EGRESS_BLOCKED' });
+    lookup.mock.mockImplementation(async () => { throw new Error('fixture DNS temporary failure'); });
+    await assert.rejects(resolveMailEndpoint('smtp', 'smtp.example.com', 465), { code: 'MAIL_EGRESS_DNS' });
+  } finally {
+    lookup.mock.restore();
+  }
+});
+
+test('in-flight background work settles before drain completes, including errors', async () => {
+  const { trackBackgroundRun, drainBackgroundRuns } = await import('../src/background/in-flight');
+  const delivery = Promise.withResolvers<void>();
+  const writes: string[] = [];
+  const first = trackBackgroundRun(async () => {
+    await delivery.promise;
+    writes.push('durable completion');
+  });
+  const dropped = trackBackgroundRun(async () => { throw new Error('fixture error'); });
+  const expected = assert.rejects(dropped, /fixture error/);
+  const drained = drainBackgroundRuns().then(() => writes.push('drained'));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.deepEqual(writes, []);
+  delivery.resolve();
+  await Promise.all([first, expected, drained]);
+  assert.deepEqual(writes, ['durable completion', 'drained']);
 });

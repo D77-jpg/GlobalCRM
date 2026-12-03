@@ -1,4 +1,5 @@
 import './tenant-setup';
+export { DealBriefing, DealBriefingSchedule } from './DealBriefing';
 /**
  * 模型统一出口
  * ------------------------------------------------------------------
@@ -15,6 +16,8 @@ export type { IBillingInvoice, BillingInvoiceDocument, BillingInvoiceModel, IInv
 
 export { Customer } from './Customer';
 export type { ICustomer, ICustomerMethods, CustomerDocument, CustomerModel } from './Customer';
+export { Contact } from './Contact';
+export { Deal } from './Deal';
 
 export { DevelopmentLetter } from './DevelopmentLetter';
 export type { IDevelopmentLetter, DevelopmentLetterDocument } from './DevelopmentLetter';
@@ -226,6 +229,7 @@ export type {
 } from './CustomerWorkbenchItem';
 
 export { CustomerRfq } from './CustomerRfq';
+export { SalesWorkTask } from './SalesWorkTask';
 export type { ICustomerRfq, IRfqLine, RfqStatus, CustomerRfqDocument, CustomerRfqModel } from './CustomerRfq';
 
 export { ChannelConfig } from './ChannelConfig';

@@ -1,4 +1,24 @@
+import type { QuotationCurrency } from './models';
+
 export type ProductStatus = 'active' | 'archived';
+export interface ProductCarton {
+  lengthCm: number;
+  widthCm: number;
+  heightCm: number;
+  pcsPerCarton: number;
+  grossKg: number;
+  netKg: number;
+}
+
+export interface CartonLoadingEstimate {
+  quantity: number;
+  cartons: number;
+  partialCartonPieces: number;
+  cbm: number;
+  grossKg: number;
+  netKg: number;
+  containers: { code: '20GP' | '40GP' | '40HQ'; usableCbm: number; remainingCartons: number; excessCartons: number }[];
+}
 
 export interface ProductSpec {
   code: string;
@@ -31,7 +51,13 @@ export interface Product {
   leadTime?: string;
   imageUrl?: string;
   unitCost?: number;
+  unitCostCurrency?: QuotationCurrency;
   targetMarginPct?: number;
+  hsCode?: string;
+  taxRebateRate?: number;
+  carton?: ProductCarton;
+  floorPrice?: number;
+  floorPriceCurrency?: ProductPriceTier['currency'];
   notes?: string;
   source?: string;
   effectiveFrom?: string | Date;
@@ -53,7 +79,7 @@ export interface QuoteCheckItem {
   product?: { id: string; sku: string; name: string; category?: string; unitCost?: number; targetMarginPct?: number };
   tier?: { minQuantity: number; maxQuantity?: number; unitPrice: number; currency: string; moq?: string; leadTime?: string };
   quoted?: { quotationId: string; quotationNo: string; productName: string; quantity: number; unitPrice: number; currency: string; createdAt: string | Date };
-  margin?: { unitCost: number; proposedPrice: number; marginPct: number; targetMarginPct: number; belowTarget: boolean };
+  margin?: { unitCost: number; proposedPrice: number; currency: QuotationCurrency; marginPct: number; targetMarginPct: number; belowTarget: boolean };
   status: 'matched' | 'catalog_missing' | 'product_missing' | 'quantity_missing' | 'price_mismatch' | 'below_catalog' | 'review_required';
   messages: string[];
 }

@@ -1,4 +1,4 @@
-import {stopParserProcesses} from './parser-process';
+import { trackBackgroundRun } from '../../background/in-flight';
 import { createHash, randomUUID } from 'node:crypto';
 import mongoose, { Types } from 'mongoose';
 import { z } from 'zod';
@@ -670,8 +670,8 @@ export function startKnowledgeDocumentWorker() {
   timer = setInterval(() => {
     if (busy || mongoose.connection.readyState !== 1) return;
     busy = true;
-    void recoverUnqueuedDocuments().then(()=>processKnowledgeDocument()).catch(() => undefined).finally(() => { busy = false; });
+    void trackBackgroundRun(() => recoverUnqueuedDocuments().then(()=>processKnowledgeDocument())).catch(() => undefined).finally(() => { busy = false; });
   }, 2000); timer.unref();
 }
 
-export function stopKnowledgeDocumentWorker(){if(timer)clearInterval(timer);timer=undefined;stopParserProcesses();}
+export function stopKnowledgeDocumentWorker(){if(timer)clearInterval(timer);timer=undefined;}

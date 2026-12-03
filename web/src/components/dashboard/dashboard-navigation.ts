@@ -1,4 +1,4 @@
-import { useNavigate } from 'react-router-dom';
+import { useWorkspaceNavigate as useNavigate } from '@/hooks/use-workspace-navigate';
 import { useCustomerStore, type CustomerSortField } from '@/store/customer.store';
 import { useLetterStore } from '@/store/letter.store';
 import { ROUTES } from '@/constants';

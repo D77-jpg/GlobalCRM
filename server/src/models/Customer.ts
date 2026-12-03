@@ -17,12 +17,17 @@ import {
 } from '../constants';
 
 export interface ICustomer {
+  organizationId?: Types.ObjectId;
   globalSiteSource?:boolean;
   globalSiteLastInquiryAt?:Date;
   globalSiteLastSiteName?:string;
   globalSiteLastPageUrl?:string;
   /** 所属项目空间 */
   projectId: Types.ObjectId;
+  archivedAt?: Date;
+  archivedBy?: Types.ObjectId;
+  publicPoolEnteredAt?: Date;
+  ownerAssignedAt?: Date;
   /** 姓名 / 联系人（必填） */
   name: string;
   /** 公司名称 */
@@ -151,6 +156,10 @@ export type CustomerModel = Model<ICustomer, {}, ICustomerMethods>;
 const CustomerSchema = new Schema<ICustomer, CustomerModel, ICustomerMethods>(
   {
     projectId: { type: Schema.Types.ObjectId, ref: 'Project', required: true, index: true },
+    archivedAt: { type: Date, select: false },
+    archivedBy: { type: Schema.Types.ObjectId, ref: 'User', select: false },
+    publicPoolEnteredAt: { type: Date, select: false },
+    ownerAssignedAt: { type: Date, select: false },
     name: {
       type: String,
       required: [true, '客户姓名为必填项'],
@@ -272,6 +281,25 @@ const CustomerSchema = new Schema<ICustomer, CustomerModel, ICustomerMethods>(
     },
   },
 );
+
+const activeQueries = ['find', 'findOne', 'countDocuments', 'distinct', 'findOneAndUpdate', 'updateOne', 'updateMany'] as const;
+for (const method of activeQueries) {
+  CustomerSchema.pre(method, function activeCustomers(next) {
+    if (!Object.hasOwn(this.getFilter(), 'archivedAt')) this.where({ archivedAt: null });
+    next();
+  });
+}
+CustomerSchema.pre('aggregate', function activeCustomers(next) {
+  this.pipeline().unshift({ $match: { archivedAt: null } });
+  next();
+});
+
+CustomerSchema.index({ projectId: 1, archivedAt: -1, _id: -1 }, {
+  name: 'customer_recycle_bin', partialFilterExpression: { archivedAt: { $type: 'date' } },
+});
+CustomerSchema.index({ organizationId: 1, projectId: 1, publicPoolEnteredAt: -1, _id: -1 }, {
+  name: 'customer_public_pool', partialFilterExpression: { publicPoolEnteredAt: { $type: 'date' } },
+});
 
 // 组合索引：状态 + 更新时间倒序（列表页最常见的查询）
 CustomerSchema.index({ projectId: 1, status: 1, updatedAt: -1 });

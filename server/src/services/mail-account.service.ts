@@ -1,3 +1,4 @@
+import { resolveMailEndpoint } from './mail-egress';
 import nodemailer from 'nodemailer';
 import { ImapFlow } from 'imapflow';
 import { Pop3Client } from './pop3-client';
@@ -356,8 +357,10 @@ export async function verifyMailAccount(projectId: string, targetUserId: string,
   const inboxProtocol = account.inboxProtocol === 'pop3' ? 'POP3' : 'IMAP';
   try {
     const password = decryptCredential({ ciphertext: account.credentialCiphertext, iv: account.credentialIv, tag: account.credentialTag });
+    const endpoint = await resolveMailEndpoint('smtp', account.smtpHost, account.smtpPort);
     transporter = nodemailer.createTransport({
-      host: account.smtpHost,
+      host: endpoint.host,
+      tls: { servername: endpoint.servername },
       port: account.smtpPort,
       secure: account.smtpSecure,
       requireTLS: account.smtpRequireTls,
@@ -397,14 +400,15 @@ export async function verifyMailAccount(projectId: string, targetUserId: string,
   try {
     if (!account.imapHost || !account.imapUsername) throw new Error('IMAP_CONFIG_MISSING');
     const password = decryptCredential({ ciphertext: account.credentialCiphertext, iv: account.credentialIv, tag: account.credentialTag });
+    const endpoint = await resolveMailEndpoint(account.inboxProtocol || 'imap', account.imapHost, account.imapPort);
     if (account.inboxProtocol === 'pop3') {
-      popClient = new Pop3Client({ host: account.imapHost, port: account.imapPort, secure: account.imapSecure,
+      popClient = new Pop3Client({ ...endpoint, port: account.imapPort, secure: account.imapSecure,
         username: account.imapUsername, password, maxMessageSize: env.IMAP_MAX_MESSAGE_SIZE, timeoutMs: 20000 });
       await popClient.connect();
       await popClient.list(); // Also verify UIDL support, without downloading any mail.
     } else {
       imapClient = new ImapFlow({
-        host: account.imapHost,
+        ...endpoint,
         port: account.imapPort,
         secure: account.imapSecure,
         doSTARTTLS: account.imapSecure ? undefined : true,
@@ -521,6 +525,7 @@ export async function getMailAccountDeliveryConfig(
   const account = await accountWithSecret(accountId);
   if (!account || String(account.projectId) !== projectId || String(account.userId) !== userId
     || account.status !== 'active' || account.verificationStatus !== 'verified') return null;
+  const endpoint = await resolveMailEndpoint('smtp', account.smtpHost, account.smtpPort);
   const password = decryptCredential({ ciphertext: account.credentialCiphertext, iv: account.credentialIv, tag: account.credentialTag });
   return {
     projectId,
@@ -529,7 +534,8 @@ export async function getMailAccountDeliveryConfig(
     mailFrom: formatSender(account),
     smtp: {
       configured: true,
-      host: account.smtpHost,
+      ...endpoint,
+      pinnedPersonal: true,
       port: account.smtpPort,
       secure: account.smtpSecure,
       requireTLS: account.smtpRequireTls,

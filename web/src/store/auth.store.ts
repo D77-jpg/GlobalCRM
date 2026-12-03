@@ -167,7 +167,9 @@ export const useAuthStore = create<AuthState>()((set, get) => ({
     resetAllBusinessStores();
     set({ user: null, status: 'unauthenticated', initialized: true, twoFactorChallenge: null, twoFactorError: null });
     // 强制整页跳登录页：避免残留的内存态 UI 在掉登录后仍能被继续操作
-    if (window.location.pathname !== ROUTES.login) {
+    // React Router accepts /login/ too. Reloading that already-public route
+    // can loop behind static hosts that normalize directory trailing slashes.
+    if (window.location.pathname.replace(/\/+$/, '') !== ROUTES.login) {
       window.location.assign(ROUTES.login);
     }
   },

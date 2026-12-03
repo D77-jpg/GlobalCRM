@@ -1,0 +1,12 @@
+# Explicit override for reviewed OCI artifacts. Combine with compose.yaml.
+x-release-server-image: &release-server-image
+  build: !reset null
+  image: "${RELEASE_SERVER_REPOSITORY:?Set server repository}@sha256:${RELEASE_SERVER_SHA256:?Set reviewed server digest}"
+
+services:
+  migrate: *release-server-image
+  server: *release-server-image
+  worker: *release-server-image
+  web:
+    build: !reset null
+    image: "${RELEASE_WEB_REPOSITORY:?Set web repository}@sha256:${RELEASE_WEB_SHA256:?Set reviewed web digest}"

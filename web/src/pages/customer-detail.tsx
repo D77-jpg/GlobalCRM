@@ -5,6 +5,7 @@ import { DraftCleanupDialog } from '@/components/customers/draft-cleanup-dialog'
 import {usePendingDrafts} from '@/hooks/use-pending-drafts';
 import {CustomerAgreements} from '@/components/agent/customer-agreements';
 import {CustomerWorkbenchSidebar} from '@/components/workbench/customer-workbench-sidebar';
+import { CustomerMemoryReview } from '@/components/customers/customer-memory-review';
 import { customerTextPatch } from '@/lib/customer-payload';
 /**
  * 客户详情页
@@ -13,7 +14,10 @@ import { customerTextPatch } from '@/lib/customer-payload';
  * URL 带 #letters 时自动滚动到历史区（从列表页「开发信数」徽章点进来）。
  */
 import * as React from 'react';
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useWorkspaceDirty } from '@/components/workspace/workspace-context';
+import { useLocation, useParams, useSearchParams } from 'react-router-dom';
+import { useWorkspaceNavigate as useNavigate } from '@/hooks/use-workspace-navigate';
+import { useI18n } from '@/i18n';
 import { toast } from 'sonner';
 import { apiGet, apiPost, toErrorMessage } from '@/lib/api';
 import { outreachComposerDraft } from '@/lib/outreach-composer';
@@ -81,12 +85,15 @@ import { CustomerActivity } from '@/components/customers/customer-activity';
 import { CustomerHandoffDialog } from '@/components/customers/customer-handoff-dialog';
 import { CustomerAttachments } from '@/components/customers/customer-attachments';
 import { CustomerQuotations } from '@/components/customers/customer-quotations';
+import { CustomerActionHint } from '@/components/customers/customer-action-hint';
+import { AccountDeals } from '@/components/customers/account-deals';
 import { CustomerTradePanel } from '@/components/customers/customer-trade-panel';
 import { SendLetterDialog } from '@/components/letters/send-letter-dialog';
 import { LetterViewDialog } from '@/components/letters/letter-view-dialog';
 import { LetterHistoryTable } from '@/components/letters/letter-history-table';
 import { useCustomer, useCustomerLetters, useIndustries, useOwners } from '@/hooks/use-queries';
 import { usePageTitle } from '@/hooks/use-ui';
+import { useSalesAccess } from '@/hooks/use-sales-access';
 import { useFollowUpStore } from '@/store/followup.store';
 import { useCustomerStore } from '@/store/customer.store';
 import { selectIsAdmin, useAuthStore } from '@/store/auth.store';
@@ -187,6 +194,7 @@ function EditableCustomerName({
   const [editing, setEditing] = React.useState(false);
   const [draft, setDraft] = React.useState(name);
   const [saving, setSaving] = React.useState(false);
+  useWorkspaceDirty(saving || editing && draft !== name);
 
   // 外部刷新（保存成功 / 重拉档案）后同步回展示值
   React.useEffect(() => {
@@ -259,8 +267,11 @@ function EditableCustomerName({
 }
 
 export function CustomerDetailPage(): React.JSX.Element {
+  const { t } = useI18n();
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
+  const fetchFollowUps = useFollowUpStore(state => state.fetchFollowUps);
+  const fetchTimeline = useFollowUpStore(state => state.fetchTimeline);
   const location = useLocation();
   const lettersAnchor = React.useRef<HTMLDivElement | null>(null);
 
@@ -272,7 +283,8 @@ export function CustomerDetailPage(): React.JSX.Element {
 
   // 编辑弹窗的行业 / 负责人候选，与列表页共用同一份 store 数据
   useIndustries();
-  useOwners();
+  const canHandoff = useSalesAccess();
+  useOwners(canHandoff);
   const industries = useCustomerStore((state) => state.industries);
   const owners = useCustomerStore((state) => state.owners);
   const patchLocal = useCustomerStore((state) => state.patchLocal);
@@ -366,6 +378,10 @@ export function CustomerDetailPage(): React.JSX.Element {
   const [deleteLetterTarget, setDeleteLetterTarget] = React.useState<DevelopmentLetter | null>(null);
   const [deleteCustomerOpen, setDeleteCustomerOpen] = React.useState(false);
   const [detailTab, setDetailTab] = React.useState<'overview' | 'profile' | 'letters' | 'quotes' | 'files'>('overview');
+  const openDeals = searchParams.get('deals') === '1';
+  React.useEffect(() => {
+    if (openDeals) setDetailTab('quotes');
+  }, [openDeals, id]);
   const [copilotTab, setCopilotTab] = React.useState<'advisor' | 'workbench'>('advisor');
   const [notesExpanded, setNotesExpanded] = React.useState(true);
   const openAgentWithPrompt = useUiStore((s) => s.openAgentWithPrompt);
@@ -444,9 +460,9 @@ export function CustomerDetailPage(): React.JSX.Element {
     (result: { customer: Customer }) => {
       if (id && result.customer) patchLocal(id, result.customer);
       void Promise.all([refreshAll(),
-        ...(id ? [useFollowUpStore.getState().fetchFollowUps(id), useFollowUpStore.getState().fetchTimeline(id)] : [])]);
+        ...(id ? [fetchFollowUps(id), fetchTimeline(id)] : [])]);
     },
-    [id, patchLocal, refreshAll],
+    [id, patchLocal, refreshAll, fetchFollowUps, fetchTimeline],
   );
 
   /* ---------------------------- 行内编辑保存 ---------------------------- */
@@ -542,6 +558,8 @@ export function CustomerDetailPage(): React.JSX.Element {
       setDetailTab('letters');
     } else if (hash === '#globalsite-inquiries') {
       setDetailTab('overview');
+    } else if (hash === '#account-deals') {
+      setDetailTab('quotes');
     }
   }, [hash]);
 
@@ -585,13 +603,13 @@ export function CustomerDetailPage(): React.JSX.Element {
     if (!id) return;
     try {
       await deleteCustomer(id);
-      toast.success('客户已删除', { description: '相关的开发信记录也一并清理' });
+      toast.success(t('customers.archived'));
       setDeleteCustomerOpen(false);
       navigate(ROUTES.customers, { replace: true });
     } catch (caught) {
       toast.error('删除失败', { description: caught instanceof Error ? caught.message : String(caught) });
     }
-  }, [id, deleteCustomer, navigate]);
+  }, [id, deleteCustomer, navigate, t]);
 
   /* ---------------------------- 渲染分支 ---------------------------- */
 
@@ -667,7 +685,7 @@ export function CustomerDetailPage(): React.JSX.Element {
             ← 返回客户列表
           </Button>
           <div className="flex flex-wrap items-center gap-2">
-            {isAdmin ? (
+            {canHandoff ? (
               <Button type="button" variant="outline" size="sm" onClick={() => setHandoffOpen(true)}>
                 <ArrowRightLeft className="h-3.5 w-3.5" aria-hidden />
                 转交跟进
@@ -706,7 +724,7 @@ export function CustomerDetailPage(): React.JSX.Element {
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => setDeleteCustomerOpen(true)} className="text-destructive focus:text-destructive">
                   <Trash2 className="h-4 w-4" aria-hidden />
-                  删除客户
+                  {t('customers.archive')}
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
@@ -1120,24 +1138,16 @@ export function CustomerDetailPage(): React.JSX.Element {
 
               {copilotTab === 'advisor' ? (
                 <div className="space-y-4 p-4 text-xs">
-                  <div className="callout-sage space-y-1.5">
-                    <p className="font-semibold text-foreground">下一步最佳行动建议</p>
-                    <ul className="list-disc space-y-1 pl-4 text-muted-foreground">
-                      {!customer.email ? (
-                        <li>当前缺少联系邮箱，建议先点击「补查联系人」从企业官网提取决策人地址。</li>
-                      ) : customer.letterCount === 0 ? (
-                        <li>已有联系邮箱但尚未发送开发信，建议生成结合行业背景的首封个性化草稿。</li>
-                      ) : (
-                        <li>已发送 {customer.letterCount} 封邮件，可结合样品进度或阶梯报价推进下一轮跟进。</li>
-                      )}
-                      {getFollowUpState(customer.nextFollowUpAt) === 'overdue' ? (
-                        <li className="text-rose">下次跟进日期已逾期（{formatDate(customer.nextFollowUpAt)}），建议今日优先触达。</li>
-                      ) : null}
-                      {!customer.interestedProducts && !customer.expectedQuantity ? (
-                        <li>采购品类与目标数量尚未登记，沟通中建议引导买家确认规格与打样需求。</li>
-                      ) : null}
-                    </ul>
-                  </div>
+                  <CustomerActionHint
+                    customer={customer}
+                    onOpenRfq={(rfqId) =>
+                      navigate(
+                        rfqId
+                          ? `${ROUTES.quotations}?view=rfq&rfqId=${encodeURIComponent(rfqId)}&customerId=${encodeURIComponent(customer.id)}`
+                          : `${ROUTES.quotations}?view=rfq&customerId=${encodeURIComponent(customer.id)}`,
+                      )
+                    }
+                  />
 
                   <div>
                     <p className="mb-2 text-[11px] font-semibold text-muted-foreground">一键指令调度</p>
@@ -1210,6 +1220,8 @@ export function CustomerDetailPage(): React.JSX.Element {
                       ))}
                     </div>
                   </div>
+
+                  <CustomerMemoryReview customerId={customer.id} />
                 </div>
               ) : (
                 <div className="p-3.5 [&_.space-y-4]:space-y-3">
@@ -1719,6 +1731,8 @@ export function CustomerDetailPage(): React.JSX.Element {
       {/* ---------------------------- 报价单 ---------------------------- */}
       {detailTab === 'quotes' ? (
         <>
+          <AccountDeals key={customer.id + ':' + (searchParams.get('deal') ?? '')} accountId={customer.id}
+            dealId={searchParams.get('deal') ?? undefined} editDeal={searchParams.get('editDeal') === '1'} />
           <CustomerQuotations customerId={customer.id} onCustomerChanged={() => void reloadCustomer()} />
           <CustomerAgreements customerId={customer.id} admin={isAdmin} />
           <CustomerTradePanel customerId={customer.id} />
@@ -1807,7 +1821,7 @@ export function CustomerDetailPage(): React.JSX.Element {
         onOpenChange={setHandoffOpen}
         onCompleted={() => {
           void reloadCustomer();
-          void useFollowUpStore.getState().fetchTimeline(customer.id);
+          void fetchTimeline(customer.id);
         }}
       />
 
@@ -1903,9 +1917,9 @@ export function CustomerDetailPage(): React.JSX.Element {
       <ConfirmDialog
         open={deleteCustomerOpen}
         onOpenChange={setDeleteCustomerOpen}
-        title="删除客户"
-        description={`确定要删除「${customer.name}」吗？该客户的 ${customer.letterCount} 条开发信记录及其报价单也会一并删除，且无法恢复。`}
-        confirmText="删除客户"
+        title={t('customers.archive')}
+        description={t('customers.archiveConfirm', { name: customer.name })}
+        confirmText={t('customers.archive')}
         variant="destructive"
         loading={customerMutating}
         onConfirm={confirmDeleteCustomer}

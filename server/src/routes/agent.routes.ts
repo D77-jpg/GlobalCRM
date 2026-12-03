@@ -1,4 +1,10 @@
 import { getWritingReleaseStatus, updateWritingRelease } from '../services/agent/writing-release.service';
+import { extractCustomerMemory, extractCustomerMemoryInput } from '../services/agent/customer-memory-extraction';
+import { getCustomerMemoryAutomation, saveCustomerMemoryAutomation, listCustomerMemoryJobs, getCustomerMemoryJob,
+  proposeCustomerMemoryCandidate, retryCustomerMemoryJob, memoryAutomationInput, memoryJobListInput,
+  memoryJobProposalInput, memoryJobRetryInput } from '../services/agent/customer-memory-automation.service';
+import { acceptsAiEvents, sendAiEvents } from '../utils/ai-event-stream';
+import { controlledSalesActionInput, decideControlledSalesAction, listControlledSalesActions, listCustomerSalesMemory, proposeControlledSalesAction } from '../services/agent/controlled-sales-actions';
 import {governanceOverview,versionDiff,previewDisable,commitDisable,bulkInput,draftEvidence} from '../services/agent/knowledge-governance';
 import {agreementInput,listCustomerAgreements,saveCustomerAgreement,disableCustomerAgreement} from '../services/agent/customer-agreement.service';
 import {regenerateKnowledgeDraft,recheckKnowledgeDraft} from '../services/agent/knowledge-draft.service';
@@ -147,6 +153,7 @@ router.get('/sessions/:id/messages', validate({ params: agentSessionParamsSchema
   sendSuccess(res, await listAgentMessages(req.params.id, req.user!));
 }));
 router.post('/sessions/:id/messages', messageLimiter, validate({ params: agentSessionParamsSchema, body: sendAgentMessageSchema }), asyncHandler(async (req, res) => {
+  if (acceptsAiEvents(req)) return sendAiEvents(res, progress => sendAgentMessage(req.params.id, req.body.content, req.user!, req.body.idempotencyKey, undefined, progress));
   sendSuccess(res, await sendAgentMessage(req.params.id, req.body.content, req.user!, req.body.idempotencyKey), 201);
 }));
 router.get('/usage', asyncHandler(async (req, res) => sendSuccess(res, await getAgentUsage(req.user!))));
@@ -155,6 +162,39 @@ router.get('/actions/:id', validate({ params: agentSessionParamsSchema }), async
   sendSuccess(res, await getAgentActionDetail(req.params.id, req.user!));
 }));
 router.get('/approvals', asyncHandler(async (req, res) => sendSuccess(res, await listAgentActions(req.user!))));
+router.get('/controlled-actions', asyncHandler(async (req, res) => sendSuccess(res, await listControlledSalesActions(req.user!))));
+router.post('/controlled-actions', messageLimiter, validate({ body: controlledSalesActionInput }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await proposeControlledSalesAction(req.body, req.user!), 201);
+}));
+router.post('/controlled-actions/:id/decision', requireRole('admin', 'project_admin'), messageLimiter, validate({ params: agentSessionParamsSchema,
+  body: z.object({ decision: z.enum(['approve', 'reject']), proposalDigest: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
+}), asyncHandler(async (req, res) => {
+  sendSuccess(res, await decideControlledSalesAction(req.params.id, req.body.proposalDigest, req.body.decision, req.user!));
+}));
+router.get('/customer-memory-automation', asyncHandler(async (req, res) => {
+  sendSuccess(res, await getCustomerMemoryAutomation(req.user!));
+}));
+router.put('/customer-memory-automation', messageLimiter, validate({ body: memoryAutomationInput }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await saveCustomerMemoryAutomation(req.body, req.user!));
+}));
+router.get('/customer-memory-jobs', validate({ query: memoryJobListInput }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await listCustomerMemoryJobs(req.user!, req.query.before as string | undefined));
+}));
+router.get('/customer-memory-jobs/:id', validate({ params: agentSessionParamsSchema }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await getCustomerMemoryJob(req.params.id, req.user!));
+}));
+router.post('/customer-memory-jobs/:id/proposals', messageLimiter, validate({ params: agentSessionParamsSchema, body: memoryJobProposalInput }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await proposeCustomerMemoryCandidate(req.params.id, req.body.candidate, req.user!), 201);
+}));
+router.post('/customer-memory-jobs/:id/retry', messageLimiter, validate({ params: agentSessionParamsSchema, body: memoryJobRetryInput }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await retryCustomerMemoryJob(req.params.id, req.body, req.user!));
+}));
+router.get('/customer-memory/:id', validate({ params: agentSessionParamsSchema }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await listCustomerSalesMemory(req.params.id, req.user!));
+}));
+router.post('/customer-memory/:id/extract', messageLimiter, validate({ params: agentSessionParamsSchema, body: extractCustomerMemoryInput }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await extractCustomerMemory(req.params.id, req.body, req.user!));
+}));
 
 router.get('/admin/diagnostics', requireRole('admin'), validate({ query: agentDiagnosticsQuerySchema }), asyncHandler(async (req, res) => {
   sendSuccess(res, await getAgentDiagnostics(req.user!, req.query.days as unknown as number));

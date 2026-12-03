@@ -1,3 +1,5 @@
+import { resolveMailEndpoint } from './mail-egress';
+import { isDraining } from './runtime-state';
 import { createHash, randomUUID } from 'node:crypto';
 import { Types } from 'mongoose';
 import path from 'node:path';
@@ -6,7 +8,10 @@ import { Pop3Client, type Pop3Connection, type Pop3Options } from './pop3-client
 import { simpleParser, type AddressObject } from 'mailparser';
 import env from '../config/env';
 import { MailMessage, MailSyncState } from '../models/MailMessage';
-import { Customer, DevelopmentLetter, Project, User } from '../models';
+import { PersonalSentMessage } from '../models/PersonalSentMessage';
+import { businessEmailDomain } from '../utils/business-email-domain';
+import { Contact, Customer, DevelopmentLetter, Project, User } from '../models';
+import { currentOrganizationId } from '../models/tenant-context';
 import { Prospect } from '../models/Prospect';
 import { attachmentAllowed, mailError, normalizeSubject, safeMailHtml } from './mail-security';
 import { deleteObject, putObject } from './storage.service';
@@ -16,6 +21,7 @@ import { getProjectMailConfig } from './project-mail-config.service';
 import { getPersonalImapConfig, listPersonalImapConfigs, type PersonalImapConfig } from './mail-account.service';
 import { suppressEmail } from './mail-compliance.service';
 import { ingestAlibabaMailToChannel } from './alibaba-mail-ingest.service';
+import { enqueueInboundSpecification } from './inbox-specification-queue';
 
 const logger = createLogger('imap-sync');
 const addresses = (value?: AddressObject | AddressObject[]) => (value ? (Array.isArray(value) ? value : [value]).flatMap(a => a.value.map(v => (v.address || '').trim().toLowerCase()).filter(Boolean)) : []);
@@ -76,9 +82,6 @@ export async function findThread(customerId: unknown, subject: string, reference
 }
 
 /** Shared by real IMAP and MIME fixture tests. No credentials in this interface. */
-const FREE_MAIL_DOMAINS = new Set(['gmail.com', 'googlemail.com', 'yahoo.com', 'yahoo.co.jp', 'hotmail.com', 'outlook.com',
-  'qq.com', '163.com', '126.com', 'foxmail.com', 'aol.com', 'icloud.com', 'me.com', 'live.com', 'msn.com',
-  'proton.me', 'protonmail.com', 'mail.com', 'gmx.com', 'yandex.com', 'web.de']);
 
 /**
  * 给一封来信找归属：客户的邮箱精确匹配优先，其次线索池（邮箱精确 / 公司域名）。
@@ -91,20 +94,25 @@ async function matchMailOwner(projectId: string, from: string, mailboxUserId?: s
   if (!sender) return { customerId: null, prospectId: null };
   const admin = mailboxUserId ? await isMailboxOwnerAdmin(mailboxUserId) : false;
   const ownerScope = mailboxUserId && !admin ? { ownerId: new Types.ObjectId(mailboxUserId) } : {};
-  const customerHits = await Customer.find({ projectId, email: sender, ...ownerScope }).limit(2).select('_id').lean();
+  const contactScope = await mailContactScope(projectId);
+  const accountIds = contactScope ? await Contact.distinct('accountId', { ...contactScope, source: 'manual', email: sender }) : [];
+  const customerHits = await Customer.find({
+    projectId, ...contactScope, ...ownerScope,
+    $or: [{ email: sender }, { 'alternateContacts.email': sender }, { _id: { $in: accountIds } }],
+  }).limit(2).select('_id').lean();
   if (customerHits.length === 1) return { customerId: customerHits[0]._id as Types.ObjectId, prospectId: null };
   if (customerHits.length > 1) return { customerId: null, prospectId: null };
-  const domain = sender.split('@')[1] || '';
+  const domain = businessEmailDomain(sender);
   const or: Record<string, unknown>[] = [{ emails: sender }];
-  if (domain && !FREE_MAIL_DOMAINS.has(domain)) or.push({ domain });
-  const prospectHits = await Prospect.find({ projectId, $or: or }).limit(2)
+  if (domain) or.push({ domain });
+  const prospectHits = await Prospect.find({ projectId, ...ownerScope, $or: or }).limit(2)
     .select('_id customerId').lean();
   if (prospectHits.length !== 1) return { customerId: null, prospectId: null };
   const prospect = prospectHits[0] as { _id: Types.ObjectId; customerId?: Types.ObjectId };
   if (!prospect.customerId) return { customerId: null, prospectId: prospect._id };
   // 线索已经转成客户：挂到客户上，但业务员只能挂到自己名下的客户
   const owned = await Customer.findOne({
-    _id: prospect.customerId, projectId, ...(admin ? {} : { ownerId: new Types.ObjectId(String(mailboxUserId)) }),
+    _id: prospect.customerId, projectId, ...ownerScope,
   }).select('_id').lean();
   return { customerId: owned ? prospect.customerId : null, prospectId: prospect._id };
 }
@@ -115,9 +123,16 @@ async function isMailboxOwnerAdmin(userId: string): Promise<boolean> {
   return (owner as { role?: string } | null)?.role === 'admin';
 }
 
+async function mailContactScope(projectId: string) {
+  const organizationId = currentOrganizationId();
+  if (organizationId) return { projectId, organizationId };
+  const project = await Project.findById(projectId).select('organizationId').lean();
+  return project?.organizationId ? { projectId, organizationId: project.organizationId } : null;
+}
+
 /**
  * 把「未关联客户」的历史邮件按发件人邮箱批量补上客户关联（消除逐条 N+1 查写）。
- * 只处理发件人邮箱唯一命中一个客户的情况，模糊情况留给人工。
+ * 主邮箱和备用联系人均参与精确匹配，多个可见客户命中时留给人工。
  */
 export async function relinkMailCustomers(input: { projectId: string; limit?: number }): Promise<{
   scanned: number; linked: number; prospects: number; unmatched: number;
@@ -132,9 +147,24 @@ export async function relinkMailCustomers(input: { projectId: string; limit?: nu
   const adminSet = new Set(owners.filter((u) => u.role === 'admin').map((u) => String(u._id)));
 
   const uniqueEmails = [...new Set(rows.map((r) => String(r.from || '').trim().toLowerCase()).filter(Boolean))];
+  const contactScope = await mailContactScope(input.projectId);
+  const contacts = uniqueEmails.length && contactScope
+    ? await Contact.find({ ...contactScope, source: 'manual', email: { $in: uniqueEmails } }).select('accountId email').lean()
+    : [];
+  const emailsByAccount = new Map<string, string[]>();
+  for (const contact of contacts) {
+    if (!contact.email) continue;
+    const key = String(contact.accountId);
+    const emails = emailsByAccount.get(key) ?? [];
+    emails.push(contact.email);
+    emailsByAccount.set(key, emails);
+  }
   const [customers, prospectsList] = await Promise.all([
     uniqueEmails.length
-      ? Customer.find({ projectId: input.projectId, email: { $in: uniqueEmails } }).select('_id email ownerId').lean()
+      ? Customer.find({ projectId: input.projectId, ...contactScope, $or: [
+        { email: { $in: uniqueEmails } }, { 'alternateContacts.email': { $in: uniqueEmails } },
+        { _id: { $in: [...emailsByAccount.keys()] } },
+      ] }).select('_id email ownerId alternateContacts.email').lean()
       : [],
     uniqueEmails.length
       ? Prospect.find({ projectId: input.projectId, emails: { $in: uniqueEmails } }).select('_id emails customerId ownerId').lean()
@@ -143,11 +173,13 @@ export async function relinkMailCustomers(input: { projectId: string; limit?: nu
 
   const customersByEmail = new Map<string, { _id: Types.ObjectId; ownerId?: Types.ObjectId }[]>();
   for (const c of customers) {
-    const email = String(c.email ?? '').toLowerCase();
-    if (!email) continue;
-    const list = customersByEmail.get(email) ?? [];
-    list.push({ _id: c._id, ownerId: c.ownerId });
-    customersByEmail.set(email, list);
+    const emails = new Set([c.email, ...(c.alternateContacts ?? []).map(contact => contact.email), ...(emailsByAccount.get(String(c._id)) ?? [])]
+      .map(email => String(email ?? '').trim().toLowerCase()).filter(Boolean));
+    for (const email of emails) {
+      const list = customersByEmail.get(email) ?? [];
+      list.push({ _id: c._id, ownerId: c.ownerId });
+      customersByEmail.set(email, list);
+    }
   }
   const prospectsByEmail = new Map<string, { _id: Types.ObjectId; customerId?: Types.ObjectId; ownerId?: Types.ObjectId }[]>();
   for (const p of prospectsList) {
@@ -163,6 +195,10 @@ export async function relinkMailCustomers(input: { projectId: string; limit?: nu
   let prospects = 0;
   let unmatched = 0;
   const bulkOps: Array<{ updateOne: { filter: Record<string, unknown>; update: Record<string, unknown> } }> = [];
+  const prospectCustomerIds = prospectsList.flatMap(prospect => prospect.customerId ? [prospect.customerId] : []);
+  const prospectCustomers = await Customer.find({ projectId: input.projectId, _id: { $in: prospectCustomerIds } })
+    .select('_id ownerId').lean();
+  const prospectOwners = new Map(prospectCustomers.map(customer => [String(customer._id), String(customer.ownerId ?? '')]));
 
   for (const row of rows) {
     const email = String(row.from || '').trim().toLowerCase();
@@ -180,14 +216,16 @@ export async function relinkMailCustomers(input: { projectId: string; limit?: nu
       const matchedProspects = (prospectsByEmail.get(email) ?? []).filter((p) => !restricted || String(p.ownerId ?? '') === mUserId);
       if (matchedProspects.length === 1) {
         prospectId = matchedProspects[0]._id;
-        if (matchedProspects[0].customerId) customerId = matchedProspects[0].customerId;
+        const converted = matchedProspects[0].customerId;
+        const owner = converted ? prospectOwners.get(String(converted)) : undefined;
+        if (converted && owner !== undefined && (!restricted || owner === mUserId)) customerId = converted;
       }
     }
 
     if (!customerId && !prospectId) { unmatched += 1; continue; }
     bulkOps.push({
       updateOne: {
-        filter: { _id: row._id, projectId: input.projectId },
+        filter: { _id: row._id, projectId: input.projectId, customerId: null, deleted: { $ne: true }, mailboxUserId: row.mailboxUserId ?? null },
         update: { $set: { customerId, prospectId } },
       },
     });
@@ -327,10 +365,54 @@ export async function importMail(source: Buffer, account?: string, projectId?: s
   }
   const completed = await finishInboundCompliance(doc);
   await ingestAlibabaMailToChannel(completed).catch(() => undefined);
+  if (completed.customerId && !pendingCompliance) {
+    try {
+      const scope = await mailContactScope(scopedProjectId);
+      if (scope) {
+        const owner = mailbox?.userId ?? (await Customer.findOne({ _id: completed.customerId, ...scope }).select('ownerId'))?.ownerId;
+        if (owner) await enqueueInboundSpecification(scope.organizationId, scopedProjectId, 'mail', completed._id, owner);
+      }
+    } catch { logger.warn('来信规格任务登记失败，可在邮件详情重试'); }
+  }
   return completed;
 }
 
+async function importSentMail(source: Buffer, projectId: string, mailbox: NonNullable<MailboxSyncConfig['personal']>) {
+  if (source.length > env.IMAP_MAX_MESSAGE_SIZE) throw new Error('MAIL_TOO_LARGE');
+  const mail = await simpleParser(source, { skipImageLinks: true, skipTextToHtml: true, maxHtmlLengthToParse: env.IMAP_MAX_MESSAGE_SIZE });
+  const messageId = mail.messageId?.trim().slice(0, 998);
+  const scope = { projectId, mailAccountId: mailbox.mailAccountId };
+  if (messageId && await DevelopmentLetter.exists({ ...scope, messageId })) return;
+  const key = messageId || createHash('sha256').update(source).digest('hex');
+  const filter = { ...scope, dedupKey: createHash('sha256').update(key).digest('hex') };
+  if (await PersonalSentMessage.exists(filter)) return;
+  const to = [...new Set(addresses(mail.to))];
+  const customerId = (to.length === 1 ? await matchMailOwner(projectId, to[0], mailbox.userId) : null)?.customerId ?? null;
+  const references = (Array.isArray(mail.references) ? mail.references : mail.references ? [mail.references] : []).slice(-50);
+  const subject = (mail.subject || '').slice(0, 998);
+  const threadId = customerId
+    ? await findThread(customerId, subject, [...references, mail.inReplyTo || ''], to[0], projectId, mailbox.mailAccountId)
+    : randomUUID();
+  const html = safeMailHtml(mail.html || '');
+  try {
+    await PersonalSentMessage.updateOne(filter, { $setOnInsert: {
+      ...filter, mailboxUserId: mailbox.userId, customerId, threadId, messageId, inReplyTo: mail.inReplyTo,
+      subject, from: addresses(mail.from)[0] || mailbox.address, to, cc: [...new Set(addresses(mail.cc))],
+      bcc: [...new Set(addresses(mail.bcc))], html, text: mail.text || htmlToPlainText(html),
+      sentAt: mail.date && Number.isFinite(mail.date.getTime()) ? mail.date : new Date(),
+      attachments: mail.attachments.slice(0, 20).map(part => ({
+        name: path.basename((part.filename || 'attachment').replace(/\\/g, '/')).slice(0, 180),
+        mimeType: part.contentType, size: part.size,
+      })),
+    } }, { upsert: true, runValidators: true });
+  } catch (error) {
+    if ((error as { code?: number }).code !== 11000 || !await PersonalSentMessage.exists(filter)) throw error;
+  }
+}
+
 const syncing = new Set<string>();
+const defaultImapClient: ClientFactory = options => new ImapFlow(options);
+
 type ClientFactory = (options: ConstructorParameters<typeof ImapFlow>[0]) => ImapFlow;
 
 interface MailboxSyncConfig {
@@ -344,6 +426,7 @@ interface MailboxSyncConfig {
   password?: string;
   mailbox: string;
   personal?: { mailAccountId: string; userId: string; address: string };
+  sent?: boolean;
 }
 
 export const personalMailboxKey = (config: Pick<PersonalImapConfig, 'projectId' | 'accountId' | 'username' | 'mailbox'> & { protocol?: 'imap' | 'pop3'; host?: string; port?: number }) => createHash('sha256')
@@ -355,12 +438,31 @@ export const personalMailboxKey = (config: Pick<PersonalImapConfig, 'projectId' 
 async function syncMailbox(config: MailboxSyncConfig, makeClient: ClientFactory): Promise<void> {
   if (syncing.has(config.syncId)) return;
   syncing.add(config.syncId);
-  const { key, projectId } = config;
+  const { projectId } = config;
+  let key = config.key;
+  let folder = config.mailbox;
   const token = randomUUID();
   let client: ImapFlow | undefined;
   let renew: NodeJS.Timeout | undefined;
   let leaseLost = false;
   try {
+    const openClient = async (host: string, user: string, pass: string) => {
+      const endpoint = config.personal && makeClient === defaultImapClient
+        ? await resolveMailEndpoint('imap', host, config.port) : { host };
+      return makeClient({ ...endpoint, port: config.port, secure: config.secure,
+      doSTARTTLS: config.secure ? undefined : true, auth: { user, pass },
+      logger: false, connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 45000, disableAutoIdle: true });
+    };
+    if (config.sent) {
+      if (!config.personal || !config.host || !config.username || !config.password) return;
+      client = await openClient(config.host, config.username, config.password);
+      client.on('error', () => { logger.warn('IMAP 已发送文件夹连接错误，下轮继续同步'); });
+      await client.connect();
+      const candidates = (await client.list()).filter(box => box.specialUse === '\\Sent');
+      if (candidates.length !== 1 || candidates[0].path === config.mailbox) return;
+      folder = candidates[0].path;
+      key = createHash('sha256').update(JSON.stringify(['sent', config.key, folder])).digest('hex');
+    }
     await MailSyncState.updateOne({ _id: key }, { $setOnInsert: { projectId, lastUid: 0 } }, { upsert: true });
     const state = await MailSyncState.findOneAndUpdate({ _id: key, $or: [{ leaseUntil: { $lt: new Date() } }, { leaseUntil: null }] },
       { $set: { leaseOwner: token, leaseUntil: new Date(Date.now() + 120000) } }, { new: true });
@@ -369,18 +471,17 @@ async function syncMailbox(config: MailboxSyncConfig, makeClient: ClientFactory)
       await MailSyncState.updateOne({ _id: key, leaseOwner: token }, { $set: { lastError: 'IMAP 配置不完整，请填写服务器、账号和密码' } });
       return;
     }
-    client = makeClient({ host: config.host, port: config.port, secure: config.secure,
-      doSTARTTLS: config.secure ? undefined : true,
-      auth: { user: config.username, pass: config.password }, logger: false,
-      connectionTimeout: 15000, greetingTimeout: 15000, socketTimeout: 45000, disableAutoIdle: true });
-    client.on('error', () => { logger.warn('IMAP 连接错误，下轮继续同步'); });
+    if (!client) {
+      client = await openClient(config.host, config.username, config.password);
+      client.on('error', () => { logger.warn('IMAP 连接错误，下轮继续同步'); });
+    }
     renew = setInterval(() => {
       void MailSyncState.updateOne({ _id: key, leaseOwner: token }, { $set: { leaseUntil: new Date(Date.now() + 120000) } })
         .then(r => { if (!r.matchedCount) { leaseLost = true; client?.close(); } })
         .catch(() => { leaseLost = true; client?.close(); });
     }, 30000);
-    await client.connect();
-    const lock = await client.getMailboxLock(config.mailbox, { readOnly: true });
+    if (!config.sent) await client.connect();
+    const lock = await client.getMailboxLock(folder, { readOnly: true });
     try {
       if (!client.mailbox) throw new Error('NO_MAILBOX');
       const validity = String(client.mailbox.uidValidity);
@@ -393,12 +494,16 @@ async function syncMailbox(config: MailboxSyncConfig, makeClient: ClientFactory)
       const failed = new Set(oldFailed);
       let cursor = lastUid;
       for (const uid of uids) {
-        if (leaseLost) break;
+        if (leaseLost || isDraining()) break;
         try {
           const meta = await client.fetchOne(uid, { size: true }, { uid: true });
           if (meta && (meta.size ?? Infinity) <= env.IMAP_MAX_MESSAGE_SIZE) {
             const data = await client.fetchOne(uid, { source: { start: 0, maxLength: env.IMAP_MAX_MESSAGE_SIZE + 1 } }, { uid: true });
-            if (data && data.source) await importMail(data.source, key, projectId, config.personal);
+            if (leaseLost) break;
+            if (data && data.source) {
+              if (config.sent && config.personal) await importSentMail(data.source, projectId, config.personal);
+              else await importMail(data.source, key, projectId, config.personal);
+            }
           } else if (meta) {
             await MailSyncState.updateOne({ _id: key, leaseOwner: token }, { $inc: { skipped: 1 } });
           }
@@ -442,7 +547,9 @@ async function syncProject(projectId: string, makeClient: ClientFactory): Promis
 
 export type Pop3ClientFactory = (options: Pop3Options) => Pop3Connection;
 
-export async function syncPopMailbox(config: PersonalImapConfig, makeClient: Pop3ClientFactory = options => new Pop3Client(options)): Promise<void> {
+const defaultPop3Client: Pop3ClientFactory = options => new Pop3Client(options);
+
+export async function syncPopMailbox(config: PersonalImapConfig, makeClient = defaultPop3Client): Promise<void> {
   const syncId = `account:${config.accountId}`;
   if (syncing.has(syncId)) return;
   syncing.add(syncId);
@@ -456,7 +563,9 @@ export async function syncPopMailbox(config: PersonalImapConfig, makeClient: Pop
     const state = await MailSyncState.findOneAndUpdate({ _id: key, $or: [{ leaseUntil: { $lt: new Date() } }, { leaseUntil: null }] },
       { $set: { leaseOwner: token, leaseUntil: new Date(Date.now() + 120000) } }, { new: true });
     if (!state) return;
-    client = makeClient({ host: config.host, port: config.port, secure: config.secure,
+    const endpoint = makeClient === defaultPop3Client
+      ? await resolveMailEndpoint('pop3', config.host, config.port) : { host: config.host };
+    client = makeClient({ ...endpoint, port: config.port, secure: config.secure,
       username: config.username, password: config.password, maxMessageSize: env.IMAP_MAX_MESSAGE_SIZE });
     renew = setInterval(() => {
       void MailSyncState.updateOne({ _id: key, leaseOwner: token }, { $set: { leaseUntil: new Date(Date.now() + 120000) } })
@@ -474,7 +583,7 @@ export async function syncPopMailbox(config: PersonalImapConfig, makeClient: Pop
     const candidates = [...pending.filter(message => !failed.has(uidHash(message.uid))).reverse().slice(0, 80),
       ...pending.filter(message => failed.has(uidHash(message.uid))).slice(0, 20)];
     for (const message of candidates) {
-      if (leaseLost) break;
+      if (leaseLost || isDraining()) break;
       try {
         if (message.size > env.IMAP_MAX_MESSAGE_SIZE) {
           await MailSyncState.updateOne({ _id: key, leaseOwner: token }, { $inc: { skipped: 1 } });
@@ -510,7 +619,7 @@ export async function syncPopMailbox(config: PersonalImapConfig, makeClient: Pop
 
 async function syncPersonal(config: PersonalImapConfig, makeClient: ClientFactory): Promise<void> {
   if (config.protocol === 'pop3') { await syncPopMailbox(config); return; }
-  await syncMailbox({
+  const settings = {
     syncId: `account:${config.accountId}`,
     key: personalMailboxKey(config),
     projectId: config.projectId,
@@ -521,24 +630,27 @@ async function syncPersonal(config: PersonalImapConfig, makeClient: ClientFactor
     password: config.password,
     mailbox: config.mailbox,
     personal: { mailAccountId: config.accountId, userId: config.userId, address: config.mailboxAddress },
-  }, makeClient);
+  };
+  await syncMailbox(settings, makeClient);
+  if (!isDraining()) await syncMailbox({ ...settings, syncId: `${settings.syncId}:sent`, sent: true }, makeClient);
 }
 
 export async function syncPersonalInbox(projectId: string, userId: string, clientFactory?: ClientFactory, popFactory?: Pop3ClientFactory): Promise<boolean> {
   const config = await getPersonalImapConfig(projectId, userId);
   if (!config) return false;
   if (config.protocol === 'pop3') await syncPopMailbox(config, popFactory);
-  else await syncPersonal(config, clientFactory ?? (options => new ImapFlow(options)));
+  else await syncPersonal(config, clientFactory ?? defaultImapClient);
   return true;
 }
 
 /** 无 projectId 时同步所有启用项目；传入 projectId 时只同步当前空间。 */
 export async function syncInbox(projectIdOrClient?: string | ClientFactory, clientFactory?: ClientFactory): Promise<void> {
-  const makeClient = typeof projectIdOrClient === 'function' ? projectIdOrClient : clientFactory ?? (options => new ImapFlow(options));
+  const makeClient = typeof projectIdOrClient === 'function' ? projectIdOrClient : clientFactory ?? defaultImapClient;
   const requestedId = typeof projectIdOrClient === 'string' ? projectIdOrClient : undefined;
   const pending = await MailMessage.find({ pendingCompliance: { $exists: true }, ...(requestedId ? { projectId: requestedId } : {}) })
     .sort({ _id: 1 }).limit(50).select('projectId +pendingCompliance');
   for (const message of pending) {
+    if (isDraining()) return;
     try { await finishInboundCompliance(message); }
     catch { logger.warn('来信合规处理尚未完成，下轮重试'); }
   }
@@ -549,6 +661,12 @@ export async function syncInbox(projectIdOrClient?: string | ClientFactory, clie
     return;
   }
   const projects = await Project.find({ status: 'active' }).select('_id');
-  for (const project of projects) await syncProject(String(project._id), makeClient);
-  for (const account of await listPersonalImapConfigs()) await syncPersonal(account, makeClient);
+  for (const project of projects) {
+    if (isDraining()) return;
+    await syncProject(String(project._id), makeClient);
+  }
+  for (const account of await listPersonalImapConfigs()) {
+    if (isDraining()) return;
+    await syncPersonal(account, makeClient);
+  }
 }

@@ -63,9 +63,13 @@ after(async () => {
 test('tool registry exposes read-only tools only', () => {
   const registered = tools.listAgentTools();
   assert.deepEqual(registered.map((tool) => tool.name).sort(), [
+    'get_buyer_preferences',
     'get_current_customer',
+    'get_current_quotation',
     'get_customer_followups',
     'get_customer_quotations',
+    'get_customer_rfqs',
+    'get_customer_rfq',
     'get_customer_timeline',
     'get_dashboard_summary',
     'get_mail_thread',
@@ -88,8 +92,10 @@ test('sessions and messages are isolated by user and project', async () => {
   assert.equal((await service.listAgentSessions(actorOtherProject)).length, 0);
 
   const result = await service.sendAgentMessage(created.id, '总结今天的销售工作区', actorA);
-  assert.equal(result.degraded, false);
-  assert.equal(result.assistantMessage.status, 'completed');
+  // This isolation fixture intentionally has no semantic checker. Reading
+  // succeeds, but an unverified answer must no longer be counted as success.
+  assert.equal(result.degraded, true);
+  assert.equal(result.assistantMessage.status, 'failed');
   assert.equal((await service.listAgentMessages(created.id, actorA)).length, 2);
   const summarized = await service.listAgentSessions(actorA);
   assert.equal(summarized[0]?.messageCount, 2);
@@ -267,7 +273,7 @@ test('status is safe to expose and never contains the API key', async () => {
   assert.equal(status.readOnly, false);
   assert.equal(status.toolsReadOnly, true);
   assert.equal(status.automaticEmailSending, false);
-  assert.equal(status.toolCount, 11);
+  assert.equal(status.toolCount, 15);
   assert.equal('apiKey' in status, false);
   assert.equal(serialized.includes('OPENAI_API_KEY'), false);
   assert.equal(serialized.includes('Bearer '), false);
@@ -684,6 +690,24 @@ test('unsubscribe, bounce, and rejection are server-detected and cannot produce 
   assert.equal(mailWorkflow.detectProtectedMailSignal({ text: 'Please stop emailing me' }).classification, 'unsubscribe');
 });
 
+test('a neutral notice with a possible refusal phrase does not justify a lost-stage suggestion, while contact protection remains', async()=>{
+  const {Customer}=await import('../src/models');
+  const {MailMessage}=await import('../src/models/MailMessage');
+  const {MockAgentProvider}=await import('../src/services/agent/mock-provider');
+  const judgments=[{intent:'neutral',safety:'normal',lost:false},{intent:'rejection',safety:'rejection',lost:true},{intent:'neutral',safety:'rejection',lost:false},{intent:'rejection',safety:'normal',lost:false}] as const;
+  for(const [index,judgment] of judgments.entries()){
+    const customer=await Customer.create({projectId:projectA,ownerId:userA,name:'Fictional notice review',email:'notice-review-'+index+'@example.test',status:'pending',source:'manual'});
+    const mail=await MailMessage.create({visibility:'project_shared',projectId:projectA,customerId:customer._id,dedupKey:'notice-stage-'+index,threadId:'notice-stage-'+index,from:customer.email,to:['review@example.test'],subject:'Fictional review',text:judgment.lost?'We are not interested in the product.':'会议记录已经收到，不需要另行报价。此邮件没有新的采购请求。',sentAt:new Date()});
+    const provider=new MockAgentProvider(),analyze=provider.analyzeMailThread.bind(provider);
+    provider.analyzeMailThread=async input=>{const output=await analyze(input);output.intent.category=judgment.intent;output.safety.classification=judgment.safety;output.statusSuggestion.status=judgment.lost?'lost':'pending';return output;};
+    const analysis=await mailWorkflow.createMailThreadAnalysis({mailId:mail.id,direction:'inbound',idempotencyKey:'notice-stage-'+index},actorA,{provider});
+    assert.equal(analysis.safety.marketingBlocked,true);assert.equal(analysis.replyStatus,'blocked');assert.equal(analysis.replyDraft.bodyText,'');assert.equal(analysis.followUpSuggestion.nextFollowUpAt,null);
+    assert.equal(analysis.statusSuggestion.status,judgment.lost?'lost':'pending');
+    if(!judgment.lost){assert.match(analysis.safety.reason,/复核/);assert(!analysis.followUpSuggestion.content.includes('客户明确拒绝'));}
+    assert.equal((await Customer.findById(customer._id))!.status,'pending','analysis never changes the actual business stage');
+  }
+});
+
 test('a later neutral reply cannot erase a prior opt-out in the same thread', async () => {
   const { Customer, DevelopmentLetter } = await import('../src/models');
   const { MailMessage } = await import('../src/models/MailMessage');
@@ -736,8 +760,8 @@ test('OpenAI adapter uses stateless Responses API with strict server-side tools'
         extracted: { products: [{ value: 'Lantern', evidenceMessageIds: ['m1'] }], quantity: { value: '100', evidenceMessageIds: ['m1'] }, price: { value: '', evidenceMessageIds: [] }, delivery: { value: '', evidenceMessageIds: [] }, questions: [] },
         safety: { classification: 'normal', reason: '', evidenceMessageIds: ['m1'] },
         replyDraft: { subject: 'Re: quote', bodyText: 'Dear Customer,\n\nThank you.\n\nBest regards,' },
-        statusSuggestion: { status: 'interested', reason: 'Clear inquiry' },
-        followUpSuggestion: { method: 'email', content: 'Follow up', result: 'interested', nextFollowUpAt: '2030-01-02T03:04:05.000Z' },
+        recommendation: { status: 'interested', reason: 'Clear inquiry',
+          method: 'email', content: 'Follow up', result: 'interested', nextFollowUpAt: '2030-01-02T03:04:05.000Z' },
       }), usage: { input_tokens: 30, output_tokens: 20, total_tokens: 50 } }), { status: 200, headers: { 'Content-Type': 'application/json' } });
     }
     if (capturedBody.text) {
@@ -794,6 +818,21 @@ test('OpenAI adapter uses stateless Responses API with strict server-side tools'
     assert.equal(capturedBodies[2]?.store, false);
     const mailAnalysis = await adapter.analyzeMailThread({ input: { messages: [{ messageId: 'm1', direction: 'inbound', subject: 'Quote', from: 'buyer@example.com', to: ['sales@example.com'], text: 'Please quote 100 lanterns', sentAt: new Date().toISOString() }] }, safetyIdentifier: 'hashed-user' });
     assert.equal(mailAnalysis.intent.category, 'quotation_request');
+    assert.equal(mailAnalysis.statusSuggestion.status, 'interested');
+    assert.equal(mailAnalysis.followUpSuggestion.result, 'interested');
+    const { decodeMailAnalysis } = await import('../src/services/agent/mail-analysis-output');
+    const { usage: _usage, ...analysisBody } = mailAnalysis;
+    const evidence = { value: 'Lantern', evidenceMessageIds: ['m1'] };
+    const decodeLists = (products: unknown, questions: unknown) => decodeMailAnalysis({
+      ...analysisBody, extracted: { ...analysisBody.extracted, products, questions },
+    }).extracted;
+    assert.deepEqual(decodeLists(evidence, { value: '', evidenceMessageIds: [] }).products, [evidence]);
+    assert.deepEqual(decodeLists([], { value: 'Which size?', evidenceMessageIds: ['m1'] }).questions,
+      [{ text: 'Which size?', evidenceMessageIds: ['m1'] }]);
+    assert.deepEqual(decodeLists([], { value: '', evidenceMessageIds: [] }).questions, []);
+    assert.throws(() => decodeLists({ ...evidence, extra: true }, []), { code: 'OPENAI_INVALID_STRUCTURED_OUTPUT' });
+    assert.throws(() => decodeLists('Lantern', []), { code: 'OPENAI_INVALID_STRUCTURED_OUTPUT' });
+    assert.throws(() => decodeMailAnalysis({ ...analysisBody, recommendation: {} }), { code: 'OPENAI_INVALID_STRUCTURED_OUTPUT' });
     const mailFormat = (capturedBodies[3]?.text as { format?: { name?: string; type?: string; strict?: boolean; schema?: { additionalProperties?: boolean } } }).format;
     assert.equal(mailFormat?.name, 'mail_thread_assistant');
     assert.equal(mailFormat?.strict, true);
@@ -875,6 +914,29 @@ test('OpenAI adapter classifies timeout and unavailable service without changing
   assert.equal(await Customer.countDocuments({ projectId: projectA }), before);
 });
 
+test('model stage timings identify answer/check calls without logging keys, URLs, prompts, output or arbitrary format names', async () => {
+  const { OpenAIResponsesProvider } = await import('../src/services/agent/openai-provider');
+  const originalFetch = globalThis.fetch, originalLog = console.log, captured: string[] = [];
+  const adapter = new OpenAIResponsesProvider({ apiKey: 'SYNTHETIC_PRIVATE_API_KEY', model: 'synthetic-timing-model', baseUrl: 'https://timing-fixture.invalid/v1', timeoutMs: 1000 });
+  const request = { instructions: 'SYNTHETIC_PRIVATE_PROMPT', input: [], tools: [], context: { type: 'global' as const }, userPrompt: 'SYNTHETIC_PRIVATE_PROMPT', safetyIdentifier: 'synthetic-actor' };
+  try {
+    console.log = (...items: unknown[]) => { captured.push(items.map(String).join(' ')); };
+    globalThis.fetch = async () => new Response(JSON.stringify({ output_text: 'SYNTHETIC_PRIVATE_OUTPUT', output: [], usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 } }), { status: 200 });
+    for (const name of ['business_answer_plan', 'business_answer_entailment', 'SYNTHETIC_PRIVATE_FORMAT']) {
+      await adapter.createTurn({ ...request, outputFormat: { type: 'json_schema', name, strict: true, schema: { type: 'object', properties: {} } } });
+    }
+    globalThis.fetch = async () => { throw Error('SYNTHETIC_PRIVATE_EXCEPTION'); };
+    await assert.rejects(() => adapter.createTurn({ ...request, outputFormat: { type: 'json_schema', name: 'business_answer_entailment', strict: true, schema: {} } }));
+    console.log = () => { throw Error('SYNTHETIC_LOG_SINK_FAILURE'); };
+    globalThis.fetch = async () => new Response(JSON.stringify({ output_text: 'SYNTHETIC_PRIVATE_OUTPUT', usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 } }), { status: 200 });
+    assert.equal((await adapter.createTurn(request)).text, 'SYNTHETIC_PRIVATE_OUTPUT');
+  } finally { globalThis.fetch = originalFetch; console.log = originalLog; }
+  const logs = captured.map(line => JSON.parse(line) as { scope: string; durationMs: number });
+  assert.deepEqual(logs.map(line => line.scope), ['ai-business-answer', 'ai-business-check', 'ai-model-turn', 'ai-business-check']);
+  assert.ok(logs.every(line => Number.isFinite(line.durationMs) && line.durationMs >= 0));
+  assert.doesNotMatch(captured.join('\n'), /SYNTHETIC_PRIVATE|timing-fixture|synthetic-actor|Authorization/);
+});
+
 test('long mail threads are bounded, keep recent evidence, and record truncation', async () => {
   const { AgentAction, AgentRun, Customer } = await import('../src/models');
   const { MailMessage } = await import('../src/models/MailMessage');
@@ -948,10 +1010,11 @@ test('duplicate provider tool calls execute the read-only tool only once', async
   }
   const session = await service.createAgentSession({ context: { type: 'global' } }, actorA);
   const result = await service.sendAgentMessage(session.id, '读取仪表盘', actorA, 'agent-duplicate-call-0001', new DuplicateToolProvider());
-  assert.equal(result.degraded, false);
+  assert.equal(result.degraded, true);
   assert.equal(await AgentAction.countDocuments({ projectId: projectA, userId: userA, sessionId: session.id, toolName: 'get_dashboard_summary' }), 1);
   const run = await AgentRun.findOne({ projectId: projectA, userId: userA, sessionId: session.id }).lean();
   assert.equal(run?.toolCallCount, 1);
+  assert.equal(run?.errorCode, 'BUSINESS_CHECKER_UNAVAILABLE');
 });
 
 test('fixed eval dataset and diagnostics are admin-only and expose no automatic write tools', async () => {
@@ -983,7 +1046,7 @@ test('DeepSeek structured tasks reserve output for JSON and include the current 
     const adapter = new OpenAIResponsesProvider({ apiKey: 'fixture-key', model: 'deepseek-flash', baseUrl: 'https://api.deepseek.com', timeoutMs: 5000 });
     await adapter.extractCustomer({ content: 'Fictional MOQ 73', safetyIdentifier: 'fixture' });
     await adapter.analyzeCustomer({ input: { customerName: 'Fixture', sourceCatalog: [] }, safetyIdentifier: 'fixture' });
-    await adapter.analyzeMailThread({ input: { messages: [] }, safetyIdentifier: 'fixture' });
+    await assert.rejects(adapter.analyzeMailThread({ input: { messages: [] }, safetyIdentifier: 'fixture' }), { code: 'OPENAI_INVALID_STRUCTURED_OUTPUT' });
     for (const body of bodies) {
       assert.deepEqual(body.reasoning, { effort: 'none' });
       assert.ok(Number(body.max_output_tokens) <= 10000);
@@ -1003,6 +1066,13 @@ test('DeepSeek structured tasks reserve output for JSON and include the current 
     assert.deepEqual(bodies[5].reasoning,{effort:'none'});assert.deepEqual(bodies[5].text,{format:outputFormat});
     await adapter.createTurn({instructions:'Rewrite using evidence only',input:[],tools:[],context:{type:'global'},userPrompt:'Rewrite',safetyIdentifier:'fixture',outputFormat:{type:'text'}});
     assert.deepEqual(bodies[6].reasoning,{effort:'none'});assert.deepEqual(bodies[6].text,{format:{type:'text'}});
+
+    const request = {instructions:'Read the supplied evidence',input:[],tools:[],context:{type:'global' as const},
+      userPrompt:'Extract',safetyIdentifier:'fixture',outputFormat,reasoningEffort:'low' as const};
+    await adapter.createTurn(request);
+    assert.deepEqual(bodies.at(-1)?.reasoning,{effort:'low'});
+    await other.createTurn(request);
+    assert.equal(bodies.at(-1)?.reasoning,undefined);
 
   } finally { globalThis.fetch = originalFetch; }
 });
@@ -1527,8 +1597,9 @@ test('exhausted read budget produces one no-tools answer turn without executing 
  const models=await import('../src/models');const {MockAgentProvider}=await import('../src/services/agent/mock-provider');const {default:env}=await import('../src/config/env');const provider=new MockAgentProvider();let rounds=0;
  const session=await service.createAgentSession({context:{type:'global'}},actorA);
  provider.createTurn=async request=>{rounds++;if(rounds===1)return {text:'',output:[],toolCalls:Array.from({length:env.AI_MAX_TOOL_CALLS+1},(_,i)=>({callId:'budget-'+i,name:'search_customers',arguments:JSON.stringify({query:'Independent scope '+i})})),usage:{inputTokens:1,outputTokens:1,totalTokens:2}};assert.equal(request.tools.length,0);assert.match(request.instructions,/只根据已经取得/);assert.ok(request.input.some(i=>'output' in i&&String(i.output).includes('TOOL_BUDGET_EXHAUSTED')));return {text:'已经核对可取得的客户资料，其余需求仍待确认。',output:[],toolCalls:[],usage:{inputTokens:1,outputTokens:1,totalTokens:2}};};
- const answer=await service.sendAgentMessage(session.id,'请查询独立样本的客户信息并说明尚未确认的事项',actorA,undefined,provider);assert.equal(answer.degraded,false);assert.equal(rounds,2);const actions=await models.AgentAction.find({sessionId:session.id});assert.equal(actions.length,env.AI_MAX_TOOL_CALLS);assert.ok(actions.every(a=>a.executionStatus==='succeeded'));
+ const answer=await service.sendAgentMessage(session.id,'请查询独立样本的客户信息并说明尚未确认的事项',actorA,undefined,provider);assert.equal(answer.degraded,true);assert.equal(rounds,2);const actions=await models.AgentAction.find({sessionId:session.id});assert.equal(actions.length,env.AI_MAX_TOOL_CALLS);assert.ok(actions.every(a=>a.executionStatus==='succeeded'));
  const run=await models.AgentRun.findOne({sessionId:session.id});assert.equal(run!.toolCallCount,env.AI_MAX_TOOL_CALLS);
+ assert.equal(run!.errorCode,'BUSINESS_CHECKER_UNAVAILABLE');
 });
 
 
@@ -1550,7 +1621,7 @@ test('pending review exposes only the currently due outreach step', async () => 
     { projectId: projectA, customerId: customer._id, recipientEmail: customer.email, subject: 'Step 2', content: '<p>two</p>', contentText: 'two', status: 'draft', channel: 'mock', outreachStep: 2 },
     { projectId: projectA, customerId: customer._id, recipientEmail: customer.email, subject: 'Step 3', content: '<p>three</p>', contentText: 'three', status: 'draft', channel: 'mock', outreachStep: 3 },
   ]);
-  const query = { customerId: customer.id, status: 'draft' as const, review: 'todo' as const, page: 1, limit: 10 };
+  const query = { customerId: customer.id, status: 'draft' as const, review: 'todo' as const, page: 1, limit: 10, sortOrder: 'desc' as const };
   const first = await letterService.listLetters(query, actorA);
   assert.deepEqual(first.items.map((item) => item.outreachStep), [1]);
 
@@ -1565,4 +1636,300 @@ test('pending review exposes only the currently due outreach step', async () => 
   await Customer.updateOne({ _id: customer._id }, { $set: { outreachStep: 2, nextFollowUpAt: new Date(Date.now() - 60_000) } });
   const third = await letterService.listLetters(query, actorA);
   assert.deepEqual(third.items.map((item) => item.outreachStep), [3]);
+});
+
+test('an empty-knowledge streamed tool exchange keeps its reasoning mode through the tool result', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const { AgentProviderError } = await import('../src/services/agent/provider');
+  const models = await import('../src/models');
+  const project = await models.Project.create({ name: 'Isolated reasoning mode', slug: 'reasoning-mode', code: 'MODE', companyName: 'Fictional only', mailProfileKey: 'default' });
+  await models.User.updateOne({ _id: userA }, { $addToSet: { projectIds: project._id } });
+  const actor = { ...actorA, projectId: project.id };
+  const customer = await models.Customer.create({ projectId: project._id, ownerId: userA, name: 'Fictional mode buyer', email: 'reasoning-mode@example.test', source: 'manual' });
+  const session = await service.createAgentSession({ context: { type: 'customer', resourceId: customer.id } }, actor);
+  const provider = new MockAgentProvider(), original = provider.createTurn.bind(provider);
+  const modes: unknown[] = [];
+  provider.createTurn = async request => {
+    if (request.outputFormat) return original(request);
+    modes.push(request.reasoningEffort);
+    if (modes.length === 1) return { text: '', output: [{ type: 'function_call', call_id: 'mode-query', name: 'search_customers', arguments: JSON.stringify({ query: 'Fictional mode buyer' }) }], toolCalls: [{ callId: 'mode-query', name: 'search_customers', arguments: JSON.stringify({ query: 'Fictional mode buyer' }) }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+    // Providers cannot recover reasoning which a non-thinking preceding turn
+    // never generated. Emulate the official protocol failure, not a happy stub.
+    if (request.reasoningEffort !== modes[0]) throw new AgentProviderError('OPENAI_HTTP_400');
+    assert(request.input.some(item => item.type === 'function_call_output' && item.call_id === 'mode-query'));
+    return { text: '查询已完成，采购规格尚未确认。', output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+  };
+  const result = await service.sendAgentMessage(session.id, '只读查询当前客户的公司名称和采购信息。', actor, 'mode-stability', provider, { signal: new AbortController().signal, stage: () => {}, preview: () => {} });
+  assert.equal(result.degraded, true);
+  assert.equal((await models.AgentRun.findOne({sessionId:session.id}))?.errorCode, 'BUSINESS_CHECKER_UNAVAILABLE');
+  assert.deepEqual(modes, ['none', 'none']);
+  assert.equal(await models.AgentAction.countDocuments({ sessionId: session.id, executionStatus: 'succeeded' }), 1);
+  assert.equal(await models.DevelopmentLetter.countDocuments({ customerId: customer._id }), 0);
+});
+
+for (const change of ['owner', 'company'] as const) test(`record answers recheck ${change} changes after the model waits`, async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const models = await import('../src/models');
+  const customer = await models.Customer.create({ projectId: projectA, ownerId: userA, name: 'Fictional answer race', company: 'Fictional Original Company', email: `answer-race-${change}@example.test`, source: 'manual' });
+  const session = await service.createAgentSession({ context: { type: 'customer', resourceId: customer.id } }, actorA);
+  const provider = new MockAgentProvider(); let round = 0;
+  provider.createTurn = async () => {
+    if (++round === 1) return { text: '', output: [], toolCalls: [{ callId: 'race-read', name: 'get_current_customer', arguments: JSON.stringify({ customerId: customer.id }) }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+    await models.Customer.updateOne({ _id: customer._id }, { $set: change === 'owner' ? { ownerId: userB } : { company: 'Fictional Changed Company' } });
+    return { text: '公司为 Fictional Original Company。', output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+  };
+  const result = await service.sendAgentMessage(session.id, '只读查询当前客户的公司名称。', actorA, `answer-race-${change}`, provider);
+  assert.equal(result.degraded, true); assert.doesNotMatch(result.assistantMessage.content, /Fictional Original Company/);
+  assert.equal(await models.DevelopmentLetter.countDocuments({ customerId: customer._id }), 0);
+});
+
+test('quotation reads carry only the authorized customer identity and still deny foreign owners', async () => {
+  const models = await import('../src/models');
+  const customer = await models.Customer.create({ projectId: projectA, ownerId: userA, name: 'Fictional context buyer', company: 'Fictional Context Company', email: 'context-only@example.test', notes: 'PRIVATE_CONTEXT_NOTE', source: 'manual' });
+  await models.Quotation.create({ projectId: projectA, customerId: customer._id, quotationNo: 'CONTEXT-ONLY', title: 'Isolated quotation', currency: 'EUR', status: 'draft', items: [{ productName: 'Fictional item', quantity: 37, unitPrice: 4.61 }] });
+  const result = await tools.executeAgentTool('get_customer_quotations', { actor: actorA }, { customerId: customer.id, limit: 2 }) as { customer: { id: string; name: string; company: string }; items: { quotationNo: string; currency: string }[] };
+  assert.deepEqual(result.customer, { id: customer.id, name: customer.name, company: customer.company });
+  assert.equal(result.items[0]!.quotationNo, 'CONTEXT-ONLY'); assert.equal(result.items[0]!.currency, 'EUR');
+  assert.doesNotMatch(JSON.stringify(result.customer), /PRIVATE_CONTEXT_NOTE|context-only@example/);
+  await assert.rejects(() => tools.executeAgentTool('get_customer_quotations', { actor: actorB }, { customerId: customer.id, limit: 2 }));
+});
+
+test('quotation answer identity is invalidated when its customer company changes while the model waits', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const models = await import('../src/models');
+  const customer = await models.Customer.create({ projectId: projectA, ownerId: userA, name: 'Fictional quotation race', company: 'Fictional Before Rename', source: 'manual' });
+  const session = await service.createAgentSession({ context: { type: 'customer', resourceId: customer.id } }, actorA);
+  const provider = new MockAgentProvider(); let round = 0;
+  provider.createTurn = async () => {
+    if (++round === 1) return { text: '', output: [], toolCalls: [{ callId: 'quotation-context-race', name: 'get_customer_quotations', arguments: JSON.stringify({ customerId: customer.id, limit: 2 }) }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+    await models.Customer.updateOne({ _id: customer._id }, { $set: { company: 'Fictional After Rename' } });
+    return { text: '公司为 Fictional Before Rename，目前没有可见报价。', output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+  };
+  const answer = await service.sendAgentMessage(session.id, '只读查询当前客户的公司与最近两条报价。', actorA, 'quotation-context-race', provider);
+  assert.equal(answer.degraded, true); assert.doesNotMatch(answer.assistantMessage.content, /Fictional Before Rename/);
+});
+
+for (const mode of ['timeout', 'partial'] as const) test(`incomplete internal answers persist failed runs and stay degraded on idempotent replay: ${mode}`, async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const models = await import('../src/models');
+  const customer = await models.Customer.create({ projectId: projectA, ownerId: userA, name: 'Fictional diagnostics', company: 'Fictional Safe Diagnostic', source: 'manual' });
+  const session = await service.createAgentSession({ context: { type: 'customer', resourceId: customer.id } }, actorA);
+  const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let calls = 0;
+  provider.createTurn = async request => {
+    calls++;
+    if (request.outputFormat?.type === 'json_schema' && request.outputFormat.name === 'business_answer_entailment') {
+      if (mode === 'timeout') throw Object.assign(Error('SYNTHETIC_PRIVATE_EXCEPTION_BODY'), { code: 'OPENAI_TIMEOUT' });
+      const payload = JSON.parse((request.input[0]!.content as { text: string }[])[0]!.text) as { segments: { id: string; text: string }[] };
+      return { text: JSON.stringify({ checks: payload.segments.map(part => ({ id: part.id, status: part.text.includes('guarantee') ? 'unsupported' : 'supported', sourceIds: part.text.includes('guarantee') ? [] : ['crm-record:1'], reason: 'Synthetic scope check' })) }), output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+    }
+    if (calls === 1) return { text: '', output: [], toolCalls: [{ callId: 'diagnostic-read', name: 'get_current_customer', arguments: JSON.stringify({ customerId: customer.id }) }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+    return { text: JSON.stringify({ blocks: [{ kind: 'facts', entries: [{ label: '公司', sourceId: 'crm-record:1', path: '/record/company' }] }, ...(mode === 'partial' ? [{ kind: 'text', text: 'We guarantee delivery tomorrow.' }] : [])] }), output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+  };
+  const prompt = '只核对当前客户公司，不发信不改记录。';
+  const result = await service.sendAgentMessage(session.id, prompt, actorA, 'diagnostics-' + mode, provider);
+  assert.equal(result.degraded, true); assert.equal(result.assistantMessage.status, 'failed');
+  const run = await models.AgentRun.findOne({ sessionId: session.id }).lean();
+  assert.equal(run?.status, 'failed'); assert.equal(run?.errorCode, mode === 'timeout' ? 'BUSINESS_CHECK_TIMEOUT' : 'BUSINESS_ANSWER_PARTIAL');
+  assert.doesNotMatch(JSON.stringify({ result, run }), /SYNTHETIC_PRIVATE_EXCEPTION_BODY/);
+  const beforeReplay = calls;
+  const replay = await service.sendAgentMessage(session.id, prompt, actorA, 'diagnostics-' + mode, provider);
+  assert.equal(replay.idempotent, true); assert.equal(replay.degraded, true); assert.equal(calls, beforeReplay);
+  assert.equal(await models.DevelopmentLetter.countDocuments({ customerId: customer._id }), 0);
+});
+
+test('a customer follow-up refreshes authorized local reads and never treats the previous answer as current evidence', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const models = await import('../src/models');
+  const customer = await models.Customer.create({ projectId: projectA, ownerId: userA, name: 'Fictional refresh buyer', company: 'Fictional Refresh Company', source: 'manual' });
+  const quote = await models.Quotation.create({ projectId: projectA, customerId: customer._id, quotationNo: 'ISOLATED-REFRESH', title: 'Synthetic quote', currency: 'EUR', status: 'draft', items: [{ productName: 'Synthetic item', quantity: 79, unitPrice: 4.61 }] });
+  const session = await service.createAgentSession({ context: { type: 'customer', resourceId: customer.id } }, actorA);
+  const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let generations = 0, refreshed = false;
+  provider.createTurn = async request => {
+    if (request.outputFormat?.type === 'json_schema' && request.outputFormat.name === 'business_answer_entailment') {
+      const payload = JSON.parse((request.input[0]!.content as { text: string }[])[0]!.text) as { segments: { id: string }[]; evidence: { sourceId: string }[] };
+      return { text: JSON.stringify({ checks: payload.segments.map(part => ({ id: part.id, status: 'supported', sourceIds: payload.evidence.filter(row => /^crm-(record|context):/.test(row.sourceId)).map(row => row.sourceId), reason: 'Synthetic current values' })) }), output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+    }
+    generations++;
+    if (generations === 1) return { text: '', output: [], toolCalls: [{ callId: 'refresh-quote-read', name: 'get_customer_quotations', arguments: JSON.stringify({ customerId: customer.id, limit: 2 }) }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+    const current = request.input.find(item => item.role === 'user' && typeof item.content === 'string' && item.content.startsWith('SERVER_REFRESHED_READ_DATA'));
+    if (generations === 3) { assert(current); assert.match(String(current.content), /7\.23/); assert.doesNotMatch(String(current.content), /4\.61/); refreshed = true; }
+    return { text: JSON.stringify({ blocks: [{ kind: 'facts', entries: [{ label: '单价', sourceId: 'crm-record:1:1', path: '/record/items/0/unitPrice' }] }] }), output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+  };
+  const first = await service.sendAgentMessage(session.id, '核对当前客户最近报价单价。', actorA, 'refresh-first', provider);
+  assert.equal(first.degraded, false); assert.match(first.assistantMessage.content, /4\.61/);
+  await models.Quotation.updateOne({ _id: quote._id }, { $set: { 'items.0.unitPrice': 7.23 }, $inc: { version: 1 } });
+  const second = await service.sendAgentMessage(session.id, '这个价格现在是多少？只查资料。', actorA, 'refresh-followup', provider);
+  assert.equal(second.degraded, false); assert.equal(refreshed, true); assert.equal(generations, 3);
+  assert.match(second.assistantMessage.content, /7\.23/); assert.doesNotMatch(second.assistantMessage.content, /4\.61/);
+  const run = await models.AgentRun.findOne({ sessionId: session.id }).sort({ createdAt: -1, _id: -1 });
+  assert.equal(run?.toolCallCount, 1);
+  assert.equal(await models.AgentAction.countDocuments({ runId: run!._id, executionStatus: 'succeeded' }), 1);
+  assert.equal(await models.DevelopmentLetter.countDocuments({ customerId: customer._id }), 0);
+});
+
+test('conversation refresh excludes another customer, external research, parsing and unregistered tools', () => {
+  assert.equal(tools.canRefreshAgentCustomerRead('get_customer_quotations', { customerId: 'same' }, 'same'), true);
+  for (const name of ['get_customer_quotations', 'research_customer', 'read_customer_attachment', 'search_customers', 'unknown']) {
+    assert.equal(tools.canRefreshAgentCustomerRead(name, { customerId: 'different' }, 'same'), false);
+  }
+  assert.equal(tools.canRefreshAgentCustomerRead('research_customer', { customerId: 'same' }, 'same'), false);
+  assert.equal(tools.canRefreshAgentCustomerRead('read_customer_attachment', { customerId: 'same' }, 'same'), false);
+});
+
+test('the real-provider plan path sends referenced records once and renders facts before checking', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const models = await import('../src/models');
+  const customer = await models.Customer.create({ projectId: projectA, ownerId: userA, name: 'Fictional Contact', company: 'Fictional Plan Company', source: 'manual' });
+  const session = await service.createAgentSession({ context: { type: 'customer', resourceId: customer.id } }, actorA);
+  const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let generations = 0, audits = 0;
+  provider.createTurn = async request => {
+    if (request.outputFormat?.type === 'json_schema' && request.outputFormat.name === 'business_answer_entailment') {
+      audits++;
+      const payload = JSON.parse((request.input[0]!.content as { text: string }[])[0]!.text) as { segments: { id: string; text: string }[] };
+      assert(payload.segments.some(part => part.text.includes('Fictional Plan Company')));
+      assert(payload.segments.every(part => !part.text.includes('"blocks":')));
+      return { text: JSON.stringify({ checks: payload.segments.map(part => ({ id: part.id, status: 'supported', sourceIds: ['crm-record:1'], reason: 'Synthetic grounded field' })) }), output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+    }
+    if (++generations === 1) { assert.equal(request.outputFormat, undefined); return { text: '', output: [], toolCalls: [{ callId: 'plan-read', name: 'get_current_customer', arguments: JSON.stringify({ customerId: customer.id }) }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } }; }
+    assert.equal(request.outputFormat?.type, 'json_schema');
+    const last = request.input.find(item => item.type === 'function_call_output' && item.call_id === 'plan-read');
+    const output = JSON.parse(String(last!.output));
+    assert.equal(output.data, undefined); assert(output.answerEvidence.some((part: { sourceId: string }) => part.sourceId === 'crm-record:1'));
+    return { text: JSON.stringify({ blocks: [{ kind: 'facts', entries: [{ label: '公司', sourceId: 'crm-record:1', path: '/record/company' }] }] }), output: [], toolCalls: [], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } };
+  };
+  const answer = await service.sendAgentMessage(session.id, '只查这位客户的公司名称。', actorA, 'referenced-plan', provider);
+  assert.equal(answer.degraded, false); assert.equal(generations, 2); assert.equal(audits, 1);
+  assert.match(answer.assistantMessage.content, /Fictional Plan Company/); assert.match(answer.assistantMessage.content, /已核对 CRM 资料/);
+  assert.equal(await models.DevelopmentLetter.countDocuments({ customerId: customer._id }), 0);
+});
+
+async function usageFixture() {
+  const models = await import('../src/models');
+  const suffix = new Types.ObjectId().toHexString();
+  const project = await models.Project.create({ name: 'Synthetic usage fixture', slug: 'usage-' + suffix, code: 'USE' + suffix.slice(-8), companyName: 'Fictional usage only', mailProfileKey: 'fixture' });
+  await models.User.updateOne({ _id: userA }, { $addToSet: { projectIds: project._id } });
+  const actor = { ...actorA, projectId: project.id };
+  const customer = await models.Customer.create({ projectId: project._id, ownerId: userA, name: 'Fictional Usage Buyer', company: 'Fictional Usage Company', source: 'manual' });
+  return { models, project, actor, customer, day: new Date().toISOString().slice(0, 10) };
+}
+
+test('unrenderable business answers retain a specific safe error, make no business writes and replay without another model call', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const f = await usageFixture();
+  const session = await service.createAgentSession({ context: { type: 'customer', resourceId: f.customer.id } }, f.actor);
+  const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let generations = 0;
+  provider.createTurn = async () => {
+    generations++;
+    if (generations === 1) return { text: '', output: [], toolCalls: [{ callId: 'invalid-answer-read', name: 'get_current_customer', arguments: JSON.stringify({ customerId: f.customer.id }) }], usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } };
+    return { text: JSON.stringify({ blocks: [{ kind: 'facts', entries: [{ label: '客户', sourceId: 'crm-record:1', path: '/record' }] }] }), output: [], toolCalls: [], usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } };
+  };
+  const content = '只查资料，不创建或发送任何内容。';
+  const result = await service.sendAgentMessage(session.id, content, f.actor, 'invalid-answer-once', provider);
+  assert.equal(result.degraded, true); assert.equal(generations, 3);
+  assert.match(result.assistantMessage.content, /资料已经查询/);
+  const run = await f.models.AgentRun.findOne({ sessionId: session.id });
+  assert.equal(run?.errorCode, 'BUSINESS_ANSWER_PLAN_INVALID'); assert.equal(run?.status, 'failed');
+  const replay = await service.sendAgentMessage(session.id, content, f.actor, 'invalid-answer-once', provider);
+  assert.equal(replay.idempotent, true); assert.equal(replay.degraded, true); assert.equal(generations, 3);
+  assert.equal(await f.models.Quotation.countDocuments({ customerId: f.customer._id }), 0);
+  assert.equal(await f.models.DevelopmentLetter.countDocuments({ customerId: f.customer._id }), 0);
+  assert.equal(await f.models.AgentAction.countDocuments({ sessionId: session.id, riskLevel: { $ne: 'read' } }), 0);
+});
+
+test('an unregistered model tool is rejected without execution and bounded feedback permits a grounded answer', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const f = await usageFixture(), session = await service.createAgentSession({ context: { type: 'customer', resourceId: f.customer.id } }, f.actor);
+  const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let generations = 0;
+  provider.createTurn = async request => {
+    if (request.outputFormat?.type === 'json_schema' && request.outputFormat.name === 'business_answer_entailment') {
+      const payload = JSON.parse((request.input[0]!.content as { text: string }[])[0]!.text) as { segments: { id: string }[] };
+      return { text: JSON.stringify({ checks: payload.segments.map(part => ({ id: part.id, status: 'supported', sourceIds: ['crm-record:1'], reason: 'Synthetic exact source' })) }), output: [], toolCalls: [], usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } };
+    }
+    generations++;
+    if (generations === 1) return { text: '', output: [], toolCalls: [{ callId: 'unsupported-tool', name: 'invented_business_tool', arguments: '{"unexpected":"must never execute"}' }], usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } };
+    assert(request.input.some(item => item.type === 'function_call_output' && String(item.output).includes('AGENT_TOOL_NOT_REGISTERED')));
+    if (generations === 2) return { text: '', output: [], toolCalls: [{ callId: 'authorized-read', name: 'get_current_customer', arguments: JSON.stringify({ customerId: f.customer.id }) }], usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } };
+    return { text: JSON.stringify({ blocks: [{ kind: 'facts', entries: [{ label: '公司', sourceId: 'crm-record:1', path: '/record/company' }] }] }), output: [], toolCalls: [], usage: { inputTokens: 3, outputTokens: 2, totalTokens: 5 } };
+  };
+  const result = await service.sendAgentMessage(session.id, '只核对客户公司，不办理任何业务。', f.actor, 'unsupported-tool-once', provider);
+  assert.equal(result.degraded, false); assert.equal(generations, 3); assert.match(result.assistantMessage.content, /Fictional Usage Company/);
+  const rejected = await f.models.AgentAction.findOne({ sessionId: session.id, toolName: 'unregistered_tool' });
+  assert.equal(rejected?.executionStatus, 'failed'); assert.equal(rejected?.resultSummary, '未注册工具未执行'); assert.deepEqual(rejected?.arguments, {});
+  assert.equal((await f.models.AgentRun.findOne({ sessionId: session.id }))?.toolCallCount, 2);
+  assert.equal(await f.models.Quotation.countDocuments({ customerId: f.customer._id }), 0); assert.equal(await f.models.DevelopmentLetter.countDocuments({ customerId: f.customer._id }), 0);
+});
+
+test('repeated unregistered tools consume the existing budget and cannot loop into an unapproved operation', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider'), { default: env } = await import('../src/config/env');
+  const f = await usageFixture(), session = await service.createAgentSession({ context: { type: 'customer', resourceId: f.customer.id } }, f.actor);
+  const provider = new MockAgentProvider(); let calls = 0;
+  provider.createTurn = async () => { calls++; return { text: '', output: [], toolCalls: [{ callId: 'invalid-' + calls, name: 'unregistered_mutation', arguments: '{}' }], usage: { inputTokens: 1, outputTokens: 1, totalTokens: 2 } }; };
+  const result = await service.sendAgentMessage(session.id, '只查资料。', f.actor, 'invalid-tool-budget', provider);
+  assert.equal(result.degraded, true); assert.equal(calls, env.AI_MAX_TOOL_CALLS + 1);
+  assert.equal(await f.models.AgentAction.countDocuments({ sessionId: session.id }), env.AI_MAX_TOOL_CALLS);
+  assert.equal((await f.models.AgentRun.findOne({ sessionId: session.id }))?.errorCode, 'AGENT_TOOL_LIMIT');
+  assert.equal(await f.models.Quotation.countDocuments({ customerId: f.customer._id }), 0); assert.equal(await f.models.DevelopmentLetter.countDocuments({ customerId: f.customer._id }), 0);
+});
+
+for (const outcome of ['success', 'quota_on_repair', 'provider_timeout'] as const) test(`known generation/check usage is retained and charged exactly once: ${outcome}`, async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const { AgentProviderError } = await import('../src/services/agent/provider');
+  const f = await usageFixture();
+  if (outcome === 'quota_on_repair') await f.models.AgentQuotaBucket.create({ projectId: f.project._id, userId: userA, day: f.day, requestCount: 98 });
+  const session = await service.createAgentSession({ context: { type: 'customer', resourceId: f.customer.id } }, f.actor);
+  const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let generations = 0, checks = 0;
+  provider.createTurn = async request => {
+    if (request.outputFormat?.type === 'json_schema' && request.outputFormat.name === 'business_answer_entailment') {
+      checks++;
+      const payload = JSON.parse((request.input[0]!.content as { text: string }[])[0]!.text) as { segments: { id: string; text: string }[] };
+      return { text: JSON.stringify({ checks: payload.segments.map(part => ({ id: part.id, status: part.text.includes('guarantee') ? 'unsupported' : 'supported', sourceIds: part.text.includes('guarantee') ? [] : ['crm-record:1'], reason: 'Synthetic accounting scenario' })) }), output: [], toolCalls: [], usage: { inputTokens: 17, outputTokens: 3, totalTokens: 20 } };
+    }
+    if (++generations === 1) return { text: '', output: [], toolCalls: [{ callId: 'usage-read', name: 'get_current_customer', arguments: JSON.stringify({ customerId: f.customer.id }) }], usage: { inputTokens: 11, outputTokens: 7, totalTokens: 18 } };
+    if (outcome === 'provider_timeout') throw new AgentProviderError('OPENAI_TIMEOUT');
+    return { text: JSON.stringify({ blocks: [{ kind: 'facts', entries: [{ label: '公司', sourceId: 'crm-record:1', path: '/record/company' }] }, ...(outcome === 'quota_on_repair' ? [{ kind: 'text', text: 'We guarantee delivery tomorrow.' }] : [])] }), output: [], toolCalls: [], usage: { inputTokens: 13, outputTokens: 5, totalTokens: 18 } };
+  };
+  const result = await service.sendAgentMessage(session.id, '只核对公司，不发信也不修改客户。', f.actor, 'usage-' + outcome, provider);
+  const run = await f.models.AgentRun.findOne({ sessionId: session.id }).lean();
+  const bucket = await f.models.AgentQuotaBucket.findOne({ projectId: f.project._id, userId: userA, day: f.day }).lean();
+  const expected = outcome === 'provider_timeout' ? { input: 11, output: 7, total: 18, checks: 0, requests: 1 } : { input: 41, output: 15, total: 56, checks: 1, requests: outcome === 'quota_on_repair' ? 100 : 2 };
+  assert.equal(result.degraded, outcome !== 'success'); assert.equal(run?.status, outcome === 'success' ? 'completed' : 'failed');
+  assert.equal(run?.toolCallCount, 1); assert.equal(run?.inputTokens, expected.input); assert.equal(run?.outputTokens, expected.output); assert.equal(run?.totalTokens, expected.total);
+  assert.equal(bucket?.totalTokens, expected.total); assert.equal(bucket?.reservedTokens, 0); assert.equal(bucket?.requestCount, expected.requests);
+  assert.equal(generations, 2); assert.equal(checks, expected.checks);
+  if (outcome === 'quota_on_repair') assert.equal(run?.errorCode, 'RATE_LIMITED');
+  if (outcome === 'provider_timeout') assert.equal(run?.errorCode, 'OPENAI_TIMEOUT');
+  const usage = await service.getAgentUsage(f.actor); assert.equal(usage.totalTokens, expected.total); assert.equal(usage.toolCalls, 1);
+  assert.doesNotMatch(JSON.stringify({ result, run }), /SYNTHETIC_PRIVATE_UPSTREAM_BODY/);
+  assert.equal(await f.models.DevelopmentLetter.countDocuments({ customerId: f.customer._id }), 0);
+  assert.equal((await f.models.Customer.findById(f.customer._id))?.company, 'Fictional Usage Company');
+});
+
+test('a late quota persistence failure does not charge twice or create contradictory idempotent replies', async () => {
+  const { MockAgentProvider } = await import('../src/services/agent/mock-provider');
+  const f = await usageFixture();
+  const session = await service.createAgentSession({ context: { type: 'global' } }, f.actor);
+  const provider = new MockAgentProvider(); Object.defineProperty(provider, 'name', { value: 'openai' }); let calls = 0, settlements = 0;
+  provider.createTurn = async () => { calls++; return { text: '你好。', output: [], toolCalls: [], usage: { inputTokens: 11, outputTokens: 7, totalTokens: 18 } }; };
+  const descriptor = Object.getOwnPropertyDescriptor(f.models.AgentQuotaBucket, 'updateOne')!;
+  const original = f.models.AgentQuotaBucket.updateOne;
+  Object.defineProperty(f.models.AgentQuotaBucket, 'updateOne', { configurable: true, writable: true, value: async (...args: unknown[]) => {
+    const [filter, change] = args as [{ projectId?: unknown }, { $inc?: { reservedTokens?: number } }];
+    const result = await Reflect.apply(original, f.models.AgentQuotaBucket, args);
+    if (String(filter.projectId) === f.project.id && (change.$inc?.reservedTokens ?? 0) < 0) { settlements++; throw Error('SYNTHETIC_PRIVATE_ACCOUNTING_FAILURE'); }
+    return result;
+  } });
+  try {
+    const result = await service.sendAgentMessage(session.id, '你好', f.actor, 'late-settlement', provider);
+    assert.equal(result.degraded, true); assert.equal(result.assistantMessage.status, 'failed');
+    assert.equal(settlements, 1); assert.equal(calls, 1);
+    const bucket = await f.models.AgentQuotaBucket.findOne({ projectId: f.project._id, userId: userA, day: f.day });
+    assert.equal(bucket?.reservedTokens, 0); assert.equal(bucket?.totalTokens, 18);
+    assert.equal(await f.models.AgentMessage.countDocuments({ sessionId: session.id }), 2);
+    const replay = await service.sendAgentMessage(session.id, '你好', f.actor, 'late-settlement', provider);
+    assert.equal(replay.degraded, true); assert.equal(replay.idempotent, true); assert.equal(replay.assistantMessage.id, result.assistantMessage.id); assert.equal(calls, 1);
+    assert.doesNotMatch(JSON.stringify(result), /SYNTHETIC_PRIVATE_ACCOUNTING_FAILURE/);
+  } finally {
+    if (descriptor) Object.defineProperty(f.models.AgentQuotaBucket, 'updateOne', descriptor);
+    else Reflect.deleteProperty(f.models.AgentQuotaBucket, 'updateOne');
+  }
 });

@@ -1,11 +1,11 @@
 import * as React from 'react';
+import { useWorkspacePage } from '@/components/workspace/workspace-context';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowDownLeft,
   ArrowUpRight,
   BellRing,
   Clock,
-  Inbox,
   Languages,
   Loader2,
   Mail,
@@ -20,19 +20,23 @@ import {
 } from 'lucide-react';
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { MailCopilotPane } from '@/components/workbench/mail-copilot-pane';
+import { InboundSpecifications } from '@/components/workbench/inbound-specifications';
 import { toast } from 'sonner';
 import { apiGet, apiPost, toErrorMessage } from '@/lib/api';
 import { downloadFile } from '@/lib/download';
 import { formatDateTime } from '@/lib/format';
+import { draftTextToHtml } from '@/lib/outreach-composer';
 import { cn } from '@/lib/utils';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { PageHeader } from '@/components/common/page-header';
+import { MailFolders } from '@/components/workbench/mail-folders';
 import { EmptyState, ErrorState } from '@/components/common/empty-state';
 import { SendLetterDialog } from '@/components/letters/send-letter-dialog';
-import { useAuthStore, selectIsAdmin } from '@/store/auth.store';
+import { useAuthStore, selectIsAdmin, selectIsReadOnly } from '@/store/auth.store';
+import { useI18n } from '@/i18n';
 import { LETTER_STATUS_LABEL } from '@/constants';
 import type { Customer, DevelopmentLetter, LetterStatus, Paginated } from '@/types';
 import { usePageTitle } from '@/hooks/use-ui';
@@ -50,15 +54,21 @@ interface MailItem {
   id: string; direction: 'inbound' | 'outbound'; customerId?: string;
   mailboxUserId?: string; mailboxAddress?: string;
   customerName?: string; prospectId?: string; prospectName?: string;
-  subject: string; from: string; fromName?: string; to: string[]; cc: string[];
+  subject: string; from: string; fromName?: string; to: string[]; cc: string[]; bcc?: string[];
   html: string; text: string; sentAt: string; read: boolean;
   status?: LetterStatus; scheduledAt?: string; nextAttemptAt?: string; error?: string; needsReview?: boolean;
+  partialDelivery?: { accepted: number; rejected: number };
   messageId?: string; inReplyTo?: string; channel?: string; attempts?: number;
   history?: { at: string; status: LetterStatus; error?: string }[];
   tracking?: MailTrackingSummary;
   attachments: { id: string; name: string; size: number; blocked?: string }[];
 }
 interface Detail { mail: MailItem; thread: MailItem[]; customer: Customer | null }
+
+function groupReplyRecipients(mail: MailItem, personalAddress?: string): string[] {
+  const excluded = new Set([mail.from, mail.mailboxAddress, personalAddress].filter(Boolean).map(address => address!.toLowerCase()));
+  return [...new Set([...mail.to, ...mail.cc].map(address => address.toLowerCase()))].filter(address => !excluded.has(address));
+}
 interface MailCustomerPlanItem {
   key: string; name: string; company?: string; email: string; website?: string;
   mailCount: number; lastAt: string; firstSubject: string;
@@ -142,11 +152,13 @@ function StatusChip({ status, needsReview }: { status?: LetterStatus; needsRevie
 }
 
 export function MailPage(): React.JSX.Element {
-  usePageTitle('邮件中心');
   const admin = useAuthStore(selectIsAdmin);
+  const readOnly = useAuthStore(selectIsReadOnly);
+  const { t } = useI18n();
   const currentUserId = useAuthStore((state) => state.user?.id);
   const setAgentOpen = useUiStore((state) => state.setAgentOpen);
   const [params, setParams] = useSearchParams();
+  const workspace = useWorkspacePage();
   const requestedFolder = params.get('folder');
   const folder: Folder = requestedFolder === 'inbox' || requestedFolder === 'sent' || requestedFolder === 'tasks' || requestedFolder === 'followup' || (admin && requestedFolder === 'unknown')
     ? requestedFolder
@@ -155,6 +167,7 @@ export function MailPage(): React.JSX.Element {
   const [items, setItems] = React.useState<MailItem[]>([]);
   const [total, setTotal] = React.useState(0);
   const [detail, setDetail] = React.useState<Detail | null>(null);
+  usePageTitle(detail?.mail.subject || '邮件中心');
   const [detailError, setDetailError] = React.useState('');
   const [detailLoading, setDetailLoading] = React.useState(false);
   const [status, setStatus] = React.useState<SyncStatus | null>(null);
@@ -162,9 +175,13 @@ export function MailPage(): React.JSX.Element {
   const [busy, setBusy] = React.useState(false);
   const [error, setError] = React.useState('');
   const [reply, setReply] = React.useState(false);
+  const [replyAll, setReplyAll] = React.useState(false);
+  const replyCopies = detail?.mail.direction === 'inbound' ? groupReplyRecipients(detail.mail, status?.mailboxAddress) : [];
+  const openReply = (all = false) => { setReplyAll(all); setReply(true); };
   const [resend, setResend] = React.useState<DevelopmentLetter | null>(null);
   const [resolve, setResolve] = React.useState<'sent' | 'not_sent' | null>(null);
   const [cancelConfirmOpen, setCancelConfirmOpen] = React.useState(false);
+  const [claim, setClaim] = React.useState<{ id: string; sender: string } | null>(null);
   const [compose, setCompose] = React.useState(false);
   const [search, setSearch] = React.useState('');
   const [followups, setFollowups] = React.useState<OutreachFollowUpList | null>(null);
@@ -184,6 +201,9 @@ export function MailPage(): React.JSX.Element {
   const [translatingId, setTranslatingId] = React.useState<string | null>(null);
   const selectedId = params.get('id');
   const direction = params.get('direction') === 'outbound' ? 'outbound' : 'inbound';
+  const ownsMailbox = Boolean(currentUserId && detail?.mail.mailboxUserId === currentUserId);
+  const unlinkedInbound = detail?.mail.direction === 'inbound' && !detail.customer;
+  const canLink = unlinkedInbound && !readOnly && (admin || ownsMailbox);
   const detailRequest = React.useRef(0);
   const listRequest = React.useRef(0);
 
@@ -205,7 +225,8 @@ export function MailPage(): React.JSX.Element {
     } catch (e) { if (!silent) setError(toErrorMessage(e)); }
     finally { if (!silent) setLoading(false); }
   }, [folder, page]);
-  React.useEffect(() => { void refresh(); const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(true); }, 15000); return () => clearInterval(timer); }, [refresh]);
+  const pageVisible = !workspace || workspace.visible;
+  React.useEffect(() => { if(!pageVisible)return;void refresh(); const timer = setInterval(() => { if (document.visibilityState === 'visible') void refresh(true); }, 15000); return () => clearInterval(timer); }, [refresh,pageVisible]);
 
   const loadDetail = React.useCallback(async () => {
     const version = ++detailRequest.current;
@@ -218,7 +239,7 @@ export function MailPage(): React.JSX.Element {
   }, [selectedId, direction]);
   React.useEffect(() => { setDetail(null); void loadDetail(); }, [loadDetail]);
   React.useEffect(() => {
-    if (!compose && !(admin && detail && !detail.customer)) return;
+    if (!compose && !canLink) return;
     let cancelled = false;
     const timer = setTimeout(() => {
       void apiGet<Paginated<Customer>>('/customers', { params: { search, limit: 20 } })
@@ -226,7 +247,7 @@ export function MailPage(): React.JSX.Element {
         .catch(e => { if (!cancelled) setError(toErrorMessage(e)); });
     }, 250);
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [search, compose, admin, detail]);
+  }, [search, compose, canLink]);
 
   async function action(fn: () => Promise<unknown>, successMessage?: string) {
     setBusy(true);
@@ -239,7 +260,9 @@ export function MailPage(): React.JSX.Element {
     finally { setBusy(false); }
   }
   function open(item: MailItem) {
-    setParams({ folder, id: item.id, direction: item.direction });
+    if (workspace && selectedId !== item.id) {
+      workspace.open('/mail?' + new URLSearchParams({ folder, id: item.id, direction: item.direction }));
+    } else setParams({ folder, id: item.id, direction: item.direction });
     if (item.direction === 'inbound' && !item.read) void apiPost(`/mail/${item.id}/read`, { read: true }).then(() => {
       setDetail(current => current?.mail.id === item.id ? { ...current, mail: { ...current.mail, read: true } } : current);
       void refresh();
@@ -358,30 +381,7 @@ export function MailPage(): React.JSX.Element {
       </>} />
 
     <div className="flex flex-wrap items-center justify-between gap-2" aria-label="邮件文件夹">
-      <nav className="flex min-w-0 flex-wrap items-center gap-1.5" aria-label="邮件文件夹">
-        {(Object.keys(folderLabels) as Folder[]).filter(f => admin || f !== 'unknown').map(f => {
-          const active = folder === f;
-          return (
-            <button
-              key={f}
-              type="button"
-              aria-pressed={active}
-              onClick={() => { setPage(1); setParams({ folder: f }); }}
-              className={cn(
-                'inline-flex h-9 shrink-0 items-center gap-2 rounded-lg px-3.5 text-xs font-medium transition-colors',
-                'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40',
-                active
-                  ? 'bg-primary text-primary-foreground shadow-sm'
-                  : 'border border-border/80 bg-card text-muted-foreground hover:border-primary/35 hover:text-foreground',
-              )}
-            >
-              {f === 'inbox' ? <Inbox className="h-3.5 w-3.5" aria-hidden /> : f === 'sent' ? <Send className="h-3.5 w-3.5" aria-hidden /> : f === 'tasks' ? <Clock className="h-3.5 w-3.5" aria-hidden /> : f === 'followup' ? <BellRing className="h-3.5 w-3.5" aria-hidden /> : <MailSearch className="h-3.5 w-3.5" aria-hidden />}
-              {folderLabels[f]}
-              {active ? <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[10.5px] font-semibold tabular-nums">{total}</span> : null}
-            </button>
-          );
-        })}
-      </nav>
+      <MailFolders active={folder} total={total} onNavigate={() => setPage(1)} />
       <p className="hidden text-xs text-muted-foreground sm:block">每 15 秒自动同步</p>
     </div>
 
@@ -402,7 +402,7 @@ export function MailPage(): React.JSX.Element {
     {error && <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</p>}
     {compose && !selectedCustomer && customerPicker}
 
-    <div className={cn(
+    <div data-mail-selected={Boolean(selectedId)} className={cn(
       'mail-workspace panel grid min-h-[560px] overflow-hidden lg:h-[calc(100dvh-15.25rem)]',
       focusMode
         ? (copilotOpen ? 'xl:grid-cols-[minmax(0,1fr)_22.5rem] 2xl:grid-cols-[minmax(0,1fr)_25rem]' : 'lg:grid-cols-1')
@@ -538,9 +538,18 @@ export function MailPage(): React.JSX.Element {
 
             <div className="flex flex-wrap items-center gap-2 border-y border-border/50 py-3">
               {detail.mail.direction === 'inbound' && <Button variant="outline" size="sm" disabled={busy} onClick={() => void action(() => apiPost(`/mail/${detail.mail.id}/read`, { read: !detail.mail.read }), detail.mail.read ? '已标记为未读' : '已标记为已读')}>{detail.mail.read ? '标记未读' : '标记已读'}</Button>}
-              {detail.customer && detail.mail.direction === 'inbound' && (!detail.mail.mailboxUserId || detail.mail.mailboxUserId === currentUserId)
-                ? <Button size="sm" onClick={() => setReply(true)}><Mail className="mr-1.5 h-3.5 w-3.5" aria-hidden />回复客户</Button>
-                : detail.mail.direction === 'inbound' && detail.mail.mailboxUserId ? <Badge variant="warning">请由邮箱所属业务员回复</Badge> : null}
+              {!readOnly && detail.mail.direction === 'inbound' && <InboundSpecifications key={detail.mail.id} kind="mail" id={detail.mail.id} />}
+              {detail.customer && !readOnly && detail.mail.direction === 'inbound' && (!detail.mail.mailboxUserId || detail.mail.mailboxUserId === currentUserId)
+                ? <>
+                  <Button size="sm" onClick={() => openReply()}><Mail className="mr-1.5 h-3.5 w-3.5" aria-hidden />回复客户</Button>
+                  {replyCopies.length > 0 && <Button variant="outline" size="sm" onClick={() => openReply(true)}>{t('mail.replyAll')}</Button>}
+                </>
+                : detail.mail.direction === 'inbound' && detail.mail.mailboxUserId && !ownsMailbox ? <Badge variant="warning">请由邮箱所属业务员回复</Badge> : null}
+              {unlinkedInbound && ownsMailbox && !readOnly && (
+                <Button size="sm" disabled={busy} onClick={() => setClaim({ id: detail.mail.id, sender: detail.mail.from })}>
+                  <UserPlus className="mr-1.5 h-3.5 w-3.5" aria-hidden />{t('mail.claimCustomer')}
+                </Button>
+              )}
               <Button variant="outline" size="sm" onClick={() => setAgentOpen(true)}><MailSearch className="mr-1.5 h-3.5 w-3.5" aria-hidden />邮件会话助理</Button>
               {detail.mail.status && ['scheduled', 'queued', 'retrying'].includes(detail.mail.status) && <Button variant="outline" size="sm" disabled={busy} onClick={() => setCancelConfirmOpen(true)}>取消发送</Button>}
               {detail.customer && ((detail.mail.status === 'failed' && !detail.mail.needsReview) || detail.mail.status === 'cancelled') && <Button size="sm" disabled={busy} onClick={() => void action(async () => { setResend(await apiGet<DevelopmentLetter>(`/letters/${detail.mail.id}`)); })}>{detail.mail.status === 'cancelled' ? '重新编辑发送' : '编辑并重新发送'}</Button>}
@@ -558,7 +567,7 @@ export function MailPage(): React.JSX.Element {
               </div>
             ) : null}
 
-            {!detail.customer && admin && customerPicker}
+            {canLink && customerPicker}
 
             {detail.thread.map(mail => (
               <article key={mail.id} className="space-y-3 border-b border-border py-4 first:pt-0 last:border-0">
@@ -570,6 +579,7 @@ export function MailPage(): React.JSX.Element {
                     <div className="min-w-0">
                       <p className="truncate text-[0.8125rem] font-medium">{mail.direction === 'inbound' ? (mail.fromName || mail.from) : `发件人：${mail.from}`}</p>
                       <p className="truncate text-[11px] text-muted-foreground">{formatDateTime(mail.sentAt)} · 收件人 {mail.to.join(', ') || '—'}{mail.cc.length > 0 ? ` · 抄送 ${mail.cc.join(', ')}` : ''}</p>
+                      {Boolean(mail.bcc?.length) && <p className="break-all text-xs text-muted-foreground">{t('mail.blindCopy')} · {mail.bcc?.join(', ')}</p>}
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -597,7 +607,11 @@ export function MailPage(): React.JSX.Element {
                   </div>
                 ) : null}
 
-                {mail.needsReview ? (
+                {mail.partialDelivery ? (
+                  <p role="status" className="rounded-md bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:bg-amber-400/10 dark:text-amber-200">
+                    {t('mail.partialDelivery', mail.partialDelivery)}
+                  </p>
+                ) : mail.needsReview ? (
                   <p role="status" className="rounded-md bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:bg-amber-400/10 dark:text-amber-200">
                     请确认这封邮件是否已发出 · 确认前不会重发{mail.error ? `（${mail.error}）` : ''}
                   </p>
@@ -642,7 +656,7 @@ export function MailPage(): React.JSX.Element {
                       <Sparkles className="h-3.5 w-3.5" aria-hidden />AI 生成回复
                     </Button>
                   ) : null}
-                  <Button size="sm" onClick={() => setReply(true)}>
+                  <Button size="sm" onClick={() => openReply()}>
                     <Send className="h-3.5 w-3.5" aria-hidden />撰写回复邮件
                   </Button>
                 </div>
@@ -660,10 +674,10 @@ export function MailPage(): React.JSX.Element {
             subject={detail?.mail.subject ? (/^(?:re|fw|fwd|回复|答复)\s*[:：]/i.test(detail.mail.subject) ? `Re: ${stripReplySubjectPrefix(detail.mail.subject)}` : detail.mail.subject).slice(0, 450) : ''}
             inboundText={(detail?.mail.text?.trim() || stripMailHtml(detail?.mail.html)).slice(0, 30000)}
             threadText={(detail?.thread.slice(-12).map((m) => `${m.direction === 'inbound' ? 'Buyer' : 'Us'}: ${(m.text?.trim() || stripMailHtml(m.html)).slice(0, 2200)}`).join('\n\n') || '').slice(-25000)}
-            sourceMailId={detail?.mail.id}
+            sourceMailId={detail?.mail.direction === 'inbound' ? detail.mail.id : undefined}
             onApplyReply={detail?.customer ? (draft) => {
-              setReplySeed(draft);
-              setReply(true);
+              setReplySeed({ subject: draft.subject, content: draftTextToHtml(draft.content) });
+              openReply();
             } : undefined}
           />
         </aside>
@@ -673,9 +687,24 @@ export function MailPage(): React.JSX.Element {
       open={reply}
       onOpenChange={(v) => { setReply(v); if (!v) setReplySeed(null); }}
       customer={detail?.customer || null}
-      reply={detail ? { id: detail.mail.id, subject: detail.mail.subject, from: detail.mail.from } : undefined}
+      reply={detail ? { id: detail.mail.id, subject: detail.mail.subject, from: detail.mail.from, cc: replyAll ? replyCopies : undefined } : undefined}
       initialDraft={replySeed ? { analysisId: '', subject: replySeed.subject, content: replySeed.content } : null}
       onSent={() => { void refresh(); void loadDetail(); }}
+    />
+    <ConfirmDialog
+      open={Boolean(claim)}
+      onOpenChange={open => { if (!open) setClaim(null); }}
+      title={t('mail.claimCustomer')}
+      description={claim ? t('mail.claimConfirm', { sender: claim.sender }) : undefined}
+      confirmText={t('mail.claimCustomer')}
+      loading={busy}
+      onConfirm={async () => {
+        if (!claim) return;
+        await action(async () => {
+          await apiPost(`/mail/${claim.id}/claim-customer`);
+          setClaim(null);
+        }, t('mail.claimDone'));
+      }}
     />
     <Dialog open={quickPasteOpen} onOpenChange={setQuickPasteOpen}>
       <DialogContent className="max-w-3xl">

@@ -1,0 +1,9 @@
+{
+  "sessions": [
+    { "status": 201, "context": { "type": "global", "organizationId": "<organization>" }, "title": "业务助手", "keys": ["context", "createdAt", "id", "messageCount", "status", "title", "updatedAt"] },
+    { "status": 201, "context": { "type": "customer", "resourceId": "<customer>", "organizationId": "<organization>" }, "title": "客户分析", "keys": ["context", "createdAt", "id", "messageCount", "status", "title", "updatedAt"] },
+    { "status": 201, "context": { "type": "mail", "resourceId": "<mail>", "direction": "inbound", "organizationId": "<organization>" }, "title": "邮件分析", "keys": ["context", "createdAt", "id", "messageCount", "status", "title", "updatedAt"] },
+    { "status": 201, "context": { "type": "quotation", "resourceId": "<quotation>", "organizationId": "<organization>" }, "title": "报价分析", "contextName": "QCTX-HTTP", "keys": ["context", "contextName", "createdAt", "id", "messageCount", "status", "title", "updatedAt"] }
+  ],
+  "forgedStatus": 422
+}

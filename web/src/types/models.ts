@@ -10,6 +10,7 @@ import type { PaginationParams } from './api';
 export type AgentContext =
   | { type: 'global' }
   | { type: 'customer'; resourceId: string }
+  | { type: 'quotation'; resourceId: string }
   | { type: 'mail'; resourceId: string; direction: 'inbound' | 'outbound' };
 
 export interface AgentSession {
@@ -516,6 +517,10 @@ export interface DevelopmentLetter {
   customer?: LetterCustomerSummary;
   recipientName: string;
   recipientEmail: string;
+  cc?: string[];
+  bcc?: string[];
+  replyToMailId?: string;
+  partialDelivery?: { accepted: number; rejected: number };
   subject: string;
   /** 占位符已替换的 HTML 正文 */
   content: string;
@@ -544,6 +549,7 @@ export interface DevelopmentLetter {
   tracking?: MailTrackingSummary;
   aiSnapshot?: { subject: string; contentText: string; at: string | Date };
   attachmentIds?: string[];
+  quotationAttachment?: { quotationId: string; quotationNo: string; version: number };
 }
 
 export interface MailTrackingSummary {
@@ -578,6 +584,8 @@ export interface SendLetterPayload {
   scheduledAt?: string;
   requestKey?: string;
   replyToId?: string;
+  cc?: string[];
+  bcc?: string[];
   customerId?: string;
   subject: string;
   /** 富文本 HTML，可含 {{placeholder}} */
@@ -592,6 +600,8 @@ export interface SendLetterPayload {
 }
 
 export interface ResendLetterPayload {
+  cc?: string[];
+  bcc?: string[];
   saveAsDraft?: boolean;
   scheduledAt?: string;
   requestKey?: string;
@@ -600,6 +610,7 @@ export interface ResendLetterPayload {
   recipientEmail?: string;
   markAsDeveloped?: boolean;
   attachmentIds?: string[];
+  quotation?: { quotationId: string; version: number };
 }
 
 export interface SendLetterResult {
@@ -728,8 +739,16 @@ export type QuotationIncoterm = 'EXW' | 'FOB' | 'CIF' | 'CFR' | 'DDP' | 'DDU' | 
 export type QuotationShippingMethod = 'sea' | 'air' | 'express' | 'rail' | 'other';
 export type QuotationApprovalStatus = 'none' | 'pending_approval' | 'approved' | 'rejected';
 
+export interface QuotationExchangeRate {
+  version: string;
+  recordedAt: string;
+  validUntil: string;
+  rates: Partial<Record<QuotationCurrency, number>>;
+}
+
 export interface Quotation {
   id: string;
+  version?: number;
   quotationNo: string;
   customerId: string;
   /** 顶层列表 / 详情后端 populate 附带的客户摘要（结构与开发信一致，只读） */
@@ -737,6 +756,7 @@ export interface Quotation {
   title: string;
   items: QuotationItem[];
   currency: QuotationCurrency;
+  exchangeRate?: QuotationExchangeRate;
   /** 报价总金额（后端计算：各行金额之和） */
   totalAmount: number;
   incoterm?: QuotationIncoterm;
@@ -817,9 +837,10 @@ export interface DeleteQuotationResult {
 /* ---------------------------- 客户时间线 ---------------------------- */
 
 /** 时间线事件类型：客户创建 / 开发信 / 跟进 / 报价 / 状态变化 / 下一次跟进时间变化 */
-export type TimelineEventType = 'created' | 'letter' | 'mail_received' | 'mail_opened' | 'mail_clicked' | 'followup' | 'quotation' | 'status_changed' | 'followup_scheduled' | 'owner_changed';
+export type TimelineEventType = 'created' | 'letter' | 'mail_received' | 'mail_opened' | 'mail_clicked' | 'followup' | 'quotation' | 'status_changed' | 'followup_scheduled' | 'owner_changed' | 'channel_message';
 
 export interface TimelineEvent {
+  channelMessage?: { conversationId: string; channel: string; direction: 'inbound' | 'outbound'; text: string; attachmentCount: number };
   /** 渲染用的稳定 key */
   id: string;
   type: TimelineEventType;

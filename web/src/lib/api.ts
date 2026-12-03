@@ -15,6 +15,7 @@ import axios, {
 import type { ApiErrorBody, ApiErrorDetail, ApiResponse, ErrorCode } from '@/types';
 import { STORAGE_KEYS } from '@/constants';
 import { removeStorage } from './utils';
+import { retryAfterMilliseconds } from './polling-delay';
 
 export const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '/api';
 const CSRF_COOKIE_NAME = 'cdlm_csrf';
@@ -41,14 +42,16 @@ export class ApiClientError extends Error {
   readonly code: ErrorCode | 'NETWORK_ERROR' | 'UNKNOWN_ERROR';
   readonly details: ApiErrorDetail[];
   readonly isCancel: boolean;
+  readonly retryAfterMs: number;
 
-  constructor(message: string, status: number, code: ErrorCode | 'NETWORK_ERROR' | 'UNKNOWN_ERROR', details: ApiErrorDetail[] = []) {
+  constructor(message: string, status: number, code: ErrorCode | 'NETWORK_ERROR' | 'UNKNOWN_ERROR', details: ApiErrorDetail[] = [], retryAfterMs = 0) {
     super(message);
     this.name = 'ApiClientError';
     this.status = status;
     this.code = code;
     this.details = details;
     this.isCancel = false;
+    this.retryAfterMs = retryAfterMs;
   }
 
   /** 取某个字段的错误信息，用于表单逐项提示 */
@@ -188,6 +191,7 @@ http.interceptors.response.use(
         status,
         (apiError?.code ?? 'UNKNOWN_ERROR') as ErrorCode,
         apiError?.details ?? [],
+        retryAfterMilliseconds(error.response.headers['retry-after']),
       ),
     );
   },

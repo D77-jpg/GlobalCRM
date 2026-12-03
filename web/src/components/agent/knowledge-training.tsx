@@ -157,7 +157,7 @@ export function KnowledgeTraining() {
       <ul className="mt-2 list-disc space-y-1 pl-5">
         <li>只从本项目“审核通过”的草稿学习；不通过样本只用于统计，不参与加权。</li>
         <li>最多 {data.limits.sampleLimit} 条最近样本、最多 {(data.limits.maxBoost * 100).toFixed(0)}% 排序加权，且只重排已通过准入门槛的来源。</li>
-        <li>不会新增证据、不会放宽产品/项目/角色/版本边界，也不会自动发送邮件。</li>
+        <li>仅依据当前项目已发布资料生成建议，且不会自动发送邮件。</li>
         <li>训练样本和统计只对管理员开放；业务员仍只看到自己的审核页。</li>
       </ul>
     </section>

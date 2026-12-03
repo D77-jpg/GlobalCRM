@@ -7,12 +7,15 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import dns from 'node:dns/promises';
 import { Types } from 'mongoose';
+import env from '../config/env';
+import { publicMailOrigin } from '../config/edition';
 import { Customer, DevelopmentLetter, EmailSuppression, Project, type SuppressionReason } from '../models';
 import { ApiError } from '../utils/ApiError';
 import { currentOrganizationId } from '../models/tenant-context';
 
 const TOKEN_VERSION = 1;
 const GLOBAL_SCOPE = 'global';
+const FOOTER_INTRO = 'You are receiving this business email because we believe it is relevant to your work.';
 
 export interface UnsubscribeTarget {
   projectId: string;
@@ -53,14 +56,14 @@ export function parseUnsubscribeToken(token: string): UnsubscribeTarget | null {
   }
 }
 
-export function unsubscribeUrlFor(projectId: string, email: string): string {
-  const token = createUnsubscribeToken(projectId, email);
-  const base = (process.env.PUBLIC_BASE_URL || process.env.TRACKING_BASE_URL || 'http://localhost:5000').replace(/\/+$/, '');
-  return `${base}/api/unsubscribe/${token}`;
+export function unsubscribeUrlFor(projectId: string, email: string): string | null {
+  const origin = publicMailOrigin(env.PUBLIC_BASE_URL) ?? publicMailOrigin(env.TRACKING_BASE_URL);
+  return origin ? `${origin}/api/unsubscribe/${createUnsubscribeToken(projectId, email)}` : null;
 }
 
 export function unsubscribeHeaders(projectId: string, email: string): Record<string, string> {
   const url = unsubscribeUrlFor(projectId, email);
+  if (!url) return {};
   return {
     'List-Unsubscribe': `<${url}>`,
     'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
@@ -70,16 +73,18 @@ export function unsubscribeHeaders(projectId: string, email: string): Record<str
 /** Append a visible, non-tracked opt-out footer to every outbound marketing mail. */
 export function appendUnsubscribeFooter(html: string, text: string, projectId: string, email: string, includeHtml = true): { html: string; text: string } {
   if (!projectId || !email) return { html, text };
+  // Scheduled letters can contain a generated footer from the previous deployment.
+  // Drop that footer before using the current mail origin.
+  html = html.replace(/<div data-compliance="unsubscribe"[^>]*>[\s\S]*?<\/div>/gi, '');
+  text = text.replace(/\n\nYou are receiving this business email because we believe it is relevant to your work\.\nUnsubscribe: [^\n]+\s*$/, '');
   const url = unsubscribeUrlFor(projectId, email);
+  if (!url) return { html, text };
   const escapedUrl = url.replace(/&/g, '&amp;');
   const footerHtml = `<div data-compliance="unsubscribe" style="margin-top:20px;padding-top:10px;border-top:1px solid #e5e7eb;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#6b7280">`
-    + `<p style="margin:0">You are receiving this business email because we believe it is relevant to your work. `
+    + `<p style="margin:0">${FOOTER_INTRO} `
     + `<a href="${escapedUrl}" rel="unsubscribe" data-no-track style="color:#4b5563;text-decoration:underline">Unsubscribe</a> to stop future outreach.</p>`
     + `</div>`;
-  const footerText = `\n\nYou are receiving this business email because we believe it is relevant to your work.\nUnsubscribe: ${url}`;
-  if (html.includes('You are receiving this business email') || text.includes('You are receiving this business email')) {
-    return { html, text };
-  }
+  const footerText = `\n\n${FOOTER_INTRO}\nUnsubscribe: ${url}`;
   if (!includeHtml) return { html, text: `${text}${footerText}` };
   return { html: `${html}${footerHtml}`, text: `${text}${footerText}` };
 }
@@ -92,12 +97,12 @@ async function organizationForProject(projectId?: string): Promise<Types.ObjectI
   return project?.organizationId as Types.ObjectId | undefined;
 }
 
-export async function isEmailSuppressed(projectId: string, email: string): Promise<EmailSuppressionDocumentLike | null> {
-  const normalized = email.trim().toLowerCase();
-  if (!normalized) return null;
+export async function isEmailSuppressed(projectId: string, email: string | string[]): Promise<EmailSuppressionDocumentLike | null> {
+  const normalized = (Array.isArray(email) ? email : [email]).map(value => value.trim().toLowerCase()).filter(Boolean);
+  if (!normalized.length) return null;
   const organizationId = await organizationForProject(projectId);
   return EmailSuppression.findOne({
-    email: normalized,
+    email: { $in: normalized },
     ...(organizationId ? { organizationId } : { organizationId: { $exists: false } }),
     $or: [{ scopeKey: scopeKey(projectId) }, { scopeKey: GLOBAL_SCOPE }],
   }).lean() as Promise<EmailSuppressionDocumentLike | null>;
@@ -157,7 +162,7 @@ export async function suppressEmail(input: {
       ),
       DevelopmentLetter.updateMany(
         { projectId: pid, recipientEmail: email, status: { $in: ['queued', 'scheduled', 'retrying'] } },
-        { $set: { status: 'cancelled', error: `收件人已进入不再发送名单（${input.reason}），取消待发送邮件` } },
+        { $set: { status: 'cancelled', cancelOrigin: 'rule_stop', error: `收件人已进入不再发送名单（${input.reason}），取消待发送邮件` } },
       ),
     ]);
   }

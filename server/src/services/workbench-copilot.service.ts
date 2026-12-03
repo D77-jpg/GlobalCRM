@@ -1,10 +1,8 @@
-import { Types } from 'mongoose';
+import { Types, type ClientSession } from 'mongoose';
 import zlib from 'node:zlib';
 import {
-  Customer,
   CustomerWorkbenchItem,
   Project,
-  ProjectPolicy,
   Quotation,
   type CommitmentGrade,
   type CustomerWorkbenchItemDocument,
@@ -13,17 +11,21 @@ import {
   type WorkbenchItemStatus,
   type WorkbenchOwnerRole,
 } from '../models';
-import { AgentKnowledge } from '../models/AgentKnowledge';
 import type { AuthUser } from '../types/express';
 import { ApiError } from '../utils/ApiError';
+import type { AiProgress } from '../utils/ai-event-stream';
+import { createReplyPreview } from './workbench-reply-preview';
 import { customerRefScope, requireProjectId } from '../utils/access';
 import { getCustomerByIdOrThrow } from './customer.service';
 import { activeProducts, type ProductDto } from './product.service';
 import { resolveAgentProvider } from './agent/ai-settings.service';
 import { AgentProviderError } from './agent/provider';
 import { translateLetter } from './agent/translation.service';
-import { appendKnowledge, revisionActive } from './agent/knowledge.service';
-import { getProjectWorkbenchConfig, updateProjectWorkbenchConfig } from './workbench-policy.service';
+import { appendKnowledge } from './agent/knowledge.service';
+import { buildKnowledgeBundle, conditionalSentence, knowledgeFreshness } from './agent/knowledge-grounding';
+import { collectConditionalEvidence } from './agent/conditional-facts';
+import { canCiteOfficialQuotation } from './quotation-approval-policy.service';
+import { getProjectWorkbenchConfig, listConfirmedExternalPolicies, updateProjectWorkbenchConfig } from './workbench-policy.service';
 import {
   composeDeterministicKbReply,
   detectScamSignals,
@@ -112,11 +114,12 @@ export async function createCustomerWorkbenchItem(
     sourceAnalysisId?: string;
   },
   actor: AuthUser,
+  session?: ClientSession,
 ): Promise<WorkbenchItemDto> {
   if (!Types.ObjectId.isValid(input.customerId)) throw ApiError.badRequest('客户 ID 格式不正确');
   await getCustomerByIdOrThrow(input.customerId, actor);
   const projectId = requireProjectId(actor);
-  const doc = await CustomerWorkbenchItem.create({
+  const doc = await new CustomerWorkbenchItem({
     projectId,
     customerId: new Types.ObjectId(input.customerId),
     kind: input.kind,
@@ -131,7 +134,7 @@ export async function createCustomerWorkbenchItem(
     sourceMailId: input.sourceMailId?.trim() || undefined,
     sourceAnalysisId: input.sourceAnalysisId?.trim() || undefined,
     createdBy: new Types.ObjectId(actor.id),
-  });
+  }).save({ session });
   return toItemDto(doc);
 }
 
@@ -204,43 +207,49 @@ async function buildGuardContextForProject(
   ctx: DeterministicGuardContext;
   policiesText: string;
   approvedQuotesText: string;
+  hasConflictingQuotes: boolean;
   writingRulesText: string;
   signatureText: string;
 }> {
   const projectId = requireProjectId(actor);
   const [project, policies, wbConfig] = await Promise.all([
     Project.findById(projectId).lean(),
-    ProjectPolicy.find({ projectId }).sort({ code: 1 }).lean(),
+    listConfirmedExternalPolicies(actor),
     getProjectWorkbenchConfig(actor),
   ]);
 
   let contactName = params.contactName;
   const approvedQuotes: ApprovedQuoteRecord[] = [];
+  let hasConflictingQuotes = false;
   if (params.customerId && Types.ObjectId.isValid(params.customerId)) {
-    await getCustomerByIdOrThrow(params.customerId, actor);
-    const [customer, quotations] = await Promise.all([
-      Customer.findById(params.customerId).select('name company country').lean(),
-      Quotation.find({ projectId, customerId: new Types.ObjectId(params.customerId) }).sort({ createdAt: -1 }).limit(10).lean(),
-    ]);
-    if (customer && !contactName) contactName = customer.name;
-    const now = Date.now();
+    const customer = await getCustomerByIdOrThrow(params.customerId, actor);
+    const quotations = await Quotation.find({ projectId, organizationId: customer.organizationId, customerId: customer._id,
+      status: { $in: ['sent', 'negotiating', 'accepted'] }, validityDate: { $gt: new Date() },
+    }).select('projectId organizationId status validityDate currency exchangeRate approvalStatus +approvalFingerprint quotationNo items')
+      .sort({ createdAt: -1 }).limit(10).lean();
+    contactName ||= customer.name;
+    const prices = new Map<string, string>();
     for (const q of quotations) {
-      const expired = Boolean(q.validityDate && new Date(q.validityDate).getTime() < now);
-      const external = q.status !== 'rejected' && q.approvalStatus !== 'rejected';
+      if (!await canCiteOfficialQuotation(q)) continue;
+      for (const item of q.items) {
+        const key = JSON.stringify([item.productName.trim().toLowerCase(), item.model?.trim().toLowerCase(), item.quantity]);
+        const price = `${q.currency} ${item.unitPrice}`;
+        if (prices.has(key) && prices.get(key) !== price) hasConflictingQuotes = true;
+        prices.set(key, price);
+      }
       approvedQuotes.push({
         quotationNo: q.quotationNo,
-        external,
-        expired,
-        content: q.notes || '',
+        external: true,
         lines: q.items.map((item) => ({
           item: item.productName,
           qty: item.quantity,
           price: item.unitPrice,
           currency: q.currency,
-          status: item.pricingStatus === 'pending' ? 'pending' : 'approved',
+          status: 'approved',
         })),
       });
     }
+    await getCustomerByIdOrThrow(params.customerId, actor);
   }
 
   const sigLines = project?.brandProfile?.signatureLines?.length
@@ -252,7 +261,8 @@ async function buildGuardContextForProject(
     brandKey: wbConfig.brandKey,
     policies,
     redlines: wbConfig.guardrailRedlines,
-    approvedQuotes,
+    approvedQuotes: hasConflictingQuotes ? [] : approvedQuotes,
+    requireApprovedAmounts: true,
     inboundText: params.inboundText,
     threadText: params.threadText,
     contactName,
@@ -267,16 +277,12 @@ async function buildGuardContextForProject(
     isOngoingThread: params.isOngoingThread,
   };
 
-  const policiesText = policies.map((p) =>
-    `- [${p.code}] ${p.topic}｜可对外：${p.external ? '是' : '否'}｜适用：${p.scope || '通用'}\n  中文：${p.valueZh}${p.external && p.valueEn ? `\n  英文标准口径：${p.valueEn}` : ''}`,
+  const policiesText = policies.filter(p => p.valueEn?.trim()).map(p =>
+    `- [${p.code} v${p.version}] ${p.topic}｜适用：${p.scope || '须核对'}\n  英文标准口径：${p.valueEn}`,
   ).join('\n');
 
-  const approvedQuotesText = approvedQuotes.length > 0
-    ? approvedQuotes.map((q) => {
-      const tag = q.expired ? '已过期(仅参考不可沿用)' : q.external ? '已批准可对外' : '仅内部';
-      const lines = (q.lines ?? []).map((l) => `  · ${l.item} | qty ${l.qty} | ${l.status === 'pending' ? '待报' : `${l.currency || 'USD'} ${l.price}`}`).join('\n');
-      return `- ${q.quotationNo || 'QUOTE'} (${tag})\n${lines}`;
-    }).join('\n')
+  const approvedQuotesText = hasConflictingQuotes ? '当前客户的有效报价相互冲突，须人工核对' : approvedQuotes.length > 0
+    ? approvedQuotes.map(q => `- ${q.quotationNo}\n${q.lines!.map(l => `  · ${l.item} | qty ${l.qty} | ${l.currency} ${l.price}`).join('\n')}`).join('\n')
     : '（无已批准报价单，严禁在正文中编造任何金额）';
 
   const writingRulesText = wbConfig.teamWritingRules
@@ -284,7 +290,7 @@ async function buildGuardContextForProject(
     .map((r) => `- ${r.text}`)
     .join('\n');
 
-  return { ctx, policiesText, approvedQuotesText, writingRulesText, signatureText };
+  return { ctx, policiesText, approvedQuotesText, hasConflictingQuotes, writingRulesText, signatureText };
 }
 
 function cleanInboundText(raw: string): string {
@@ -340,10 +346,10 @@ const WORKBENCH_ITEM_UPDATE_SCHEMA = {
 const WORKBENCH_MULTICHANNEL_DRAFT_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['subject', 'reply', 'reply_short', 'intent_zh', 'summary_zh', 'missing', 'requests', 'commitments'],
+  required: ['reply', 'subject', 'reply_short', 'intent_zh', 'summary_zh', 'missing', 'requests', 'commitments'],
   properties: {
-    subject: { type: 'string' },
     reply: { type: 'string' },
+    subject: { type: 'string' },
     reply_short: { type: 'string' },
     intent_zh: { type: 'string' },
     summary_zh: { type: 'string' },
@@ -517,7 +523,7 @@ export interface MultiChannelDraftResult {
     commitments: { quote: string; grade: CommitmentGrade; ownerRole: WorkbenchOwnerRole; zh: string }[];
     missingInfo: string[];
     preSendChecklist: { label: string; value: string; severity: 'ok' | 'warn' | 'bad' }[];
-    knowledgeRefs?: { kind: 'policy' | 'knowledge' | 'product'; title: string; snippet: string }[];
+    knowledgeRefs?: { kind: 'policy' | 'knowledge' | 'product'; title: string; snippet: string; sourceId?: string; version?: number }[];
     policyCount?: number;
   };
   usedAi: boolean;
@@ -544,25 +550,10 @@ const SCENARIO_DEFAULT_INTENT: Record<WorkbenchReplyScenario, string> = {
   acknowledgement: '已收到信息确认与简短致谢',
 };
 
-export async function draftMultiChannelInquiry(
-  input: {
-    customerId?: string;
-    channel?: DeterministicGuardContext['channel'];
-    scenario?: WorkbenchReplyScenario;
-    subject?: string;
-    inboundText: string;
-    threadText?: string;
-    contactName?: string;
-    attachedOutFiles?: string[];
-    inboundAttachments?: { name: string; status: 'read' | 'partial' | 'binary' | 'unread'; text?: string; note?: string }[];
-    instruction?: string;
-    complaintLevel?: DeterministicGuardContext['complaintLevel'];
-    destination?: string;
-  },
-  actor: AuthUser,
-): Promise<MultiChannelDraftResult> {
-  const scenario: WorkbenchReplyScenario = input.scenario ?? 'auto';
-  const cleanedInbound = cleanInboundText(input.inboundText);
+type InquiryAttachment = { name: string; status: 'read' | 'partial' | 'binary' | 'unread'; text?: string; note?: string };
+
+function inquiryText(input: { inboundText?: string; subject?: string; threadText?: string; inboundAttachments?: InquiryAttachment[] }) {
+  const cleanedInbound = cleanInboundText(input.inboundText ?? '');
   const latestInbound = stripQuotedReplyHistory(cleanedInbound);
   const cleanedThread = input.threadText ? cleanInboundText(input.threadText) : undefined;
   const isOngoingThread = /^(?:re|fw|fwd|回复|答复)\s*[:：]/i.test((input.subject || '').trim())
@@ -574,53 +565,90 @@ export async function draftMultiChannelInquiry(
     .join('\n\n');
   const combinedInbound = [latestInbound, attReadText].filter(Boolean).join('\n\n');
   const fullContextThread = cleanedThread || (cleanedInbound.length > latestInbound.length ? cleanedInbound : undefined);
+  return { latestInbound, combinedInbound, fullContextThread, isOngoingThread };
+}
 
-  const { ctx, policiesText, approvedQuotesText, writingRulesText, signatureText } = await buildGuardContextForProject(actor, {
-    customerId: input.customerId,
-    inboundText: combinedInbound,
-    threadText: fullContextThread,
-    contactName: input.contactName,
-    attachedOutFiles: input.attachedOutFiles,
-    channel: input.channel ?? 'email',
-    complaintLevel: input.complaintLevel,
-    threadSubject: input.subject,
-    destination: input.destination,
-    scenario,
-    isOngoingThread,
-  });
+async function inquiryGuard(actor: AuthUser, input: Parameters<typeof buildGuardContextForProject>[1]) {
+  const query = [input.threadSubject, input.inboundText].filter(Boolean).join('\n').slice(0, 8000);
+  const [guard, knowledge] = await Promise.all([
+    buildGuardContextForProject(actor, input),
+    buildKnowledgeBundle(actor, query, { customerId: input.customerId }),
+  ]);
+  const customerFacing = { ...knowledge, sources: knowledge.sources.filter(s => s.accessScope !== 'admins') };
+  const facts = collectConditionalEvidence(customerFacing);
+  const hasPriceConflict = guard.hasConflictingQuotes || facts.some(f => f.topic === 'price' && f.status === 'conflict');
+  if (hasPriceConflict) guard.ctx.approvedQuotes = [];
+  return { ...guard, knowledge, customerFacing, facts, hasPriceConflict };
+}
 
-  // Retrieve top-matched published Knowledge docs + active Product catalog SKUs for grounded replies
-  const projectId = requireProjectId(actor);
+export async function checkWorkbenchDraft(input: Parameters<typeof buildGuardContextForProject>[1] & {
+  subject: string; body: string; inboundAttachments?: InquiryAttachment[];
+}, actor: AuthUser) {
+  const { combinedInbound, fullContextThread, isOngoingThread } = inquiryText({ ...input, subject: input.threadSubject });
+  const { ctx, customerFacing } = await inquiryGuard(actor, { ...input,
+    inboundText: combinedInbound, threadText: fullContextThread, isOngoingThread });
+  const fresh = await knowledgeFreshness({ ...customerFacing, context: { customerId: input.customerId } }, actor);
+  if (fresh.failed || fresh.changed.length) throw ApiError.conflict('核对期间资料已变化，请重新检查');
+  const score = scoreWorkbenchReply(input.subject, input.body, ctx);
+  return { checks: score.checks, score };
+}
+
+export async function draftMultiChannelInquiry(
+  input: {
+    customerId?: string;
+    channel?: DeterministicGuardContext['channel'];
+    scenario?: WorkbenchReplyScenario;
+    subject?: string;
+    inboundText: string;
+    threadText?: string;
+    contactName?: string;
+    attachedOutFiles?: string[];
+    inboundAttachments?: InquiryAttachment[];
+    instruction?: string;
+    complaintLevel?: DeterministicGuardContext['complaintLevel'];
+    destination?: string;
+  },
+  actor: AuthUser,
+  progress?: AiProgress,
+): Promise<MultiChannelDraftResult> {
+  progress?.signal.throwIfAborted();
+  const scenario: WorkbenchReplyScenario = input.scenario ?? 'auto';
+  const { latestInbound, combinedInbound, fullContextThread, isOngoingThread } = inquiryText(input);
+
+  const [guardContext, catalogProducts, provider] = await Promise.all([
+    inquiryGuard(actor, {
+      customerId: input.customerId,
+      inboundText: combinedInbound,
+      threadText: fullContextThread,
+      contactName: input.contactName,
+      attachedOutFiles: input.attachedOutFiles,
+      channel: input.channel ?? 'email',
+      complaintLevel: input.complaintLevel,
+      threadSubject: input.subject,
+      destination: input.destination,
+      scenario,
+      isOngoingThread,
+    }),
+    activeProducts(actor),
+    resolveAgentProvider(),
+  ]);
+  const { ctx, policiesText, approvedQuotesText: quoteEvidence, writingRulesText, signatureText,
+    knowledge, customerFacing, facts, hasPriceConflict } = guardContext;
+
+  // Use the current inbound message for retrieval, keeping quoted history out of the query.
   const queryTerms = [...new Set(
     `${input.subject || ''} ${latestInbound}`.toLowerCase()
       .split(/[^a-z0-9\u4e00-\u9fff]+/)
       .filter((t) => t.length >= 3 && !['the', 'and', 'for', 'with', 'that', 'this', 'from', 'your', 'our', 'please', 'thanks', 'thank', 'hello', 'dear', 'regards', 'best'].includes(t)),
   )].slice(0, 30);
 
-  const [publishedDocs, catalogProducts] = await Promise.all([
-    AgentKnowledge.find({ projectId, archived: false, approvedVersion: { $gt: 0 } }).sort({ updatedAt: -1 }).limit(120).lean(),
-    activeProducts(actor),
-  ]);
+  const approvedQuotesText = hasPriceConflict ? '当前检索到相互冲突的价格，须人工核对' : quoteEvidence;
 
   const termHits = (haystack: string): number => {
-    if (queryTerms.length === 0) return 0;
     const lower = haystack.toLowerCase();
-    let hits = 0;
-    for (const term of queryTerms) if (lower.includes(term)) hits += 1;
-    return hits;
+    return queryTerms.filter(term => lower.includes(term)).length;
   };
-
-  const matchedKnowledge = publishedDocs
-    .map((doc) => {
-      const rev = doc.revisions.find((r) => r.version === doc.approvedVersion);
-      if (!rev || !revisionActive(rev) || (actor.role !== 'admin' && rev.accessScope === 'admins')) return null;
-      const hits = termHits(`${rev.title} ${rev.category} ${(rev.tags ?? []).join(' ')} ${(rev.products ?? []).join(' ')} ${rev.content}`);
-      if (hits <= 0) return null;
-      return { title: rev.title, category: rev.category || 'reference', hits, snippet: rev.content.slice(0, 420) };
-    })
-    .filter((x): x is NonNullable<typeof x> => Boolean(x))
-    .sort((a, b) => b.hits - a.hits)
-    .slice(0, 4);
+  const matchedKnowledge = customerFacing.sources.filter(s => s.kind === 'knowledge').slice(0, 4);
 
   const matchedProducts = catalogProducts
     .map((prod) => ({
@@ -632,33 +660,43 @@ export async function draftMultiChannelInquiry(
     .slice(0, 3)
     .map((x) => x.prod);
 
-  const matchedPolicies = (ctx.policies ?? [])
-    .filter((p) => p.external)
-    .map((p) => ({ p, hits: termHits(`${p.code} ${p.topic} ${p.valueZh} ${p.valueEn}`) }))
-    .filter((x) => x.hits > 0)
-    .sort((a, b) => b.hits - a.hits)
-    .slice(0, 4)
-    .map((x) => x.p);
-
   const knowledgeRefs: NonNullable<MultiChannelDraftResult['analysis']['knowledgeRefs']> = [
-    ...matchedPolicies.map((p) => ({ kind: 'policy' as const, title: `[${p.code}] ${p.topic}`, snippet: p.valueEn || p.valueZh })),
-    ...matchedProducts.map((p) => ({
+    ...customerFacing.sources.filter(s => s.kind === 'policy').map(s => ({
+      kind: 'policy' as const, title: s.title, snippet: s.content, sourceId: s.sourceId, version: s.version,
+    })),
+    ...matchedProducts.map(p => ({
       kind: 'product' as const,
       title: `${p.sku} · ${p.name}`,
-      snippet: `MOQ: ${p.moq || '按需核价'}｜打样/交期: ${p.leadTime || '按工艺确认'}${p.description ? `｜${p.description.slice(0, 140)}` : ''}`,
+      snippet: `MOQ: ${p.moq || '按需核价'}｜打样/交期: ${p.leadTime || '按工艺确认'}`,
     })),
-    ...matchedKnowledge.map((k) => ({ kind: 'knowledge' as const, title: k.title, snippet: k.snippet.slice(0, 220) })),
+    ...matchedKnowledge.map(s => ({
+      kind: 'knowledge' as const, title: s.title, snippet: s.content.slice(0, 220), sourceId: s.sourceId, version: s.version,
+    })),
   ];
 
-  const knowledgeContextText = matchedKnowledge.length > 0
-    ? matchedKnowledge.map((k) => `- ${k.title}: ${k.snippet}`).join('\n')
-    : '';
+  const knowledgeContextText = facts.filter(f => f.status === 'applicable' && f.topic !== 'price')
+    .map(f => conditionalSentence(f.term, customerFacing.sources.find(s => s.sourceId === f.sourceId)!)).join('\n');
   const productContextText = matchedProducts.length > 0
     ? matchedProducts.map((p) => `- [${p.sku}] ${p.name}（类目：${p.category || '未分类'}）｜MOQ：${p.moq || '待核'}｜交期：${p.leadTime || '待核'}｜参数：${p.specs.filter((s) => s.code !== 'PRICE_RANGE').slice(0, 5).map((s) => `${s.name}=${s.value}`).join('；')}`).join('\n')
     : '';
 
   const scamSignals = detectScamSignals(latestInbound);
   const kbDraft = composeDeterministicKbReply(ctx);
+  progress?.signal.throwIfAborted();
+  progress?.stage('generating');
+
+  // Thread prefixes and standalone salutations are envelope fields. Correct
+  // those locally, leaving substantive revisions to the ordinary draft guard.
+  function draftSubject(value: string) {
+    return ctx.threadSubject?.trim() ? value : value.replace(/^(?:\s*(?:re|fw|fwd)\s*:\s*)+/i, '');
+  }
+  function draftBody(value: string) {
+    const opening = /^((?:hi|hello|dear|hey) [\p{L}'’-]+(?: [\p{L}'’-]+){0,2}[,!])[^\S\n]*\n/iu.exec(value);
+    if (opening && runDeterministicGuard('', opening[1], ctx).some(check => check.code === 'guessed_name')) {
+      return 'Hello,\n\n' + value.slice(opening[0].length).trimStart();
+    }
+    return value;
+  }
 
   let fullSubject = kbDraft.subject;
   let fullBody = kbDraft.body;
@@ -674,12 +712,15 @@ export async function draftMultiChannelInquiry(
     ownerRole: 'Sales',
   }));
   let commitments: MultiChannelDraftResult['analysis']['commitments'] = [];
-  let missingInfo: string[] = [];
+  const evidenceWarnings = [
+    ...(hasPriceConflict ? ['当前价格依据冲突，需人工核对报价'] : []),
+    ...knowledge.issues.filter(i => ['index_not_ready', 'index_stale', 'retrieval_failed'].includes(i.code)).map(i => i.message),
+  ];
+  let missingInfo: string[] = evidenceWarnings;
   let revisedDiff: MultiChannelDraftResult['revisedDiff'];
   let usedAi = false;
   let aiFallbackReason: string | undefined;
 
-  const provider = await resolveAgentProvider();
   if (!provider.isAvailable() || provider.name === 'mock') {
     aiFallbackReason = 'AI_NOT_CONFIGURED';
   } else {
@@ -695,6 +736,7 @@ export async function draftMultiChannelInquiry(
           '2. 同时输出完整版 reply 和简洁版 reply_short（邮件 45-110 词，IM 60 词内），两版事实承诺一致，自然段不写电报体。',
           '3. 如果来信明显是营销推广/系统通知/订阅邮件而非真实业务往来，请在 intent_zh 和 summary_zh 中明确提醒业务员无需回复。',
           '4. 严格输出符合 JSON Schema 的单个 JSON 对象，不要包含额外文字。',
+          '5. 首先输出 reply 字段并直接回应买家的问题，然后输出其他字段。没有提供联系人姓名时使用无姓名的称呼；没有原主题时自行拟一个主题，省去回复或转发前缀。',
         ].join('\n'),
         input: [{
           role: 'user',
@@ -709,6 +751,7 @@ export async function draftMultiChannelInquiry(
             `【待发送附件】\n${input.attachedOutFiles?.length ? input.attachedOutFiles.join('、') : '（无，正文不得写 attached）'}`,
             fullContextThread ? `【历史往来（最近记录）】\n${fullContextThread.slice(-6000)}` : '',
             `【当前买家最新来信】\n${combinedInbound.slice(0, 8000)}`,
+            ctx.contactName ? `【已核对联系人称呼】\n${ctx.contactName}` : '',
             input.instruction ? `【业务员额外指示】\n${input.instruction}` : '',
             `【签名（结尾原样保留）】\n${signatureText}`,
           ].filter(Boolean).join('\n\n'),
@@ -723,6 +766,14 @@ export async function draftMultiChannelInquiry(
         context: input.customerId ? { type: 'customer', resourceId: input.customerId } : { type: 'global' },
         userPrompt: '生成双版本回复与内审分析 JSON',
         safetyIdentifier: 'workbench-multichannel-draft',
+        stream: progress ? {
+          signal: progress.signal,
+          onText: createReplyPreview(candidate => {
+            const body = draftBody(candidate);
+            if (!/[.!?。！？]/u.test(body.trimEnd()) || runDeterministicGuard('', body, ctx).some(check => check.severity === 'bad')) return;
+            progress.preview(body);
+          }),
+        } : undefined,
       });
       const parsed = parseJsonObjectFromText<{
         subject?: string;
@@ -736,12 +787,12 @@ export async function draftMultiChannelInquiry(
       }>(turn.text);
       if (parsed?.reply?.trim()) {
         usedAi = true;
-        fullSubject = String(parsed.subject ?? '').trim() || kbDraft.subject;
-        fullBody = parsed.reply.trim();
-        shortBody = String(parsed.reply_short ?? '').trim() || fullBody;
+        fullSubject = draftSubject(String(parsed.subject ?? '').trim()) || kbDraft.subject;
+        fullBody = draftBody(parsed.reply.trim());
+        shortBody = draftBody(String(parsed.reply_short ?? '').trim()) || fullBody;
         if (parsed.intent_zh) intentZh = parsed.intent_zh;
         if (parsed.summary_zh) summaryZh = parsed.summary_zh;
-        if (Array.isArray(parsed.missing)) missingInfo = parsed.missing.map(String).filter(Boolean).slice(0, 10);
+        if (Array.isArray(parsed.missing)) missingInfo = [...evidenceWarnings, ...parsed.missing.map(String).filter(Boolean)].slice(0, 10);
         if (Array.isArray(parsed.requests) && parsed.requests.length > 0) {
           openQuestions = parsed.requests
             .filter((r) => r.text)
@@ -771,6 +822,7 @@ export async function draftMultiChannelInquiry(
         aiFallbackReason = 'AI_INVALID_JSON';
       }
 
+      progress?.stage('verifying');
       // Auto-revise once if deterministic guardrail catches any `bad` violations
       if (usedAi) {
         const gFull = runDeterministicGuard(fullSubject, fullBody, ctx).filter((c) => c.severity === 'bad').map((c) => c.message);
@@ -799,6 +851,7 @@ export async function draftMultiChannelInquiry(
             context: { type: 'global' },
             userPrompt: '修正护栏红线问题',
             safetyIdentifier: 'workbench-auto-revise',
+            stream: progress ? { signal: progress.signal } : undefined,
           });
           const rp = parseJsonObjectFromText<{ subject?: string; reply?: string; reply_short?: string; changes_zh?: string[] }>(reviseTurn.text);
           if (rp?.reply?.trim()) {
@@ -807,9 +860,9 @@ export async function draftMultiChannelInquiry(
               problems: [...gFull, ...gShort],
               changesZh: Array.isArray(rp.changes_zh) ? rp.changes_zh.map(String) : ['已自动修复护栏拦截项'],
             };
-            fullBody = rp.reply.trim();
-            if (rp.subject?.trim()) fullSubject = rp.subject.trim();
-            if (rp.reply_short?.trim()) shortBody = rp.reply_short.trim();
+            fullBody = draftBody(rp.reply.trim());
+            if (rp.subject?.trim()) fullSubject = draftSubject(rp.subject.trim()) || kbDraft.subject;
+            if (rp.reply_short?.trim()) shortBody = draftBody(rp.reply_short.trim());
           }
         }
       }
@@ -827,6 +880,19 @@ export async function draftMultiChannelInquiry(
       shortBody = kbDraft.body;
     }
   }
+
+  progress?.stage('verifying');
+
+  if ([fullBody, shortBody].some(body => runDeterministicGuard(fullSubject, body, ctx).some(check => check.code === 'unapproved_amount'))) {
+    fullSubject = kbDraft.subject;
+    fullBody = shortBody = kbDraft.body;
+    revisedDiff = undefined;
+    commitments = [];
+    usedAi = false;
+    aiFallbackReason = 'UNVERIFIED_AMOUNT';
+  }
+  const freshness = await knowledgeFreshness({ ...customerFacing, context: { customerId: input.customerId } }, actor);
+  if (freshness.failed || freshness.changed.length) throw ApiError.conflict('起草期间资料权限或版本已变化，请重新生成');
 
   const scoreB = scoreWorkbenchReply(fullSubject, fullBody, ctx);
   const scoreA = scoreWorkbenchReply(fullSubject, shortBody, ctx);
@@ -1077,8 +1143,8 @@ export async function learnFromFinalEdit(
 
 export interface KnowledgeQaResult {
   answer: string;
-  matchedDocs: { id: string; title: string; category: string; relevance: 'high' | 'medium'; score: number; excerpt: string }[];
-  matchedPolicies: { code: string; topic: string; external: boolean; confirmed: boolean; valueZh: string; valueEn: string }[];
+  matchedDocs: { id: string; title: string; category: string; relevance: 'high' | 'medium'; score: number; excerpt: string; sourceId?: string; version?: number }[];
+  matchedPolicies: { code: string; topic: string; external: boolean; confirmed: boolean; valueZh: string; valueEn: string; version?: number }[];
   matchedProducts: ProductDto[];
   confidenceChecks: { label: string; passed: boolean }[];
   suggestedQuestions: string[];
@@ -1086,13 +1152,12 @@ export interface KnowledgeQaResult {
 }
 
 export async function answerKnowledgeQuestion(question: string, actor: AuthUser): Promise<KnowledgeQaResult> {
-  const projectId = requireProjectId(actor);
   const q = question.trim();
   const terms = [...new Set(q.toLowerCase().split(/[\s,，。？?、/]+/).filter((t) => t.length >= 2))];
 
-  const [knowledgeDocs, policies, products] = await Promise.all([
-    AgentKnowledge.find({ projectId, archived: false, approvedVersion: { $gt: 0 } }).sort({ updatedAt: -1 }).limit(300).lean(),
-    ProjectPolicy.find({ projectId }).sort({ code: 1 }).lean(),
+  const [knowledge, policies, products] = await Promise.all([
+    buildKnowledgeBundle(actor, q),
+    listConfirmedExternalPolicies(actor),
     activeProducts(actor),
   ]);
 
@@ -1106,41 +1171,25 @@ export async function answerKnowledgeQuestion(question: string, actor: AuthUser)
     return hits / terms.length;
   };
 
-  const matchedDocs = knowledgeDocs
-    .map((doc) => {
-      const rev = doc.revisions.find((r) => r.version === doc.approvedVersion);
-      if (!rev || !revisionActive(rev) || (actor.role !== 'admin' && rev.accessScope === 'admins')) return null;
-      const s = scoreText(`${rev.title} ${rev.category} ${(rev.tags ?? []).join(' ')} ${(rev.products ?? []).join(' ')} ${rev.content}`);
-      if (s <= 0) return null;
-      return {
-        id: String(doc._id),
-        title: rev.title,
-        category: rev.category || 'reference',
-        relevance: (s >= 0.45 ? 'high' : 'medium') as 'high' | 'medium',
-        score: Math.round(s * 100),
-        excerpt: rev.content.slice(0, 260),
-        fullContent: rev.content.slice(0, 1800),
-      };
-    })
-    .filter((x): x is NonNullable<typeof x> => Boolean(x))
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 6);
+  const matchedDocs = knowledge.sources.filter(source => source.kind === 'knowledge').slice(0, 6).map(source => {
+    const score = scoreText(`${source.title} ${source.content}`);
+    return {
+      id: source.knowledgeId!,
+      title: source.title,
+      category: source.category,
+      relevance: (score >= 0.45 ? 'high' : 'medium') as 'high' | 'medium',
+      score: Math.round(score * 100),
+      excerpt: source.content.slice(0, 260),
+      fullContent: source.content.slice(0, 1800),
+      sourceId: source.sourceId,
+      version: source.version,
+    };
+  });
 
   const matchedPolicies = policies
-    .map((p) => ({
-      policy: p,
-      score: scoreText(`${p.code} ${p.topic} ${p.scope || ''} ${p.valueZh} ${p.valueEn}`),
-    }))
-    .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score)
-    .slice(0, 5)
-    .map(({ policy }) => ({
-      code: policy.code,
-      topic: policy.topic,
-      external: policy.external,
-      confirmed: policy.confirmed,
-      valueZh: policy.valueZh,
-      valueEn: policy.valueEn,
+    .filter(p => knowledge.sources.some(s => s.policyId === String(p._id) && s.version === p.version))
+    .map(p => ({
+      code: p.code, topic: p.topic, valueZh: p.valueZh, valueEn: p.valueEn, confirmed: true, external: true, version: p.version,
     }));
 
   const matchedProducts = products
@@ -1153,10 +1202,13 @@ export async function answerKnowledgeQuestion(question: string, actor: AuthUser)
     .slice(0, 3)
     .map((x) => x.prod);
 
+  const facts = knowledge.facts ?? [];
+  const consequential = knowledge.topics.length > 0;
+  const blocked = ['index_not_ready', 'index_stale', 'retrieval_failed'].includes(knowledge.status);
   let answer = '';
   let usedAi = false;
   const provider = await resolveAgentProvider();
-  if (provider.isAvailable() && provider.name !== 'mock' && (matchedDocs.length > 0 || matchedPolicies.length > 0 || matchedProducts.length > 0)) {
+  if (!consequential && !blocked && provider.isAvailable() && provider.name !== 'mock' && (matchedDocs.length > 0 || matchedPolicies.length > 0 || matchedProducts.length > 0)) {
     try {
       const turn = await provider.createTurn({
         instructions: [
@@ -1168,7 +1220,7 @@ export async function answerKnowledgeQuestion(question: string, actor: AuthUser)
           content: [
             `业务员提问：${q}`,
             matchedPolicies.length ? `【对外口径】\n${matchedPolicies.map((p) => `- [${p.code}] ${p.topic}（可对外=${p.external ? '是' : '否'}）：${p.valueZh}`).join('\n')}` : '',
-            matchedProducts.length ? `【产品目录】\n${matchedProducts.map((p) => `- ${p.sku} ${p.name}｜MOQ:${p.moq || '未填'}｜交期:${p.leadTime || '未填'}｜阶梯价:${p.priceTiers.map((t) => `${t.minQuantity}+=${t.currency} ${t.unitPrice}`).join(', ') || '无'}`).join('\n')}` : '',
+            matchedProducts.length ? `【产品目录】\n${matchedProducts.map((p) => `- ${p.sku} ${p.name}｜${p.category || ''}`).join('\n')}` : '',
             matchedDocs.length ? `【已审核资料】\n${matchedDocs.map((d) => `### ${d.title}\n${d.fullContent}`).join('\n\n')}` : '',
           ].filter(Boolean).join('\n\n'),
         }],
@@ -1189,22 +1241,34 @@ export async function answerKnowledgeQuestion(question: string, actor: AuthUser)
 
   if (!answer) {
     const sections: string[] = [];
-    if (matchedPolicies.length > 0) {
+    if (blocked) sections.push('当前知识检索不可用。请核对索引状态后重新提问。');
+    if (consequential && !blocked) {
+      const verified = facts.filter(f => f.status === 'applicable')
+        .map(f => conditionalSentence(f.term, knowledge.sources.find(s => s.sourceId === f.sourceId)!));
+      if (verified.length) sections.push(verified.map(text => '- ' + text).join('\n'));
+      if (facts.some(f => f.status === 'conflict')) sections.push('当前有效依据存在冲突，相关条款需人工确认。');
+      const unresolved = knowledge.topics.filter(t => !facts.some(f => f.topic === t && f.status === 'applicable'));
+      if (unresolved.length) sections.push('当前缺少可核验的适用条件，请核对项目口径、产品规格及正式报价。');
+    }
+    if (!consequential && matchedPolicies.length > 0) {
       sections.push('### 1. 权威对外口径\n' + matchedPolicies.map((p) => `- **${p.topic}（${p.code}）**：${p.valueZh}${p.external ? '' : '（仅内部，不可对外报价/披露）'}`).join('\n'));
     }
-    if (matchedProducts.length > 0) {
+    if (!consequential && matchedProducts.length > 0) {
       sections.push('### 2. 匹配产品参数\n' + matchedProducts.map((p) => {
         const tierSummary = p.priceTiers.map((t) => `${t.minQuantity}+ 件：${t.currency} ${t.unitPrice}`).join('；');
         return `- **${p.name}（${p.sku}）**：MOQ ${p.moq || '待核'}｜交期 ${p.leadTime || '待核'}${tierSummary ? `｜目录阶梯价：${tierSummary}` : ''}`;
       }).join('\n'));
     }
-    if (matchedDocs.length > 0) {
+    if (!consequential && matchedDocs.length > 0) {
       sections.push('### 3. 已发布知识库摘录\n' + matchedDocs.slice(0, 3).map((d) => `- **${d.title}**：${d.excerpt}`).join('\n'));
     }
     answer = sections.length > 0
       ? sections.join('\n\n')
       : '当前已审核知识库、对外口径表和产品目录中暂未检索到直接匹配的记录。建议核对关键词，或联系管理员补充并审核发布相关资料。';
   }
+
+  const freshness = await knowledgeFreshness({ ...knowledge, context: {} }, actor);
+  if (freshness.failed || freshness.changed.length) throw ApiError.conflict('查询期间资料权限或版本已变化，请重新提问');
 
   const suggestedQuestions = [
     matchedProducts[0] ? `${matchedProducts[0].name} 的 MOQ、打样和大货交期分别是多少？` : '本项目所有产品的标准 MOQ 和打样周期是什么？',

@@ -1,3 +1,5 @@
+import { QUOTATION_CURRENCY_VALUES } from '@/constants';
+import type { QuotationCurrency } from '@/types';
 import * as React from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -11,6 +13,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { CartonLoadingDialog } from '@/components/quotations/carton-loading-dialog';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Textarea } from '@/components/ui/textarea';
 import { apiDelete, apiGet, apiPost, apiPut, toErrorMessage } from '@/lib/api';
@@ -19,9 +22,12 @@ import { usePageTitle } from '@/hooks/use-ui';
 import { PRODUCT_IMPORT_TEMPLATE_URL, parseProductWorkbook } from '@/lib/product-excel';
 import { useAuthStore, selectIsAdmin } from '@/store/auth.store';
 import { useProjectStore } from '@/store/project.store';
-import type { Product, ProductImportResult, ProductPriceTier, ProductSpec } from '@/types';
+import { useI18n } from '@/i18n';
+import type { Product, ProductCarton, ProductImportResult, ProductPriceTier, ProductSpec } from '@/types';
 
 type SpecDraft = { code: string; name: string; value: string; unit: string };
+const cartonFields = ['lengthCm', 'widthCm', 'heightCm', 'pcsPerCarton', 'grossKg', 'netKg'] as const;
+type CartonDraft = Record<keyof ProductCarton, string>;
 type TierDraft = {
   minQuantity: string; maxQuantity: string; unitPrice: string;
   currency: ProductPriceTier['currency']; moq: string; leadTime: string;
@@ -29,14 +35,23 @@ type TierDraft = {
 type Draft = {
   id?: string; sku: string; name: string; category: string; description: string;
   status: 'active' | 'archived'; moq: string; leadTime: string; notes: string;
+  unitCost: string; unitCostCurrency: QuotationCurrency | '';
+  floorPrice: string; floorPriceCurrency: ProductPriceTier['currency'];
+  hsCode: string; taxRebateRate: string; carton: CartonDraft;
   specs: SpecDraft[]; priceTiers: TierDraft[];
 };
 
 function emptySpec(): SpecDraft { return { code: '', name: '', value: '', unit: '' }; }
 function emptyTier(): TierDraft { return { minQuantity: '', maxQuantity: '', unitPrice: '', currency: 'USD', moq: '', leadTime: '' }; }
+function cartonDraft(carton?: ProductCarton): CartonDraft {
+  return Object.fromEntries(cartonFields.map(key => [key, carton ? String(carton[key]) : ''])) as CartonDraft;
+}
 function makeEmptyDraft(): Draft {
   return {
     sku: '', name: '', category: '', description: '', status: 'active', moq: '', leadTime: '', notes: '',
+    unitCost: '', unitCostCurrency: '',
+    floorPrice: '', floorPriceCurrency: 'USD',
+    hsCode: '', taxRebateRate: '', carton: cartonDraft(),
     specs: [emptySpec()], priceTiers: [emptyTier()],
   };
 }
@@ -90,6 +105,7 @@ function priceSummary(product: Product): string {
 }
 
 export function ProductsPage(): React.JSX.Element {
+  const { t } = useI18n();
   usePageTitle('产品价格');
   const isAdmin = useAuthStore(selectIsAdmin);
   const project = useProjectStore((state) => state.activeProject);
@@ -126,10 +142,22 @@ export function ProductsPage(): React.JSX.Element {
     if (!editing || busy) return;
     setBusy(true);
     try {
+      const defined = cartonFields.filter(key => editing.carton[key] !== '');
+      if (defined.length > 0 && defined.length !== cartonFields.length) throw new Error(t('trade.cartonMissing'));
+      const carton = defined.length
+        ? Object.fromEntries(cartonFields.map(key => [key, Number(editing.carton[key])])) as unknown as ProductCarton
+        : null;
       const body = {
         sku: editing.sku.trim(), name: editing.name.trim(), category: editing.category.trim() || undefined,
         description: editing.description.trim() || undefined, status: editing.status,
         moq: editing.moq.trim() || undefined, leadTime: editing.leadTime.trim() || undefined, notes: editing.notes.trim() || undefined,
+        unitCost: editing.unitCost.trim() ? Number(editing.unitCost) : null,
+        unitCostCurrency: editing.unitCost.trim() ? editing.unitCostCurrency || null : null,
+        floorPrice: editing.floorPrice.trim() ? Number(editing.floorPrice) : null,
+        floorPriceCurrency: editing.floorPrice.trim() ? editing.floorPriceCurrency : null,
+        hsCode: editing.hsCode.trim() || null,
+        taxRebateRate: editing.taxRebateRate.trim() ? Number(editing.taxRebateRate) : null,
+        carton,
         specs: draftSpecs(editing.specs), priceTiers: draftTiers(editing.priceTiers),
       };
       if (!body.sku) throw new Error('请填写 SKU');
@@ -147,6 +175,13 @@ export function ProductsPage(): React.JSX.Element {
       id: product.id, sku: product.sku, name: product.name, category: product.category ?? '',
       description: product.description ?? '', status: product.status, moq: product.moq ?? '',
       leadTime: product.leadTime ?? '', notes: product.notes ?? '',
+      unitCost: product.unitCost === undefined ? '' : String(product.unitCost),
+      unitCostCurrency: product.unitCostCurrency ?? '',
+      floorPrice: product.floorPrice === undefined ? '' : String(product.floorPrice),
+      floorPriceCurrency: product.floorPriceCurrency ?? product.priceTiers[0]?.currency ?? 'USD',
+      hsCode: product.hsCode ?? '',
+      taxRebateRate: product.taxRebateRate === undefined ? '' : String(product.taxRebateRate),
+      carton: cartonDraft(product.carton),
       specs: product.specs.length ? product.specs.map((spec) => ({
         code: spec.code, name: spec.name, value: spec.value, unit: spec.unit ?? '',
       })) : [emptySpec()],
@@ -461,6 +496,21 @@ export function ProductsPage(): React.JSX.Element {
           </div>
 
           <div className="flex-1 space-y-4 overflow-y-auto p-4">
+            {(selectedProduct.hsCode || selectedProduct.taxRebateRate !== undefined || selectedProduct.carton) &&
+              <section className="space-y-2 rounded-lg border p-3" data-no-translate>
+                <h3 className="text-sm font-semibold">{t('trade.heading')}</h3>
+                <dl className="grid grid-cols-2 gap-2 text-xs">
+                  {selectedProduct.hsCode && <div><dt>{t('trade.hsCode')}</dt><dd>{selectedProduct.hsCode}</dd></div>}
+                  {selectedProduct.taxRebateRate !== undefined && <div>
+                    <dt>{t('trade.rebate')}</dt><dd>{selectedProduct.taxRebateRate}%</dd>
+                  </div>}
+                  {selectedProduct.carton && <div className="col-span-2">
+                    <dt>{t('trade.carton')}</dt>
+                    <dd>{selectedProduct.carton.lengthCm} × {selectedProduct.carton.widthCm} × {selectedProduct.carton.heightCm} cm</dd>
+                  </div>}
+                </dl>
+                <CartonLoadingDialog key={selectedProduct.id} product={selectedProduct} />
+              </section>}
             {/* MOQ & Lead Time Grid */}
             <div className="grid grid-cols-2 gap-2">
               <div className="rounded-lg border border-border/70 bg-surface/55 p-2.5">
@@ -481,6 +531,9 @@ export function ProductsPage(): React.JSX.Element {
                   {selectedProduct.priceTiers.length > 0 ? `${selectedProduct.priceTiers.length} 档` : '工程核价'}
                 </span>
               </div>
+              {selectedProduct.floorPrice !== undefined && selectedProduct.floorPriceCurrency && (
+                <p className="text-xs">{t('products.floorPrice')} · {selectedProduct.floorPriceCurrency} {selectedProduct.floorPrice}</p>
+              )}
               {selectedProduct.priceTiers.length > 0 ? (
                 <div className="divide-y divide-border/70 rounded-lg border border-border/80 bg-surface/35">
                   {selectedProduct.priceTiers.map((tier, idx) => (
@@ -608,6 +661,55 @@ export function ProductsPage(): React.JSX.Element {
         <DialogBody className="max-h-[70vh] space-y-4 overflow-y-auto">
           <div className="grid gap-3 sm:grid-cols-2"><div><Label>SKU *</Label><Input className="mt-1" value={editing?.sku ?? ''} onChange={(event) => setEditing((current) => current ? { ...current, sku: event.target.value } : current)} placeholder="例如 GB-POUCH-01" /></div><div><Label>产品名称 *</Label><Input className="mt-1" value={editing?.name ?? ''} onChange={(event) => setEditing((current) => current ? { ...current, name: event.target.value } : current)} /></div><div><Label>分类</Label><Input className="mt-1" value={editing?.category ?? ''} onChange={(event) => setEditing((current) => current ? { ...current, category: event.target.value } : current)} placeholder="例如 首饰袋" /></div><div><Label>状态</Label><Select value={editing?.status ?? 'active'} onValueChange={(value) => setEditing((current) => current ? { ...current, status: value as Draft['status'] } : current)}><SelectTrigger className="mt-1"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="active">启用</SelectItem><SelectItem value="archived">已归档</SelectItem></SelectContent></Select></div><div><Label>MOQ</Label><Input className="mt-1" value={editing?.moq ?? ''} onChange={(event) => setEditing((current) => current ? { ...current, moq: event.target.value } : current)} placeholder="例如 100 pcs" /></div><div><Label>交期</Label><Input className="mt-1" value={editing?.leadTime ?? ''} onChange={(event) => setEditing((current) => current ? { ...current, leadTime: event.target.value } : current)} placeholder="例如 25–30 days" /></div></div>
           <div><Label>说明</Label><Textarea className="mt-1" rows={2} value={editing?.description ?? ''} onChange={(event) => setEditing((current) => current ? { ...current, description: event.target.value } : current)} /></div>
+          <fieldset className="grid min-w-0 gap-3 rounded-md border p-3 sm:grid-cols-2" data-no-translate>
+            <legend className="px-1 text-sm font-semibold">{t('trade.heading')}</legend>
+            <label className="grid gap-1 text-sm" htmlFor="product-hs">{t('trade.hsCode')}
+              <Input id="product-hs" inputMode="numeric" maxLength={10} value={editing?.hsCode ?? ''}
+                onChange={event => setEditing(current => current ? { ...current, hsCode: event.target.value } : current)} />
+            </label>
+            <label className="grid gap-1 text-sm" htmlFor="product-tax-rebate">{t('trade.rebate')}
+              <Input id="product-tax-rebate" type="number" min={0} max={100} step="any" value={editing?.taxRebateRate ?? ''}
+                onChange={event => setEditing(current => current ? { ...current, taxRebateRate: event.target.value } : current)} />
+            </label>
+            {cartonFields.map(key => <label key={key} className="grid gap-1 text-sm" htmlFor={'product-carton-' + key}>
+              {t(`trade.${key}`)}
+              <Input id={'product-carton-' + key} type="number" min={0} step={key === 'pcsPerCarton' ? 1 : 'any'}
+                value={editing?.carton[key] ?? ''} onChange={event => setEditing(current => current
+                  ? { ...current, carton: { ...current.carton, [key]: event.target.value } } : current)} />
+            </label>)}
+          </fieldset>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <Label htmlFor="product-floor-price">{t('products.floorPrice')}</Label>
+              <Input id="product-floor-price" type="number" min="0" step="any" className="mt-1" value={editing?.floorPrice ?? ''}
+                onChange={event => setEditing(current => current ? { ...current, floorPrice: event.target.value } : current)} />
+            </div>
+            <div>
+              <Label htmlFor="product-floor-currency">{t('products.floorPriceCurrency')}</Label>
+              <Select value={editing?.floorPriceCurrency ?? 'USD'} onValueChange={value => setEditing(current => current ? { ...current, floorPriceCurrency: value as ProductPriceTier['currency'] } : current)}>
+                <SelectTrigger id="product-floor-currency" className="mt-1"><SelectValue /></SelectTrigger>
+                <SelectContent>{(['USD', 'EUR', 'GBP', 'CNY'] as const).map(currency => <SelectItem key={currency} value={currency}>{currency}</SelectItem>)}</SelectContent>
+              </Select>
+            </div>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <Label htmlFor="product-unit-cost">{t('products.unitCost')}</Label>
+              <Input id="product-unit-cost" type="number" min="0" step="any" className="mt-1" value={editing?.unitCost ?? ''}
+                onChange={event => setEditing(current => current ? { ...current, unitCost: event.target.value } : current)} />
+            </div>
+            <div>
+              <Label htmlFor="product-unit-cost-currency">{t('products.unitCostCurrency')}</Label>
+              <Select value={editing?.unitCostCurrency || '__unknown__'} onValueChange={value => setEditing(current => current
+                ? { ...current, unitCostCurrency: value === '__unknown__' ? '' : value as QuotationCurrency } : current)}>
+                <SelectTrigger id="product-unit-cost-currency" className="mt-1"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="__unknown__">{t('products.unitCostCurrencyUnknown')}</SelectItem>
+                  {QUOTATION_CURRENCY_VALUES.map(currency => <SelectItem key={currency} value={currency}>{currency}</SelectItem>)}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
           <section className="rounded-lg border bg-muted/20 p-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div><Label>规格字段</Label><p className="text-xs text-muted-foreground">用于回复询盘时引用，不写进知识库事实。没有规格可直接留空。</p></div>

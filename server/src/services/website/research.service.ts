@@ -1,3 +1,4 @@
+import { trackBackgroundRun } from '../../background/in-flight';
 import {createHash,randomUUID} from 'node:crypto';
 import mongoose,{Types} from 'mongoose';
 import {z} from 'zod';
@@ -233,5 +234,5 @@ export async function processWebsiteResearch(id?:string,fetcher:WebsiteFetcher=f
  }catch(e){if((e as WebsiteError).code!=='interrupted')await WebsiteResearch.updateOne(fence,{$set:{state:'failed',stage:'未完成',error:e instanceof WebsiteError?e.message:'官网调查未完成，请稍后重试'},$unset:{leaseToken:1,leaseUntil:1},$inc:{version:1}});}
 }
 let timer:ReturnType<typeof setInterval>|undefined,busy=false;
-export function startWebsiteResearchWorker(){if(timer||process.env.NODE_ENV==='test'||process.env.NODE_TEST_CONTEXT)return;timer=setInterval(()=>{if(busy||mongoose.connection.readyState!==1)return;busy=true;void processWebsiteResearch().catch(()=>undefined).finally(()=>{busy=false;});},2000);timer.unref();}
+export function startWebsiteResearchWorker(){if(timer||process.env.NODE_ENV==='test'||process.env.NODE_TEST_CONTEXT)return;timer=setInterval(()=>{if(busy||mongoose.connection.readyState!==1)return;busy=true;void trackBackgroundRun(() => processWebsiteResearch()).catch(()=>undefined).finally(()=>{busy=false;});},2000);timer.unref();}
 export function stopWebsiteResearchWorker(){if(!timer)return;clearInterval(timer);timer=undefined;}

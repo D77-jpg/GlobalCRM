@@ -75,12 +75,16 @@ before(async () => {
     limits: { users: 5, projects: 2, monthlyEmails: 5000, monthlyAiTokens: 1_000_000, storageBytes: 5 * 1024 ** 3 },
     subscriptionStatus: 'active',
   });
+  const { ensureDefaultOrganization } = await import('../src/services/organization.service');
+  const organization = await ensureDefaultOrganization();
   const project = await models.Project.create({
+    organizationId: organization._id,
     organizationId: org._id, name: 'P3 E2E Project', slug: 'p3-e2e-project', code: 'P3E2E',
     companyName: 'P3 E2E Trading', mailProfileKey: 'default',
   });
   projectId = String(project._id);
   await models.User.create({
+    organizationId: organization._id,
     username: 'p3-e2e-admin', passwordHash: await hashPassword('P3-E2E-Str0ng-Pass!'), displayName: 'P3 E2E Admin',
     role: 'admin', organizationId: org._id, projectIds: [project._id], defaultProjectId: project._id,
   });
@@ -189,4 +193,20 @@ test('login → import customer → send → receive reply → quote', async () 
   assert.ok(types.includes('letter'), 'timeline contains sent outreach');
   assert.ok(types.includes('mail_received'), 'timeline contains inbound reply');
   assert.ok(types.includes('quotation'), 'timeline contains quotation');
+});
+
+test('concurrent HTTP requests get distinct automatic quote numbers while explicit duplicates still conflict', async () => {
+  const customer = await request('POST', '/customers', {
+    name: 'Fictional concurrent quotation buyer', email: 'concurrent-quotation@example.test',
+  });
+  assert.equal(customer.status, 201);
+  const id = customer.json.data.id;
+  const path = `/customers/${id}/quotations`;
+  const body = { title: 'Concurrent quote', currency: 'USD', items: [{ productName: 'Fixture SKU', quantity: 2, unitPrice: 1.25 }] };
+  const responses = await Promise.all(Array.from({ length: 8 }, () => request('POST', path, body)));
+  assert.ok(responses.every(response => response.status === 201));
+  const numbers = responses.map(response => response.json.data.quotationNo);
+  assert.equal(new Set(numbers).size, responses.length);
+  assert.ok(numbers.every(number => /^QT-\d{8}-\d{3,}$/.test(number)));
+  assert.equal((await request('POST', path, { ...body, quotationNo: numbers[0] })).status, 409);
 });

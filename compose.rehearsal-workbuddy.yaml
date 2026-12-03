@@ -1,0 +1,56 @@
+# Selected only by the isolated development launcher. CRM and Mongo retain their internal network.
+services:
+  server:
+    environment:
+      DEEPSEEK_RELAY_BASE_URL: http://workbuddy-model:7863/deepseek
+  worker:
+    environment:
+      DEEPSEEK_RELAY_BASE_URL: http://workbuddy-model:7863/deepseek
+  workbuddy-model:
+    image: ${REHEARSAL_WEB_IMAGE:?Use the rehearsal launcher}
+    entrypoint: ["nginx", "-g", "daemon off;"]
+    networks: [internal, rehearsal_ingress]
+    extra_hosts:
+      - "workbuddy-host:host-gateway"
+    configs:
+      - source: workbuddy_relay
+        target: /etc/nginx/nginx.conf
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:7863/ready"]
+configs:
+  workbuddy_relay:
+    content: |
+      pid /tmp/nginx.pid;
+      events {}
+      http {
+        access_log off;
+        error_log /dev/null;
+        server {
+          listen 7863;
+          location = /ready { return 204; }
+          location ~ ^/deepseek/(models|responses|chat/completions)$$ {
+            limit_except GET POST { deny all; }
+            resolver 127.0.0.11 valid=60s ipv6=off;
+            set $$official_host api.deepseek.com;
+            proxy_pass https://$$official_host/$$1;
+            proxy_set_header Host api.deepseek.com;
+            proxy_ssl_server_name on;
+            proxy_ssl_name api.deepseek.com;
+            proxy_ssl_verify on;
+            proxy_ssl_trusted_certificate /etc/ssl/certs/ca-certificates.crt;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_buffering off;
+            proxy_read_timeout 180s;
+          }
+          location ~ ^/v1/(models|responses|chat/completions)$$ {
+            limit_except GET POST { deny all; }
+            proxy_pass http://workbuddy-host:7863;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_buffering off;
+            proxy_read_timeout 180s;
+          }
+          location / { return 404; }
+        }
+      }

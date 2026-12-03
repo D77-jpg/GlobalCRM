@@ -226,7 +226,7 @@ export function MailThreadAnalysisView({ analysisId, onRecordsChanged }: { analy
     <AlertDialog open={confirmAction !== null} onOpenChange={(open) => { if (!open) { setConfirmAction(null); setReviewed(false); } }}>
       <AlertDialogContent><AlertDialogHeader><AlertDialogTitle>{confirmAction === 'reply' ? '确认保存回复草稿？' : confirmAction === 'status' ? '确认更新客户状态？' : '确认保存跟进记录？'}</AlertDialogTitle><AlertDialogDescription>{confirmAction === 'reply' ? '回复将保存到草稿箱，并保留原邮件会话。不会立即发送。' : confirmAction === 'status' ? `将客户状态更新为“${CUSTOMER_STATUS_OPTIONS.find((item) => item.value === customerStatus)?.label ?? customerStatus}”。` : blocked ? '只记录退订、退信、拒绝或垃圾邮件结果，不会安排未来营销跟进。' : `将保存沟通结果${nextFollowUpAt ? `，并安排 ${formatDateTime(new Date(nextFollowUpAt))} 跟进` : ''}。`}</AlertDialogDescription></AlertDialogHeader>
         <label className="flex cursor-pointer items-start gap-2 rounded-md border p-3 text-sm"><Checkbox checked={reviewed} onCheckedChange={(value) => setReviewed(value === true)} /><span>我已核对以上可编辑内容，确认保存本次选择的内容。</span></label>
-        <p className="text-xs text-muted-foreground">操作会记录审批人、时间和结果，并受项目权限与幂等保护。邮件不会直接发送。</p>
+        <p className="text-xs text-muted-foreground">操作会记录审批人、时间与结果；确认后仅保存草稿，不会自动发送。</p>
         <AlertDialogFooter><AlertDialogCancel disabled={saving}>返回核对</AlertDialogCancel><AlertDialogAction disabled={!reviewed || saving} onClick={(event) => { event.preventDefault(); void confirm(); }}>{saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}确认保存</AlertDialogAction></AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

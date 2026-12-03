@@ -7,7 +7,7 @@ on:
   push:
     branches: [codex/genesis-integration-release, main]
   pull_request:
-    branches: [main]
+    branches: [main, 'feat/globalsite-upgrade-*']
 
 jobs:
   server:
@@ -67,6 +67,9 @@ jobs:
           npm run test:health
           npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/prospecting-profiles.test.ts tests/prospecting.test.ts tests/security-hardening.test.ts tests/health-readiness.test.ts
           npm run test:ai-settings
+          npm run test:similar-deals
+          npm run test:inbound-specifications
+          npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/inbound-similar-deals.test.ts tests/inbound-comparison-attachments.test.ts tests/inbound-specifications.test.ts
           npm run test:website-research
           npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/website-research.test.ts tests/website-public-web.test.ts tests/fixtures/website-research/local-retrieval.ts
       - name: Knowledge evaluation fixture and metric contracts (no holdout tuning)
@@ -95,6 +98,7 @@ jobs:
           echo "KNOWLEDGE_TOKENIZER_DIR=$PWD/.cache/knowledge-parser/assets" >> "$GITHUB_ENV"
       - name: Isolated document/OCR/lease recovery and mailbox ACL regression
         run: |
+          npm run test:comparison-attachments
           npm run test:knowledge-retrieval
           npm run test:knowledge-index
           npm run test:knowledge-ingestion
@@ -105,10 +109,58 @@ jobs:
         run: npm run test:template-feedback
       - name: P3 migration and revenue-path E2E gate
         run: npm run test:p3
+      - name: Workbench regression
+        run: npm run test:workbench
+      - name: Account migration, mail attribution and Deal workflow
+        run: npm run test:account-deals
+      - name: Sales team, quotation approval and customer pool workflow
+        run: npm run test:sales-governance
+      - name: Sample version, carrier, reminder and fee credit workflow
+        run: npm run test:sample-orders
+      - name: Pro forma invoices, private receipt and two-person payment review
+        run: npm run test:fulfillment-payments
+      - name: Export documents, bill release and reorder workflow
+        run: npm run test:trade-shipment
+      - name: Request correlation and log privacy regression
+        run: npm run test:observability
+      - name: Buyer preference source permissions, extraction and approval
+        run: |
+          npm run test:memory-automation
+          npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/customer-memory-automation.test.ts
+      - name: Natural-language previews, delegation and original approval boundary
+        run: |
+          npm run test:controlled-chat
+          npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/controlled-chat.test.ts
+      - name: Grounded business answers, exact list fields and bounded repair
+        run: |
+          node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/business-answer-plan.test.ts tests/business-answer-response.test.ts tests/business-answer-grounding.test.ts
+          npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/business-answer-plan.test.ts tests/business-answer-response.test.ts tests/business-answer-grounding.test.ts tests/agent.test.ts
+      - name: Authorized saved RFQ discovery, detail reads and fresh follow-ups
+        run: |
+          node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/rfq-agent-context.test.ts
+          npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/rfq-agent-context.test.ts
+      - name: Saved quotation context, complete line evidence and changed-source rejection
+        run: |
+          node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/quotation-agent-context.test.ts
+          npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/quotation-agent-context.test.ts
+      - name: Bounded buyer preference mail scans at thirty thousand accounts
+        run: |
+          node --require ./tests/isolated-env.cjs --require ./tests/os-user-info.cjs --import tsx --test tests/customer-memory-capacity.test.ts
+          npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/customer-memory-capacity.test.ts
+      - name: Source-bound business reply strategies and human selection
+        run: |
+          npm run test:reply-strategies
+          npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/reply-strategies.test.ts
+      - name: Opt-in daily deal briefing authority, schedule, leases and live visibility
+        run: |
+          npm run test:deal-briefing
+          npx tsc --noEmit --strict --esModuleInterop --skipLibCheck --target ES2022 --module CommonJS --moduleResolution Node tests/deal-briefing.test.ts
       - name: TypeScript typecheck
         run: npm run typecheck
       - name: Production build（服务端）
         run: npm run build
+      - name: Built CommonJS customer memory import-order regression
+        run: node tests/customer-memory-module-loading.cjs
 
   operations:
     runs-on: ubuntu-latest
@@ -120,8 +172,12 @@ jobs:
       - name: H-12 Mongo backup and H-13 container safety tests (skip=0)
         run: |
           node --test scripts/mongo-backup.test.cjs scripts/docker-runtime.test.cjs
-      - name: Compose validates using placeholder configuration only
-        run: docker compose --env-file production.env.example config --quiet
+      - name: Compose validates using placeholder and isolated fixture configuration
+        run: |
+          docker compose --env-file production.env.example config --quiet
+          docker compose --env-file staging.env.example --env-file release-images.env.example -f compose.yaml -f compose.release.yaml config --quiet
+          node scripts/rehearsal-compose.cjs development ci config
+          node scripts/rehearsal-compose.cjs staging ci config
       - name: Verify fresh production Compose and transaction-backed migrations
         run: |
           set -euo pipefail
@@ -189,6 +245,10 @@ jobs:
         run: npm run test:agent-content
       - name: Agent workflow regression
         run: npm run test:agent-workflow
+      - name: Business reply option edits and request recovery
+        run: npm run test:reply-strategies
+      - name: Personal briefing visibility and safe navigation
+        run: npm run test:deal-briefing
       - name: ESLint（前端代码检查）
         run: npm run lint
       - name: Production build（含 typecheck）

@@ -10,6 +10,7 @@
  * - 日期 / 负责人等可空字段的清除由调用方把空串或哨兵值映射成 null / []
  */
 import * as React from 'react';
+import { useWorkspaceDirty } from '@/components/workspace/workspace-context';
 import { Pencil } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
@@ -87,6 +88,7 @@ export function EditableInfoRow({
   const [draft, setDraft] = React.useState(raw);
   const [saving, setSaving] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
+  useWorkspaceDirty(saving || editing && draft !== raw);
   const textRef = React.useRef<HTMLInputElement | null>(null);
   const areaRef = React.useRef<HTMLTextAreaElement | null>(null);
 

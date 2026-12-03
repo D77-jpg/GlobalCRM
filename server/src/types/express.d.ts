@@ -18,6 +18,7 @@ export interface AuthUser {
   isPlatformAdmin?: boolean;
   /** requireProject 解析后的当前项目；业务接口必须存在。 */
   projectId?: string;
+  managedSalesUserIds?: string[];
 }
 
 export interface ActiveProject {

@@ -9,6 +9,7 @@ const inquiry = new Schema<any>({
 inquiry.index({ organizationId: 1, projectId: 1, sourceSystem: 1, externalInquiryId: 1 }, { unique: true });
 inquiry.index({ organizationId: 1, projectId: 1, customerId: 1, _id: -1 });
 inquiry.index({ organizationId: 1, projectId: 1, notifyUserIds: 1, _id: -1 });
+inquiry.index({ organizationId: 1, projectId: 1, submittedAt: -1, _id: -1 }, { name: 'inbox_inquiry_order' });
 export const IntegrationInquiry = model<any>('IntegrationInquiry', inquiry);
 const job = new Schema<any>({
     projectId: { type: Schema.Types.ObjectId, required: true }, inquiryId: { type: Schema.Types.ObjectId, required: true },

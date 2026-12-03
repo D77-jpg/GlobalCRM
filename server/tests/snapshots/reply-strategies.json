@@ -1,0 +1,4 @@
+{
+  "resultKeys": ["errorCode", "id", "scope", "selectedKey", "source", "status", "strategies", "version"],
+  "strategyKeys": ["bodyText", "checks", "key", "nextStep", "objective", "rationale", "sourceIds", "subject", "title", "tradeOff"]
+}

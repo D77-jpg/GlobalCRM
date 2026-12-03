@@ -1,5 +1,6 @@
 import {htmlToPlainText, formatDateTime} from '@/lib/format';
 import {KnowledgeReviewPanel} from '@/components/agent/knowledge-review';
+import { downloadFile } from '@/lib/download';
 /**
  * 发送 / 审核开发信弹窗
  * ------------------------------------------------------------------
@@ -18,6 +19,7 @@ import {KnowledgeReviewPanel} from '@/components/agent/knowledge-review';
  *    不通过只记录结论并把草稿移出待处理清单，可一键撤销或改为通过
  */
 import * as React from 'react';
+import { useWorkspaceDirty, useWorkspacePage } from '@/components/workspace/workspace-context';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { toast } from 'sonner';
@@ -67,7 +69,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { CustomerStatusBadge } from '@/components/common/status-badge';
 import { LetterEditor, type LetterEditorHandle } from './letter-editor';
 import { PlaceholderBar } from './placeholder-bar';
-import { sendLetterSchema, type SendLetterFormValues } from '@/lib/validators';
+import { sendLetterSchema, splitCopyRecipients, type SendLetterFormValues } from '@/lib/validators';
+import { useI18n } from '@/i18n';
 import { buildPlaceholderValues, findMissingPlaceholders, renderTemplate } from '@/lib/placeholder';
 import { apiGet, apiPost, toErrorMessage } from '@/lib/api';
 import { createClientId, removeStorage } from '@/lib/utils';
@@ -87,7 +90,7 @@ import {
   withSignatureLogo,
 } from '@/constants';
 import { useAuthStore } from '@/store/auth.store';
-import type { CurrentMailSender, Customer, CustomerAttachment, DevelopmentLetter, LetterReview, SendLetterResult } from '@/types';
+import type { CurrentMailSender, Customer, CustomerAttachment, DevelopmentLetter, LetterReview, RenderedLetter, SendLetterResult } from '@/types';
 
 export interface FlaggedExcerptItem {
   text: string;
@@ -106,7 +109,7 @@ export interface SendLetterDialogProps {
   /** 需要业务员重点修改的句子列表（打开编辑框时自动定位到第一句，也可逐句跳转） */
   highlightExcerpts?: Array<string | FlaggedExcerptItem>;
   /** 发送 / 存草稿成功后回调，父级据此刷新历史列表与客户信息 */
-  reply?: { id: string; subject: string; from: string };
+  reply?: { id: string; subject: string; from: string; cc?: string[] };
   onSent?: (result: SendLetterResult) => void;
   /** 审核结论（通过 / 不通过 / 撤销）写入后回调，父级据此刷新待审核草稿列表 */
   onReviewed?: (letter: DevelopmentLetter) => void;
@@ -272,6 +275,13 @@ function notifyLetterResult(result: SendLetterResult, asDraft: boolean): void {
   }
 }
 
+function copyFields(values: Pick<SendLetterFormValues, 'cc' | 'bcc'>) {
+  return {
+    cc: values.cc === undefined ? undefined : splitCopyRecipients(values.cc),
+    bcc: values.bcc === undefined ? undefined : splitCopyRecipients(values.bcc),
+  };
+}
+
 export function SendLetterDialog({
   open,
   onOpenChange,
@@ -286,9 +296,12 @@ export function SendLetterDialog({
   onAdvanceNext,
   onNavigateQueue,
 }: SendLetterDialogProps): React.JSX.Element {
+  const { t } = useI18n();
   const sendLetter = useLetterStore((state) => state.sendLetter);
   const resendLetter = useLetterStore((state) => state.resendLetter);
   const sending = useLetterStore((state) => state.sending);
+  const workspace = useWorkspacePage();
+  const shortcutActive = !workspace || workspace.focused && workspace.visible;
 
   const placeholderDefs = useMetaStore(selectPlaceholderDefs);
   const company = useMetaStore(selectCompany);
@@ -313,6 +326,7 @@ export function SendLetterDialog({
   const [activeLetter, setActiveLetter] = React.useState<DevelopmentLetter | null>(letter);
   React.useEffect(() => { setActiveLetter(letter); }, [letter]);
   const [activeTab, setActiveTab] = React.useState<'edit' | 'preview' | 'bilingual' | 'compare'>('edit');
+  const [replyPreview, setReplyPreview] = React.useState<{ key: string; html?: string; error?: string } | null>(null);
   const [regeneratingAngle, setRegeneratingAngle] = React.useState<string | null>(null);
   const [rewriteInstruction, setRewriteInstruction] = React.useState('');
   const [previousSnapshot, setPreviousSnapshot] = React.useState<{ subject: string; contentText: string } | null>(null);
@@ -328,7 +342,7 @@ export function SendLetterDialog({
   const [senderError, setSenderError] = React.useState<string | null>(null);
   /** 草稿审核结论与「审核时的那份内容」，用于判断通过后又改过东西 */
   const [review, setReview] = React.useState<LetterReview | null>(null);
-  const [reviewBaseline, setReviewBaseline] = React.useState<{ subject: string; content: string; recipientEmail: string } | null>(null);
+  const [reviewBaseline, setReviewBaseline] = React.useState<Pick<SendLetterFormValues, 'subject' | 'content' | 'recipientEmail' | 'cc' | 'bcc'> | null>(null);
   const [reviewStale, setReviewStale] = React.useState(false);
   const [reviewBusy, setReviewBusy] = React.useState(false);
   const reviewLock = React.useRef(false);
@@ -344,7 +358,7 @@ export function SendLetterDialog({
     reset,
     watch,
     setValue,
-    formState: { errors },
+    formState: { errors, isDirty, isSubmitting },
   } = useForm<SendLetterFormValues>({
     resolver: zodResolver(sendLetterSchema),
     defaultValues: {
@@ -357,11 +371,14 @@ export function SendLetterDialog({
     mode: 'onBlur',
   });
 
+  useWorkspaceDirty(open && (isDirty || isSubmitting));
   /* ---------------------------- 打开时初始化 ---------------------------- */
 
   // 只依赖 id：避免列表刷新导致 customer 对象引用变化时把用户正在写的内容重置掉
   const customerId = customer?.id;
   const letterId = activeLetter?.id;
+  const quotationReply = Boolean(activeLetter?.quotationAttachment);
+  const canEditCopies = Boolean(reply || activeLetter?.replyToMailId);
 
   React.useEffect(() => {
     if (!open) return;
@@ -382,8 +399,12 @@ export function SendLetterDialog({
     const signerName = authUser?.displayName || senderStatus?.account?.displayName || '';
     const values: SendLetterFormValues = {
       subject: reply ? (/^re:/i.test(reply.subject) ? reply.subject : 'Re: ' + reply.subject) : source.subject ?? '',
-      content: reply ? '' : appendSignatureHtml(source.content ?? '', signerName, signature),
+      content: reply ? initialDraft?.content ?? '' : quotationReply ? source.content ?? '' : appendSignatureHtml(source.content ?? '', signerName, signature),
       recipientEmail: reply?.from ?? activeLetter?.recipientEmail ?? customer?.email ?? '',
+      ...(canEditCopies ? {
+        cc: (reply?.cc ?? activeLetter?.cc ?? []).join(', '),
+        bcc: (activeLetter?.bcc ?? []).join(', '),
+      } : {}),
       // 只有「待开发」客户才需要推进状态，已联系及之后的客户默认关掉更贴合直觉
       markAsDeveloped: customer?.status === 'pending',
       saveAsDraft: false,
@@ -393,19 +414,19 @@ export function SendLetterDialog({
     // 审核结论跟着草稿走；基线取打开时的内容，之后一旦改动就视为「需重新审核」
     setReview(activeLetter?.review ?? null);
     setReviewStale(Boolean(activeLetter?.reviewStale));
-    setReviewBaseline(activeLetter ? { subject: values.subject, content: values.content, recipientEmail: values.recipientEmail } : null);
+    setReviewBaseline(activeLetter ? values : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 仅在「打开 / 客户 / 原信」变化时重建表单
-  }, [open, customerId, letterId, initialDraft?.analysisId, reply?.id, reset, signature, defaultTemplate]);
+  }, [open, customerId, letterId, initialDraft?.analysisId, reply?.id, reset, signature, defaultTemplate, quotationReply]);
 
   // 加载当前客户的可附加资料文件（最多选择 5 份随开发信发送）
   React.useEffect(() => {
-    if (!open || !customerId) { setAttachments([]); return; }
+    if (!open || !customerId || quotationReply) { setAttachments([]); return; }
     let active = true;
     void apiGet<CustomerAttachment[]>(`/customers/${customerId}/attachments`)
       .then((rows) => { if (active) setAttachments(Array.isArray(rows) ? rows : []); })
       .catch(() => { if (active) setAttachments([]); });
     return () => { active = false; };
-  }, [open, customerId]);
+  }, [open, customerId, quotationReply]);
 
   React.useEffect(() => {
     if (!open) return;
@@ -433,6 +454,8 @@ export function SendLetterDialog({
   const subject = watch('subject');
   const content = watch('content');
   const recipientEmail = watch('recipientEmail');
+  const cc = watch('cc');
+  const bcc = watch('bcc');
   const markAsDeveloped = watch('markAsDeveloped');
   // Attribution is explicit, never reconstructed from matching historical text.
   // Editing the imported copy or a later template update removes the candidate.
@@ -446,6 +469,20 @@ export function SendLetterDialog({
 
   const debouncedContent = useDebouncedValue(content ?? '', 250);
   const debouncedSubject = useDebouncedValue(subject ?? '', 250);
+  const replyPreviewKey = JSON.stringify([letterId, customerId, debouncedSubject, debouncedContent, recipientEmail]);
+  const currentReplyPreview = replyPreview?.key === replyPreviewKey ? replyPreview : null;
+
+  React.useEffect(() => {
+    if (!open || !quotationReply || activeTab !== 'preview' || !customerId) return;
+    let active = true;
+    void apiPost<RenderedLetter>('/letters/preview', {
+      customerId, subject: debouncedSubject, content: debouncedContent, recipientEmail, mailKind: 'inbound_reply',
+    }).then(
+      (rendered) => { if (active) setReplyPreview({ key: replyPreviewKey, html: rendered.html }); },
+      (error: unknown) => { if (active) setReplyPreview({ key: replyPreviewKey, error: toErrorMessage(error, t('inbox.previewError')) }); },
+    );
+    return () => { active = false; };
+  }, [open, quotationReply, activeTab, customerId, debouncedSubject, debouncedContent, recipientEmail, replyPreviewKey, t]);
 
   const preview = React.useMemo(
     () => ({
@@ -504,6 +541,7 @@ export function SendLetterDialog({
     (subject ?? '') !== reviewBaseline?.subject
     || (content ?? '') !== reviewBaseline?.content
     || (recipientEmail ?? '') !== reviewBaseline?.recipientEmail
+    || cc !== reviewBaseline?.cc || bcc !== reviewBaseline?.bcc
   );
   const liveStyle = React.useMemo(
     () => analyzeLiveDraftStyle(englishBody, activeLetter?.outreachStep ?? initialDraft?.outreachStep),
@@ -587,8 +625,12 @@ export function SendLetterDialog({
             subject: values.subject,
             content: values.content,
             recipientEmail: values.recipientEmail,
+            ...copyFields(values),
             markAsDeveloped: values.markAsDeveloped,
             attachmentIds,
+            ...(activeLetter.quotationAttachment ? { quotation: {
+              quotationId: activeLetter.quotationAttachment.quotationId, version: activeLetter.quotationAttachment.version,
+            } } : {}),
           })
         : sendLetter({
             customerId: customer!.id,
@@ -604,6 +646,7 @@ export function SendLetterDialog({
             subject: values.subject,
             content: values.content,
             recipientEmail: values.recipientEmail,
+            ...copyFields(values),
             markAsDeveloped: values.markAsDeveloped,
             saveAsDraft: asDraft,
             attachmentIds,
@@ -614,7 +657,6 @@ export function SendLetterDialog({
 
   const submit = React.useCallback(
     async (asDraft: boolean) => {
-      if (reply && asDraft) return;
       if (!customer) {
         setServerError('缺少客户信息，无法发送开发信');
         return;
@@ -633,7 +675,7 @@ export function SendLetterDialog({
             // 内容落库后审核基线随之更新；后端会清掉失效的通过结论
             setReview(result.letter.review ?? null);
             setReviewStale(false);
-            setReviewBaseline({ subject: result.letter.subject, content: values.content, recipientEmail: values.recipientEmail });
+            setReviewBaseline({ ...values, subject: result.letter.subject });
           }
           notifyLetterResult(result, asDraft);
 
@@ -648,7 +690,7 @@ export function SendLetterDialog({
         } finally { submitLock.current = false; }
       })();
     },
-    [canSend, customer, dispatchLetter, reply, scheduledAt, senderError, senderStatus?.reason, handleSubmit, onSent, onOpenChange],
+    [canSend, customer, dispatchLetter, scheduledAt, senderError, senderStatus?.reason, handleSubmit, onSent, onOpenChange],
   );
 
   /**
@@ -720,10 +762,14 @@ export function SendLetterDialog({
             subject: values.subject,
             content: values.content,
             recipientEmail: values.recipientEmail,
+            ...copyFields(values),
+            ...(activeLetter.quotationAttachment ? { quotation: {
+              quotationId: activeLetter.quotationAttachment.quotationId, version: activeLetter.quotationAttachment.version,
+            } } : {}),
           });
           setReview(updated.review ?? null);
           setReviewStale(false);
-          setReviewBaseline({ subject: values.subject, content: values.content, recipientEmail: values.recipientEmail });
+          setReviewBaseline(values);
           onReviewed?.(updated);
 
           if (!canSend) {
@@ -802,7 +848,7 @@ export function SendLetterDialog({
   }, open && !sending);
 
   React.useEffect(() => {
-    if (!open) return;
+    if (!open || !shortcutActive) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
         event.preventDefault();
@@ -817,7 +863,7 @@ export function SendLetterDialog({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onNavigateQueue, primaryAction, queueProgress?.hasNext, queueProgress?.hasPrev]);
+  }, [open, shortcutActive, onNavigateQueue, primaryAction, queueProgress?.hasNext, queueProgress?.hasPrev]);
 
   const handleOpenChange = React.useCallback(
     (next: boolean) => {
@@ -842,12 +888,12 @@ export function SendLetterDialog({
       const template = templateItems.find((item) => item.id === id);
       if (!template) return;
       setValue('subject', reply ? (/^re:/i.test(reply.subject) ? reply.subject : 'Re: ' + reply.subject) : template.subject ?? '', { shouldValidate: true, shouldDirty: true });
-      setValue('content', reply ? (template.content ?? '') : appendSignatureHtml(template.content ?? '', authUser?.displayName || senderStatus?.account?.displayName || '', signature), { shouldValidate: true, shouldDirty: true });
+      setValue('content', reply || quotationReply ? (template.content ?? '') : appendSignatureHtml(template.content ?? '', authUser?.displayName || senderStatus?.account?.displayName || '', signature), { shouldValidate: true, shouldDirty: true });
       setAppliedTemplateId(reply || letter ? null : template.id);
       setActiveTab('edit');
       toast.success('已导入模板', { description: template.name });
     },
-    [templateItems, setValue, reply, letter, senderStatus?.account?.displayName, authUser?.displayName, signature],
+    [templateItems, setValue, reply, letter, senderStatus?.account?.displayName, authUser?.displayName, signature, quotationReply],
   );
 
   const contentLength = (content ?? '').replace(/<[^>]*>/g, '').replace(/&nbsp;/gi, ' ').trim().length;
@@ -909,6 +955,13 @@ export function SendLetterDialog({
         <DialogBody ref={bodyRef} className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_21rem]">
           {/* ---------------- 左栏：核对要发给客户的内容 ---------------- */}
           <div className="min-w-0 space-y-4">
+            {activeLetter?.quotationAttachment && <div className="flex flex-wrap items-center gap-2 rounded-md border p-3">
+              <Button type="button" variant="outline" className="min-h-11" onClick={() => {
+                const quote = activeLetter.quotationAttachment!;
+                void downloadFile('/letters/' + activeLetter.id + '/quotation', quote.quotationNo + '.pdf')
+                  .catch(reason => toast.error(toErrorMessage(reason)));
+              }}>{t('inbox.previewQuote', { number: activeLetter.quotationAttachment.quotationNo })}</Button>
+            </div>}
             {customer ? (
               <RecipientSenderCard
                 customer={customer}
@@ -991,13 +1044,22 @@ export function SendLetterDialog({
                     autoComplete="off"
                     invalid={Boolean(errors.recipientEmail)}
                     {...register('recipientEmail')}
-                    readOnly={!!reply}
+                    readOnly={canEditCopies || quotationReply}
                   />
                   <FieldMessage
                     error={errors.recipientEmail?.message}
-                    hint={reply ? '回复地址取原邮件发件人' : customer?.email ? '默认取客户档案邮箱，可临时修改' : '该客户未填写邮箱，请手动输入收件地址'}
+                    hint={quotationReply ? t('inbox.quotationRecipient')
+                      : canEditCopies ? '回复地址取原邮件发件人'
+                        : customer?.email ? '默认取客户档案邮箱，可临时修改' : '该客户未填写邮箱，请手动输入收件地址'}
                   />
                 </div>
+                {canEditCopies && (['cc', 'bcc'] as const).map(field => (
+                  <div key={field}>
+                    <Label htmlFor={`letter-${field}`} invalid={Boolean(errors[field])}>{t(field === 'cc' ? 'mail.copy' : 'mail.blindCopy')}</Label>
+                    <Input id={`letter-${field}`} className="mt-1.5" autoComplete="off" invalid={Boolean(errors[field])} {...register(field)} />
+                    <FieldMessage error={errors[field]?.message} hint={t('mail.copyHint')} />
+                  </div>
+                ))}
 
                 <div className="sm:col-span-2">
                   <div className="flex items-baseline justify-between gap-2">
@@ -1086,6 +1148,7 @@ export function SendLetterDialog({
 
                       <div id="letter-content" className="mt-2">
                         <LetterEditor
+                          key={letterId}
                           ref={editorRef}
                           className={isDraftReview ? 'min-h-[20rem]' : undefined}
                           value={content ?? ''}
@@ -1094,8 +1157,10 @@ export function SendLetterDialog({
                           placeholder="写信正文…点击上方按钮可插入客户信息占位符"
                           invalid={Boolean(errors.content)}
                           readOnly={sending}
+                          quotationReply={quotationReply}
                         />
                       </div>
+                      {quotationReply && <p className="text-xs text-muted-foreground">{t('inbox.signatureInPreview')}</p>}
                       <FieldMessage error={errors.content?.message} />
                       {/* 实时字数与文风反馈条（回复客户场景不套用陌生开发信字数限制） */}
                       {!reply ? (
@@ -1143,14 +1208,19 @@ export function SendLetterDialog({
                         <p className="text-xs text-muted-foreground">
                           收件人：<span className="font-medium text-foreground">{recipientEmail || '（未填写）'}</span>
                         </p>
+                        {cc && <p className="break-all text-xs">{t('mail.copy')} · {cc}</p>}
+                        {bcc && <p className="break-all text-xs">{t('mail.blindCopy')} · {bcc}</p>}
                         <p className="text-sm font-semibold">{preview.subject || '（未填写主题）'}</p>
                       </div>
 
-                      {preview.html.trim() ? (
+                      {quotationReply && !currentReplyPreview?.html ? (
+                        <p role={currentReplyPreview?.error ? 'alert' : 'status'} className="px-4 py-8 text-center text-sm text-muted-foreground">
+                          {currentReplyPreview?.error ?? t('inbox.loadingPreview')}
+                        </p>
+                      ) : (currentReplyPreview?.html ?? preview.html).trim() ? (
                         <div
-                          className="mail-preview max-h-[22rem] overflow-y-auto px-4 py-3"
-                          // 预览内容来自本地 renderTemplate，取值已做 HTML 转义
-                          dangerouslySetInnerHTML={{ __html: preview.html }}
+                          className="mail-preview max-h-[22rem] overflow-auto px-4 py-3"
+                          dangerouslySetInnerHTML={{ __html: quotationReply ? currentReplyPreview?.html ?? '' : preview.html }}
                         />
                       ) : (
                         <p className="px-4 py-8 text-center text-sm text-muted-foreground">正文为空</p>
@@ -1359,7 +1429,7 @@ export function SendLetterDialog({
                 <CalendarClock className="h-4 w-4 text-muted-foreground" aria-hidden />
                 发送设置
               </h3>
-              {attachments.length > 0 ? (
+              {!quotationReply && attachments.length > 0 ? (
                 <>
                   <details className="mt-2.5 rounded-md border border-dashed bg-muted/20 p-2">
                     <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-foreground">
@@ -1462,7 +1532,7 @@ export function SendLetterDialog({
                 ? `Ctrl/Cmd + Enter ${primaryLabel} · Ctrl/Cmd + Shift + Enter 通过并打开下一封 · Alt+[/] 切换`
                 : `Ctrl/Cmd + Enter ${primaryLabel} · Ctrl/Cmd + S 存草稿`
               : reply
-                ? 'Ctrl/Cmd + Enter 发送回复'
+                ? 'Ctrl/Cmd + Enter 发送回复 · Ctrl/Cmd + S 存草稿'
                 : 'Ctrl/Cmd + Enter 发送 · Ctrl/Cmd + S 存草稿'}
           </span>
           <Button type="button" variant="ghost" onClick={() => handleOpenChange(false)} disabled={sending || reviewBusy}>
@@ -1473,14 +1543,11 @@ export function SendLetterDialog({
             variant="outline"
             onClick={() => void submit(true)}
             loading={sending}
-            disabled={sending || !!reply || reviewBusy}
-            title={reply ? '回复邮件暂不支持存草稿' : undefined}
-            aria-describedby={reply ? 'reply-draft-help' : undefined}
+            disabled={sending || reviewBusy}
           >
             {!sending ? <Save className="h-3.5 w-3.5" aria-hidden /> : null}
             存草稿
           </Button>
-          {reply ? <span id="reply-draft-help" className="sr-only">回复邮件暂不支持存草稿。</span> : null}
 
           {isDraftReview ? (
             review?.decision === 'rejected' ? (

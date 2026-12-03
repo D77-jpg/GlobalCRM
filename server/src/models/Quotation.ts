@@ -13,6 +13,7 @@ import './tenant-setup';
  * 由服务层生成或校验，重复时返回 409。
  */
 import { Schema, model, Types, type HydratedDocument, type Model } from 'mongoose';
+import { quotationExchangeRateDefinition, type QuotationExchangeRate } from './quotation-exchange-rate';
 import { QUOTATION_CURRENCY, QUOTATION_STATUS, type QuotationCurrency, type QuotationStatus } from '../constants';
 
 /** 报价明细行（嵌入子文档，不含独立 _id） */
@@ -57,6 +58,9 @@ export type QuotationShippingMethod = 'sea' | 'air' | 'express' | 'rail' | 'othe
 export type QuotationApprovalStatus = 'none' | 'pending_approval' | 'approved' | 'rejected';
 
 export interface IQuotation {
+  dealId?: Types.ObjectId;
+  rfqSourceId?: Types.ObjectId;
+  organizationId?: Types.ObjectId;
   globalSiteSentAt?: Date;
   projectId: Types.ObjectId;
   /** 报价单编号（唯一） */
@@ -68,6 +72,7 @@ export interface IQuotation {
   /** 报价明细（至少一行） */
   items: IQuotationItem[];
   /** 币种 */
+  exchangeRate?: QuotationExchangeRate;
   currency: QuotationCurrency;
   /** 报价总金额（后端计算：各行金额之和） */
   totalAmount: number;
@@ -95,6 +100,7 @@ export interface IQuotation {
   status: QuotationStatus;
   /** 内部审批流状态 */
   approvalStatus?: QuotationApprovalStatus;
+  approvalFingerprint?: string;
   approvalNote?: string;
   approvedBy?: Types.ObjectId;
   approvedAt?: Date;
@@ -212,6 +218,8 @@ const QuotationSchema = new Schema<IQuotation>(
       required: [true, '报价单必须关联一个客户'],
       index: true,
     },
+    dealId: { type: Schema.Types.ObjectId, ref: 'Deal', select: false },
+    rfqSourceId: { type: Schema.Types.ObjectId, ref: 'CustomerRfq', select: false },
     title: {
       type: String,
       required: [true, '报价标题为必填项'],
@@ -226,6 +234,7 @@ const QuotationSchema = new Schema<IQuotation>(
         message: '报价明细至少需要一行产品',
       },
     },
+    exchangeRate: { type: quotationExchangeRateDefinition },
     currency: {
       type: String,
       enum: { values: QUOTATION_CURRENCY, message: '报价币种取值非法' },
@@ -255,6 +264,7 @@ const QuotationSchema = new Schema<IQuotation>(
       default: 'none',
       index: true,
     },
+    approvalFingerprint: { type: String, select: false },
     approvalNote: { type: String, trim: true, maxlength: 500 },
     approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     approvedAt: Date,
@@ -293,8 +303,14 @@ QuotationSchema.pre('validate', function recalcAmounts(next) {
 
 // 报价编号唯一（入库前已 trim + uppercase，故普通唯一索引即可防重）
 QuotationSchema.index({ projectId: 1, quotationNo: 1 }, { unique: true });
+QuotationSchema.index({ organizationId: 1, projectId: 1, rfqSourceId: 1 }, { unique: true, name: 'quotation_rfq_source',
+  partialFilterExpression: { rfqSourceId: { $type: 'objectId' } } });
 // 客户详情页按创建时间倒序拉取报价
 QuotationSchema.index({ projectId: 1, customerId: 1, createdAt: -1 });
+QuotationSchema.index({ organizationId: 1, projectId: 1, customerId: 1, dealId: 1, _id: -1 }, {
+  partialFilterExpression: { dealId: { $type: 'objectId' } },
+  name: 'quotation_account_deal',
+});
 // 顶层列表按状态 + 时间筛选
 QuotationSchema.index({ projectId: 1, status: 1, createdAt: -1 });
 // 写请求崩溃后接管时仍可找回首次创建的报价，杜绝重复草稿。

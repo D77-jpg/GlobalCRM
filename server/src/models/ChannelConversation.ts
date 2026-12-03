@@ -59,6 +59,7 @@ const ChannelConversationSchema = new Schema<IChannelConversation>({
 ChannelConversationSchema.index({ projectId: 1, channel: 1, externalContactId: 1 }, { unique: true });
 ChannelConversationSchema.index({ projectId: 1, status: 1, lastMessageAt: -1 });
 ChannelConversationSchema.index({ projectId: 1, customerId: 1, lastMessageAt: -1 });
+ChannelConversationSchema.index({ organizationId: 1, projectId: 1, lastMessageAt: -1, _id: -1 }, { name: 'inbox_channel_order' });
 
 export const ChannelConversation = model<IChannelConversation, ChannelConversationModel>(
   'ChannelConversation',

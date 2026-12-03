@@ -366,7 +366,7 @@ async function probe(config: ResolvedSettings): Promise<void> {
     if (!result.text.trim()) throw new AgentProviderError('OPENAI_EMPTY_RESPONSE');
   } catch (error) {
     const rawCode = error instanceof AgentProviderError ? error.code : '';
-    const code = /^OPENAI_(?:UNREACHABLE|TIMEOUT|INVALID_RESPONSE|EMPTY_RESPONSE|(?:4|5)\d\d)$/.test(rawCode)
+    const code = /^OPENAI_(?:UNREACHABLE|TIMEOUT|INVALID_RESPONSE|EMPTY_RESPONSE|(?:HTTP_)?[45]\d\d)$/.test(rawCode)
       ? rawCode : 'AI_TEST_FAILED';
     throw ApiError.badRequest(`AI 连通性验证失败（${code}）；原配置未更改`);
   }

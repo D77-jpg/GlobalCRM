@@ -29,7 +29,7 @@ export interface BulkActionsBarProps {
   onBackfillSequences?: () => void;
   /** 清理老客户的重复草稿并补齐第几封标记 */
   onCleanupDrafts?: () => void;
-  onDelete: () => void;
+  onDelete?: () => void;
   onClear: () => void;
   className?: string;
 }
@@ -130,10 +130,10 @@ export function BulkActionsBar({
         设置跟进
       </Button>
 
-      <Button type="button" size="sm" variant="destructive" disabled={busyOrDisabled} onClick={onDelete}>
+      {onDelete && <Button type="button" size="sm" variant="destructive" disabled={busyOrDisabled} onClick={onDelete}>
         <Trash2 className="h-3.5 w-3.5" aria-hidden />
         删除所选
-      </Button>
+      </Button>}
 
       <Button type="button" size="sm" variant="ghost" className="ml-auto" disabled={busy} onClick={onClear}>
         <X className="h-3.5 w-3.5" aria-hidden />

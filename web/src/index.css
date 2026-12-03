@@ -30,7 +30,7 @@
     --secondary-foreground: 40 6% 16%;
 
     --muted: 40 11% 94.4%;
-    --muted-foreground: 38 4% 43%;
+    --muted-foreground: 38 4% 42%;
 
     --accent: 40 11% 93.5%;
     --accent-foreground: 40 7% 9%;
@@ -102,8 +102,8 @@
     --accent: 40 5% 16%;
     --accent-foreground: 40 12% 94%;
 
-    --destructive: 2 62% 58%;
-    --destructive-foreground: 0 0% 100%;
+    --destructive: 2 62% 62%;
+    --destructive-foreground: 0 0% 6%;
 
     --border: 40 5% 17.5%;
     --input: 40 5% 22%;
@@ -510,6 +510,8 @@
 .mail-preview a { @apply text-foreground font-medium underline underline-offset-2 break-all; }
 .mail-preview img { @apply my-1.5 block h-auto max-w-full rounded-md; }
 .mail-preview img + hr { display: none; }
+.mail-preview td,
+.mail-preview th { @apply border border-border px-2 py-1; }
 .mail-preview ul { @apply my-2 list-disc pl-6; }
 .mail-preview ol { @apply my-2 list-decimal pl-6; }
 .mail-preview blockquote { @apply my-2 border-l-2 border-foreground/30 pl-3 italic text-muted-foreground; }
@@ -596,4 +598,32 @@
 }
 .knowledge-sales-library .border-primary {
   border-left-color: hsl(var(--foreground));
+}
+/* Kept work pages use their own scroll and popup layers, without changing the
+   existing application theme or allowing framed pages. */
+.work-page-mount > div { height: 100%; }
+.work-page-layer { transform: translateZ(0); }
+.work-page-layer > * { pointer-events: auto; }
+.work-page-layer [data-ui="dialog"] { width: calc(100% - 2rem); max-height: calc(100% - 2rem); }
+.work-pane { container-type: inline-size; }
+@container (max-width: 760px) {
+  .work-page-scroll { padding: 1rem; }
+  .work-page-scroll .workspace-page-header > div { flex-direction: column; align-items: stretch; }
+  .work-page-scroll .workspace-page-actions { justify-content: flex-start; max-width: 100%; }
+  .work-page-scroll .lg\:flex-row { flex-direction: column; align-items: stretch; }
+  .work-page-scroll dl.lg\:border-l { border-left: 0; padding-left: 0; padding-top: .75rem; }
+  .work-page-scroll .lg\:grid-cols-2,
+  .work-page-scroll .lg\:grid-cols-3,
+  .work-page-scroll .xl\:grid-cols-2,
+  .work-page-scroll .xl\:grid-cols-3 { grid-template-columns: minmax(0, 1fr); }
+  .work-page-scroll .grid[class*="xl:grid-cols-"],
+  .work-page-scroll .grid[class*="lg:grid-cols-"] { grid-template-columns: minmax(0, 1fr); }
+  .work-page-scroll .mail-workspace { height: auto; min-height: 0; grid-template-columns: minmax(0, 1fr); }
+  .work-page-scroll .mail-workspace[data-mail-selected="true"] > section:first-child { display: none; }
+  .work-page-scroll .mail-workspace > section { min-height: 12rem; max-height: none; border-right: 0; }
+  .work-page-scroll .sm\:grid-cols-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 1023.98px) {
+  .work-pages > .work-pane:not([data-focused="true"]) { display: none; }
+  .work-pages > .work-pane[data-focused="true"] { border-left: 0; }
 }

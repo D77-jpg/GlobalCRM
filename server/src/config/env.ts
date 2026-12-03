@@ -26,6 +26,8 @@ export const envSchema = z.object({
   CRM_EDITION: z.enum(['saas', 'self_hosted']).default('saas'),
   /** Comma-separated exact origins allowed for internal AI gateways when CRM_EDITION=self_hosted (e.g. http://host.docker.internal:7863). */
   AI_ALLOWED_INTERNAL_ORIGINS: z.string().default(''),
+  /** Exact base URL of a relay to the official DeepSeek API. Protocol selection only. */
+  DEEPSEEK_RELAY_BASE_URL: z.string().default(''),
   /** Optional override for plan quota hard enforcement (defaults to true in saas, false in self_hosted). */
   ENFORCE_PLAN_LIMITS: z.preprocess(
     (value) => typeof value === 'string' && value.trim() === '' ? undefined : value,
@@ -71,6 +73,8 @@ export const envSchema = z.object({
   /** API and worker are separate processes in production; keep API loops off there. */
   RUN_BACKGROUND_JOBS: booleanish.default(true),
   WORKER_HEALTH_PORT: z.coerce.number().int().positive().default(5100),
+  SAMPLE_TRACKING_17TRACK_TOKEN: z.string().trim().default(''),
+  SAMPLE_TRACKING_PROJECT_IDS: z.string().trim().default(''),
 
   /** Attachment storage: local disk for development or S3-compatible object storage. */
   STORAGE_PROVIDER: z.enum(['local', 's3']).default('local'),
@@ -128,6 +132,9 @@ export const envSchema = z.object({
 
   /** Agent 默认使用 mock，显式切到 openai 后才会读取服务端密钥。 */
   AI_PROVIDER: z.enum(['mock', 'openai']).default('mock'),
+  AI_MEMORY_EXTRACTION_ENABLED: booleanish.default(false),
+  AI_CONTROLLED_CHAT_ENABLED: booleanish.default(false),
+  DEAL_BRIEFING_ENABLED: booleanish.default(false),
   OPENAI_API_KEY: z.string().optional(),
   OPENAI_MODEL: z.string().min(1).default('gpt-5.6-luna'),
   OPENAI_BASE_URL: z.string().url().default('https://api.openai.com/v1'),

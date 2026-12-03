@@ -1,0 +1,6 @@
+{
+  "responseFields": ["coverage", "issues", "matches", "sourceFingerprint", "status"],
+  "coverageFields": ["examinedItems", "limited", "matchingQuotations"],
+  "matchRequiredFields": ["currency", "customerId", "itemIndex", "product", "quantity", "quotationId", "quotationNo", "relation", "requestLine", "requestedProduct", "unitPrice", "version"],
+  "matchOptionalFields": ["colorSpec", "model"]
+}

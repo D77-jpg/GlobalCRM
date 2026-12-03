@@ -6,6 +6,7 @@ import { LETTER_STATUS } from '../constants';
 import { idParamsSchema, isoDateSchema, objectIdSchema, optionalObjectIdSchema, paginationQuerySchema } from './common';
 
 const letterStatusSchema = z.enum(LETTER_STATUS);
+const copyRecipients = z.array(z.string().trim().toLowerCase().max(200).email()).max(20).optional();
 
 /**
  * 富文本正文：允许 HTML，但剔除标签后不能是空白。
@@ -25,6 +26,8 @@ export const sendLetterSchema = z.object({
   agentTaskId: optionalObjectIdSchema,
   agentAnalysisId: optionalObjectIdSchema,
   replyToId: optionalObjectIdSchema,
+  cc: copyRecipients,
+  bcc: copyRecipients,
   /** 同一客户三封开发信序列中的位置；任务保存时由服务端写入。 */
   outreachStep: z.number().int().min(1).max(3).optional(),
   /** 目标客户；也可通过 URL /customers/:id/letters 传入 */
@@ -53,7 +56,11 @@ export const sendLetterSchema = z.object({
   mailKind: z.enum(['outreach', 'inbound_reply', 'transactional']).optional(),
 });
 
+const quotationVersion = z.object({ quotationId: objectIdSchema, version: z.number().int().positive() }).strict().optional();
+
 export const resendLetterSchema = z.object({
+  cc: copyRecipients,
+  bcc: copyRecipients,
   saveAsDraft: z.boolean().optional(),
   scheduledAt: z.string().datetime().transform((v) => new Date(v)).optional(),
   requestKey: z.string().min(8).max(100).regex(/^[a-zA-Z0-9_-]+$/).optional(),
@@ -67,12 +74,16 @@ export const resendLetterSchema = z.object({
     .optional(),
   markAsDeveloped: z.boolean().default(true),
   attachmentIds: z.array(objectIdSchema).max(5, '单封开发信最多附加 5 个文件').optional(),
+  quotation: quotationVersion,
 });
 
 /** 草稿审核结论：approve 通过（可一并提交当前编辑内容）、reject 不通过、clear 撤销结论回到待审核。 */
 export const reviewLetterSchema = z
   .object({
+    cc: copyRecipients,
+    bcc: copyRecipients,
     decision: z.enum(['approve', 'reject', 'clear']),
+    quotation: quotationVersion,
     subject: z.string().trim().min(1).max(300).optional(),
     content: htmlContentSchema.optional(),
     recipientEmail: z

@@ -5,6 +5,7 @@ import * as React from 'react';
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import * as PopoverPrimitive from '@radix-ui/react-popover';
 import { cn } from '@/lib/utils';
+import { useWorkspacePage } from '@/components/workspace/workspace-context';
 
 /* ---------------------------- Tooltip ---------------------------- */
 
@@ -16,7 +17,7 @@ const TooltipContent = React.forwardRef<
   React.ElementRef<typeof TooltipPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof TooltipPrimitive.Content>
 >(({ className, sideOffset = 6, ...props }, ref) => (
-  <TooltipPrimitive.Portal>
+  <TooltipPrimitive.Portal container={useWorkspacePage()?.layer}>
     <TooltipPrimitive.Content
       ref={ref}
       sideOffset={sideOffset}
@@ -43,7 +44,7 @@ const PopoverContent = React.forwardRef<
   React.ElementRef<typeof PopoverPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof PopoverPrimitive.Content>
 >(({ className, align = 'start', sideOffset = 6, ...props }, ref) => (
-  <PopoverPrimitive.Portal>
+  <PopoverPrimitive.Portal container={useWorkspacePage()?.layer}>
     <PopoverPrimitive.Content
       ref={ref}
       align={align}

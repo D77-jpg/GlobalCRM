@@ -7,6 +7,7 @@
  */
 import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
+import { z } from 'zod';
 import env from '../config/env';
 import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess } from '../utils/pagination';
@@ -17,6 +18,8 @@ import { getActiveChannel } from '../services/mailer.service';
 import { isDraining } from '../services/runtime-state';
 import { customerRefScope } from '../utils/access';
 import type { ListLettersQuery } from '../validators/letter.validator';
+import { RADAR_OUTCOMES } from '../models/DealRadarFeedback';
+import { getDealRadar, setDealRadarFeedback } from '../services/deal-radar.service';
 
 /** 仪表盘「最近发送」固定取最新 6 条 */
 const RECENT_LETTER_QUERY = {
@@ -91,7 +94,18 @@ export const overviewHandler = asyncHandler(async (req: Request, res: Response) 
   });
 });
 
-const APP_VERSION = '2.7.0';
+export const dealRadarHandler = asyncHandler(async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  sendSuccess(res, await getDealRadar(req.user!));
+});
+
+export const dealRadarFeedbackHandler = asyncHandler(async (req: Request, res: Response) => {
+  const input = z.object({ dealId: z.string().regex(/^[a-f0-9]{24}$/), suggestionKey: z.string().regex(/^[a-f0-9]{64}$/),
+    outcome: z.enum(RADAR_OUTCOMES) }).strict().parse(req.body);
+  sendSuccess(res, await setDealRadarFeedback(input.dealId, input.suggestionKey, input.outcome, req.user!));
+});
+
+const APP_VERSION = '3.0.0';
 
 /** 不依赖数据库的存活探针：容器重启循环不应因为 Mongo 慢查询误杀进程。 */
 export const liveHandler = (_req: Request, res: Response) => {

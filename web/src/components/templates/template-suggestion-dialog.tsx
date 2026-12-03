@@ -130,7 +130,7 @@ export function TemplateSuggestionDialog({ template, onClose, onCopied }: Props)
             <p>已确认发送：{suggestion.sourceSummary.sentCount} 封（至少 {suggestion.sourceSummary.minimumSampleSize} 封以上更具参考性）。</p>
             <ul className="list-disc space-y-1 pl-5">{suggestion.explanation.map((line, index) => <li key={index}>{line}</li>)}</ul>
             <section className="space-y-2 rounded-md border p-3">
-              <h3 className="font-semibold">拟创建的新模板（只读预览）</h3>
+              <h3 className="font-semibold">新模板预览</h3>
               <p>名称：{suggestion.suggested.name}</p>
               <p>分类：{TEMPLATE_CATEGORY_LABEL[suggestion.suggested.category] ?? suggestion.suggested.category}</p>
               <p>主题：{suggestion.suggested.subject}</p>
@@ -140,7 +140,7 @@ export function TemplateSuggestionDialog({ template, onClose, onCopied }: Props)
             {suggestion.status === 'preview' ? <>
               <Label className="flex items-start gap-2">
                 <input type="checkbox" checked={checked} onChange={(event) => setChecked(event.target.checked)} disabled={busy} />
-                我已人工核对名称、主题、正文及占位符，明确同意创建独立副本（不覆盖原模板）
+                我已核对模板名称、主题、正文及变量，确认另存为新模板
               </Label>
               <Label htmlFor="suggestion-confirm">请输入「确认创建副本」以执行创建</Label>
               <Input id="suggestion-confirm" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} disabled={busy} />

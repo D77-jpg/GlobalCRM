@@ -58,6 +58,7 @@ export const ROUTES = {
   customerDetail: '/customers/:id',
   prospecting: '/prospecting',
   outreachAutomation: '/outreach-automation',
+  socialWorkbench: '/social-workbench',
   channels: '/channels',
   letters: '/letters',
   templates: '/templates',
@@ -191,6 +192,7 @@ export const FOLLOW_UP_RESULT_OPTIONS: { value: FollowUpResult; label: string }[
 /** 客户时间线事件文案 */
 export const TIMELINE_EVENT_LABEL: Record<TimelineEventType, string> = {
   mail_received: '收到邮件',
+  channel_message: '渠道消息',
   mail_opened: '首次打开邮件',
   mail_clicked: '首次点击邮件链接',
   created: '客户创建',

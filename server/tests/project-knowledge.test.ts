@@ -45,7 +45,9 @@ test('1 backend and tool retrieval cannot cross projects, even with an explicit 
  const bundle=await grounding.buildKnowledgeBundle(actor,'velvet pouch MOQ lead time',{ids:[boxId]});
  assert.ok(bundle.sources.some(s=>s.knowledgeId===policyId));
  assert.ok(bundle.sources.every(s=>s.knowledgeId!==boxId));
- assert.ok(!JSON.stringify(bundle).includes('999'));
+ // Assert foreign business values, not a substring of random ids/hashes or
+ // timestamps that can coincidentally contain the same three digits.
+ assert.ok(bundle.sources.every(s=>s.title!=='Other project policy'&&s.terms.every(term=>term.value!=='999')));
  const tools=await import('../src/services/agent/tool-registry');
  await assert.rejects(()=>tools.executeAgentTool('search_product_knowledge',{actor},{query:'MOQ',projectId:String(b)}));
  await assert.rejects(()=>knowledge.appendKnowledge(undefined,policy(),sales));

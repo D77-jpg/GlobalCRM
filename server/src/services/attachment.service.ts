@@ -218,22 +218,3 @@ export async function deleteAttachment(
   logger.info(`删除客户附件: customer=${customerId} attachment=${attachmentId}`);
   return { id: attachmentId, deleted: 1 };
 }
-
-/**
- * 级联清理某些客户的全部附件（DB 记录 + 磁盘文件），供删除客户 / 批量删除时调用。
- * 接受单个 id 或 id 数组；返回删除的记录数。
- */
-export async function purgeCustomerAttachments(
-  customerIds: Types.ObjectId | Types.ObjectId[],
-): Promise<number> {
-  const ids = Array.isArray(customerIds) ? customerIds : [customerIds];
-  if (ids.length === 0) return 0;
-  const filter = Array.isArray(customerIds) ? { customerId: { $in: ids } } : { customerId: customerIds };
-
-  const docs = await CustomerAttachment.find(filter).select('path storageProvider storageKey size').lean();
-  const { deletedCount } = await CustomerAttachment.deleteMany(filter);
-  await Promise.all((docs as unknown as { path: string; storageProvider?: string; storageKey?: string; size?: number }[]).map((d) => unlinkQuietly(d)));
-  const released = (docs as unknown as { size?: number }[]).reduce((sum, item) => sum + (item.size ?? 0), 0);
-  await addUsage('storage_bytes', -released);
-  return deletedCount ?? 0;
-}

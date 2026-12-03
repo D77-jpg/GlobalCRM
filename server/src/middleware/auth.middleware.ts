@@ -84,6 +84,7 @@ export const requireAuth: RequestHandler = async (req, _res, next) => {
       isPlatformAdmin: Boolean(current.isPlatformAdmin),
       // 部分旧版子路由仍会重复执行 requireAuth；保留父路由已经解析出的项目上下文。
       projectId: req.user?.projectId,
+      managedSalesUserIds: req.user?.managedSalesUserIds,
     };
     // All downstream service and Mongoose calls inherit this tenant boundary.
     return runWithTenant({
@@ -133,28 +134,33 @@ export default requireAuth;
 export const requireProject: RequestHandler = async (req, res, next) => {
   try {
     if (!req.user) throw ApiError.unauthorized();
+    if (!req.user.organizationId) throw ApiError.forbidden('账号缺少组织归属，请联系管理员');
     const current = await User.findById(req.user.id).select('role projectIds defaultProjectId organizationId');
     if (!current) throw ApiError.unauthorized();
 
     const requested = String(req.headers['x-project-id'] ?? '').trim();
     const permitted = current.role === 'admin' ? null : current.projectIds.map(String);
     let project = requested && /^[a-f\d]{24}$/i.test(requested)
-      ? await Project.findOne({ _id: requested, status: 'active' })
+      ? await Project.findOne({ _id: requested, status: 'active' }).select('+salesTeams')
       : null;
     if (project && permitted && !permitted.includes(String(project._id))) project = null;
     if (requested && !project) throw ApiError.notFound('项目不存在或无权访问');
 
     if (!project && current.defaultProjectId && (!permitted || permitted.includes(String(current.defaultProjectId)))) {
-      project = await Project.findOne({ _id: current.defaultProjectId, status: 'active' });
+      project = await Project.findOne({ _id: current.defaultProjectId, status: 'active' }).select('+salesTeams');
     }
     if (!project) {
       const filter: Record<string, unknown> = { status: 'active' };
       if (permitted) filter._id = { $in: current.projectIds };
-      project = await Project.findOne(filter).sort({ isDefault: -1, createdAt: 1 });
+      project = await Project.findOne(filter).select('+salesTeams').sort({ isDefault: -1, createdAt: 1 });
     }
     if (!project) throw ApiError.notFound('没有可访问的项目');
 
     req.user.projectId = String(project._id);
+    const userId = req.user.id;
+    const team = project.salesTeams?.find(row => String(row.leadId) === userId || row.memberIds.some(id => String(id) === userId));
+    req.user.managedSalesUserIds = team && current.role === 'user' && String(team.leadId) === userId
+      ? [userId, ...team.memberIds.map(String)] : undefined;
     req.project = { id: String(project._id), slug: project.slug, code: project.code, name: project.name };
     res.setHeader('X-Project-Id', String(project._id));
     next();

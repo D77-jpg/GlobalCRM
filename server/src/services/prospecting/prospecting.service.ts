@@ -1,3 +1,4 @@
+import { trackBackgroundRun } from '../../background/in-flight';
 import {randomUUID} from 'node:crypto';
 import { Types } from 'mongoose';
 import { createLogger } from '../../config/logger';
@@ -9,7 +10,7 @@ import { ProspectingConfig,type SearchProfile } from '../../models/ProspectingCo
 import { Project } from '../../models/Project';
 import { outreachStepGoal, projectPromptContext, resolveProjectSalesProfile } from '../project-profile';
 import {prospectCustomerInput} from './prospect-customer';
-import { describeDuplicate, findCustomerDuplicates } from '../customer-duplicate';
+import { canDiscloseDuplicate, describeDuplicate, findCustomerDuplicates } from '../customer-duplicate';
 import { ProspectingRun } from '../../models/ProspectingRun';
 import { requireProjectId,customerScope } from '../../utils/access';
 import { ApiError } from '../../utils/ApiError';
@@ -340,7 +341,8 @@ export async function startProspecting(actor: AuthUser, input: { profileId?:stri
     settings:{enrichLimit:input.enrichLimit??selected.enrichLimit,hunterLimit:selected.hunterLimit,minScore:selected.minScore,llmScoring:selected.llmScoring},
   });
   const actorSnapshot = { ...actor };
-  void executeRun(String(run._id), actorSnapshot);
+  void trackBackgroundRun(() => executeRun(String(run._id), actorSnapshot))
+    .catch(() => logger.warn('获客任务的最终状态写入失败'));
   return toRun(run.toObject() as unknown as Record<string, unknown>);
 }
 
@@ -566,9 +568,9 @@ export async function approveProspect(actor: AuthUser, id: string) {
     const hit = duplicateReport.hard[0]!;
     throw new ApiError(
       409,
-      `${describeDuplicate(hit)}，这条线索可能重复；确认是另一家客户，请先改线索的网站或邮箱再转`,
+      `${describeDuplicate(hit, actor)}，这条线索可能重复；确认是另一家客户，请先改线索的网站或邮箱再转`,
       'CONFLICT',
-      [{ field: 'duplicateCustomerId', message: hit.id }],
+      canDiscloseDuplicate(hit, actor) ? [{ field: 'duplicateCustomerId', message: hit.id }] : undefined,
     );
   }
   const ownerForCustomer = existingOwner || actor.id;
@@ -651,7 +653,10 @@ export async function approveProspect(actor: AuthUser, id: string) {
       draftTaskIds,
       draftError,
       // 同公司名 / 同电话的客户：已经建好了，提醒一句让人去核对
-      duplicates: duplicateReport.soft.map((item) => ({ id: item.id, name: item.name, reason: describeDuplicate(item) })),
+      duplicates: duplicateReport.soft.map(item => {
+        const visible = canDiscloseDuplicate(item, actor);
+        return { id: visible ? item.id : '', name: visible ? item.name : '', reason: describeDuplicate(item, actor) };
+      }),
     };
   } catch (error) {
     // 公共池领取后建客户失败，释放回公共池；自己原本的线索保持归属

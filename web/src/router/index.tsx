@@ -16,10 +16,11 @@
  * 首屏只需要登录页 + 仪表盘，其余按需加载。
  */
 import * as React from 'react';
-import { createBrowserRouter } from 'react-router-dom';
+import { createBrowserRouter, Navigate, type RouteObject } from 'react-router-dom';
 import { GuestRoute, ProtectedRoute, AdminRoute, PlatformRoute, ScrollToTop } from './guards';
 import { PageLoader } from '@/components/common/page-loader';
 import { ROUTES } from '@/constants';
+import { InboxWorkspace } from '@/components/workbench/inbox-workspace';
 
 const LoginPage = React.lazy(() => import('@/pages/login').then((m) => ({ default: m.LoginPage })));
 const PricingPage = React.lazy(() => import('@/pages/pricing').then((m) => ({ default: m.PricingPage })));
@@ -29,6 +30,7 @@ const LegalPage = React.lazy(() => import('@/pages/legal').then((m) => ({ defaul
 const ResetPasswordPage = React.lazy(() => import('@/pages/reset-password').then((m) => ({ default: m.ResetPasswordPage })));
 const DashboardPage = React.lazy(() => import('@/pages/dashboard').then((m) => ({ default: m.DashboardPage })));
 const CustomersPage = React.lazy(() => import('@/pages/customers').then((m) => ({ default: m.CustomersPage })));
+const DealBoardPage = React.lazy(() => import('@/pages/deal-board').then((m) => ({ default: m.DealBoardPage })));
 const CustomsPage = React.lazy(() => import('@/pages/customs').then((m) => ({ default: m.CustomsPage })));
 const CustomerDetailPage = React.lazy(() =>
   import('@/pages/customer-detail').then((m) => ({ default: m.CustomerDetailPage })),
@@ -36,7 +38,9 @@ const CustomerDetailPage = React.lazy(() =>
 const ProspectingPage = React.lazy(() => import('@/pages/prospecting').then((m) => ({ default: m.ProspectingPage })));
 const OutreachAutomationPage = React.lazy(() => import('@/pages/outreach-automation').then((m) => ({ default: m.OutreachAutomationPage })));
 const MailPage = React.lazy(() => import('@/pages/mail').then(m => ({ default: m.MailPage })));
+const InboxPage = React.lazy(() => import('@/pages/inbox').then(m => ({ default: m.InboxPage })));
 const ChannelsPage = React.lazy(() => import('@/pages/channels').then((m) => ({ default: m.ChannelsPage })));
+const SocialWorkbenchPage = React.lazy(() => import('@/pages/social-workbench').then((m) => ({ default: m.SocialWorkbenchPage })));
 const LettersPage = React.lazy(() => import('@/pages/letters').then((m) => ({ default: m.LettersPage })));
 const KnowledgePage = React.lazy(() => import('@/pages/knowledge').then(m=>({default:m.KnowledgePage})));
 const TemplatesPage = React.lazy(() => import('@/pages/templates').then((m) => ({ default: m.TemplatesPage })));
@@ -112,15 +116,30 @@ export const router = createBrowserRouter([
         <ProtectedRoute />
       </>
     ),
-    children: [
+    children: workspaceRoutes(),
+  },
+]);
+
+/** Public route objects reused by each independent work-page router. */
+export function workspaceRoutes(): RouteObject[] {
+  return [
       { index: true, element: withSuspense(<DashboardPage />) },
       { path: 'customers', element: withSuspense(<CustomersPage />) },
+      { path: 'customers/deals', element: withSuspense(<DealBoardPage />) },
       { path: 'customers/:id', element: withSuspense(<CustomerDetailPage />) },
       { path: 'customs', element: withSuspense(<CustomsPage />) },
       { path: 'prospecting', element: withSuspense(<ProspectingPage />) },
+      { path: 'social-workbench', element: withSuspense(<SocialWorkbenchPage />) },
       { path: 'outreach-automation', element: withSuspense(<OutreachAutomationPage />) },
-      { path: 'mail', element: withSuspense(<MailPage />) },
-      { path: 'channels', element: withSuspense(<ChannelsPage />) },
+      {
+        element: <InboxWorkspace />,
+        children: [
+          { path: 'inbox', element: withSuspense(<InboxPage />) },
+          { path: 'mail', element: withSuspense(<MailPage />) },
+          { path: 'channels', element: withSuspense(<ChannelsPage />) },
+        ],
+      },
+      { path: 'settings', element: <Navigate to={ROUTES.oauthApplications} replace /> },
       { path: 'letters', element: withSuspense(<LettersPage />) },
       { path: 'knowledge', element: withSuspense(<KnowledgePage />) },
       { path: 'templates', element: withSuspense(<TemplatesPage />) },
@@ -163,6 +182,5 @@ export const router = createBrowserRouter([
       { path: 'security/applications', element: withSuspense(<OAuthApplicationsPage />) },
       { path: 'platform/oauth-clients', element: <PlatformRoute>{withSuspense(<OAuthClientsPage />)}</PlatformRoute> },
       { path: '*', element: withSuspense(<NotFoundPage />) },
-    ],
-  },
-]);
+    ];
+}

@@ -11,14 +11,15 @@ import mongoose,{Types} from 'mongoose';
 import type {AuthUser} from '../src/types/express';
 import {AgentKnowledge} from '../src/models/AgentKnowledge';
 import {KnowledgeIndexGeneration as Gen,KnowledgeIndexState as State,KnowledgeIndexItem as Item} from '../src/models/KnowledgeIndex';
+import {Organization} from '../src/models/Organization';
 import {Project} from '../src/models/Project';
 import {User} from '../src/models/User';
 import {appendKnowledge,archiveKnowledge,retrieveKnowledge} from '../src/services/agent/knowledge.service';
 import {requestIndex,processKnowledgeIndex,indexStatus,controlIndex,cleanupIndexes,semanticKnowledge} from '../src/services/knowledge/index.service';
 import {embeddingIdentity,localEmbedding,IndexError,type SemanticAdapter} from '../src/services/knowledge/embedding';
 process.env.NODE_ENV='test';process.env.AI_PROVIDER='mock';process.env.MAIL_CHANNEL='mock';process.env.KNOWLEDGE_RETRIEVAL_MODE='semantic';process.env.KNOWLEDGE_EMBEDDING_PYTHON='';
-const a=new Types.ObjectId(),b=new Types.ObjectId(),u=new Types.ObjectId(),salesId=new Types.ObjectId();
-const actor:AuthUser={id:String(u),projectId:String(a),username:'s2-fixture',displayName:'Fictional admin',role:'admin'};
+const a=new Types.ObjectId(),b=new Types.ObjectId(),u=new Types.ObjectId(),salesId=new Types.ObjectId(),organizationId=new Types.ObjectId();
+const actor:AuthUser={id:String(u),projectId:String(a),organizationId:String(organizationId),username:'s2-fixture',displayName:'Fictional admin',role:'admin'};
 const sales:AuthUser={...actor,id:String(salesId),role:'user'};
 const other:AuthUser={...actor,projectId:String(b)};
 let memory:MongoMemoryServer,dir:string;let mainId:string;const samples:{command:string;elapsedMs:number;rssMiB:number;embedded?:number;reused?:number}[]=[];
@@ -31,10 +32,11 @@ before(async()=>{
  assert.ok(process.env.KNOWLEDGE_PYTHON||process.env.KNOWLEDGE_EMBEDDING_PYTHON);
  dir=await mkdtemp(join(tmpdir(),'genesis-s2-fictional-'));process.env.KNOWLEDGE_INDEX_DIR=dir;
  memory=await MongoMemoryServer.create({instance:{dbName:'s2_isolated_fictional'}});await mongoose.connect(memory.getUri('s2_isolated_fictional'));
- await Project.insertMany([{_id:a,name:'FICTIONAL S2 packaging',slug:'s2-pack',code:'S2A',companyName:'Fictional only',mailProfileKey:'s2-a'},
- {_id:b,name:'FICTIONAL S2 fitness',slug:'s2-gym',code:'S2B',companyName:'Fictional only',mailProfileKey:'s2-b'}]);
- await User.insertMany([{_id:u,username:'s2-fixture',passwordHash:'not-a-login',displayName:'Fictional admin',role:'admin',projectIds:[a,b]},
- {_id:salesId,username:'s2-sales',passwordHash:'not-a-login',displayName:'Fictional sales',role:'user',projectIds:[a]}]);
+ await Organization.create({_id:organizationId,name:'Fictional S2',slug:'s2-fixture'});
+ await Project.insertMany([{_id:a,organizationId,name:'FICTIONAL S2 packaging',slug:'s2-pack',code:'S2A',companyName:'Fictional only',mailProfileKey:'s2-a'},
+ {_id:b,organizationId,name:'FICTIONAL S2 fitness',slug:'s2-gym',code:'S2B',companyName:'Fictional only',mailProfileKey:'s2-b'}]);
+ await User.insertMany([{_id:u,organizationId,username:'s2-fixture',passwordHash:'not-a-login',displayName:'Fictional admin',role:'admin',projectIds:[a,b]},
+ {_id:salesId,organizationId,username:'s2-sales',passwordHash:'not-a-login',displayName:'Fictional sales',role:'user',projectIds:[a]}]);
  await Promise.all([State.init(),Gen.init(),Item.init(),AgentKnowledge.init()]);
  mainId=await appendKnowledge(undefined,policy('Velvet jewelry pouches','Soft velvet pouches protect jewelry, rings and necklaces. Drawstring closure. Custom logo printing.'),actor);
  await appendKnowledge(undefined,policy('Paper gift boxes','Rigid cardboard gift boxes with magnetic closure. Designed for gift packaging.'),actor);

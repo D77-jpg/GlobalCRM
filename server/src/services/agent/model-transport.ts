@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { currentOrganizationId } from '../../models/tenant-context';
 import { AgentProviderError } from './provider';
+import { createModelSseCollector } from './model-sse';
 
 type Circuit = {
   failures: number;
@@ -57,7 +58,8 @@ function drainQueue(): void {
   }
 }
 
-async function acquireSlot(tenantKey: string): Promise<void> {
+async function acquireSlot(tenantKey: string, signal?: AbortSignal | null): Promise<void> {
+  signal?.throwIfAborted();
   if (canAcquire(tenantKey)) {
     tenantActive.set(tenantKey, (tenantActive.get(tenantKey) ?? 0) + 1);
     return;
@@ -71,23 +73,33 @@ async function acquireSlot(tenantKey: string): Promise<void> {
     const entry = {
       tenantKey,
       grant: () => {
-        clearTimeout(timer);
+        cleanup();
         tenantActive.set(tenantKey, (tenantActive.get(tenantKey) ?? 0) + 1);
         resolve();
       },
       reject: (err: Error) => {
-        clearTimeout(timer);
+        cleanup();
         reject(err);
       },
+    };
+    const cleanup = () => {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', onAbort);
+    };
+    const onAbort = () => {
+      const idx = waitQueue.indexOf(entry);
+      if (idx >= 0) waitQueue.splice(idx, 1);
+      entry.reject(signal?.reason);
     };
     const timer = setTimeout(() => {
       const idx = waitQueue.indexOf(entry);
       if (idx >= 0) waitQueue.splice(idx, 1);
       metrics.rejected++;
-      reject(new AgentProviderError('OPENAI_CAPACITY'));
+      entry.reject(new AgentProviderError('OPENAI_CAPACITY'));
     }, QUEUE_WAIT_MS);
     timer.unref();
     waitQueue.push(entry);
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 
@@ -152,7 +164,7 @@ const sleep = (ms: number) => new Promise<void>((resolve) => {
   t.unref();
 });
 
-export async function guardedModelFetch(url: string, init: RequestInit): Promise<Response> {
+export async function guardedModelFetch(url: string, init: RequestInit, streaming?: { mode: 'responses' | 'chat'; onText?: (text: string) => void }): Promise<Response> {
   const originHost = (() => { try { return new URL(url).origin; } catch { return url; } })();
   // Key circuit per endpoint URL + headers (so one failing path cannot trip unrelated endpoints),
   // while scheduling concurrency per tenant + provider origin.
@@ -177,7 +189,7 @@ export async function guardedModelFetch(url: string, init: RequestInit): Promise
     throw new AgentProviderError('OPENAI_CIRCUIT_OPEN');
   }
 
-  await acquireSlot(tenantKey);
+  await acquireSlot(tenantKey, streaming ? init.signal : undefined);
   if (c.openedAt) c.probe = true;
   c.active++;
   metrics.requests++;
@@ -185,6 +197,7 @@ export async function guardedModelFetch(url: string, init: RequestInit): Promise
   let serviceFault = false;
   let usageKnown = false;
   try {
+    init.signal?.throwIfAborted();
     let response!: Response;
     for (let attempt = 0; attempt < 2; attempt++) {
       response = await fetch(url, init);
@@ -207,6 +220,8 @@ export async function guardedModelFetch(url: string, init: RequestInit): Promise
     }
 
     const reader = response.body?.getReader();
+    const collector = response.ok && streaming && response.headers.get('content-type')?.startsWith('text/event-stream')
+      ? createModelSseCollector(streaming.mode, streaming.onText) : undefined;
     let size = 0;
     const parts: Uint8Array[] = [];
     if (reader) {
@@ -216,14 +231,15 @@ export async function guardedModelFetch(url: string, init: RequestInit): Promise
           if (part.done) break;
           size += part.value.length;
           if (size > 4 * 1024 ** 2) throw new AgentProviderError('OPENAI_RESPONSE_LIMIT');
-          parts.push(part.value);
+          if (collector) collector.write(part.value);
+          else parts.push(part.value);
         }
       } finally {
         await reader.cancel().catch(() => undefined);
       }
     }
 
-    const text = Buffer.concat(parts).toString('utf8');
+    const text = collector ? collector.finish() : Buffer.concat(parts).toString('utf8');
     let parsed: {
       usage?: {
         input_tokens?: number;
@@ -268,7 +284,7 @@ export async function guardedModelFetch(url: string, init: RequestInit): Promise
     }
     return new Response(text, { status: response.status, headers: { 'content-type': 'application/json' } });
   } catch (e) {
-    serviceFault = true;
+    serviceFault = !init.signal?.aborted || init.signal.reason?.name === 'TimeoutError';
     throw e;
   } finally {
     if (!usageKnown) metrics.unknownUsage++;

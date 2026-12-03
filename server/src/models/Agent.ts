@@ -1,7 +1,7 @@
 import './tenant-setup';
 import { Schema, model, Types, type HydratedDocument } from 'mongoose';
 
-export type AgentContextType = 'global' | 'customer' | 'mail';
+export type AgentContextType = 'global' | 'customer' | 'mail' | 'quotation';
 export type AgentProviderName = 'mock' | 'openai';
 
 export interface IAgentSession {
@@ -9,6 +9,8 @@ export interface IAgentSession {
   userId: Types.ObjectId;
   title: string;
   context: { type: AgentContextType; resourceId?: string; direction?: 'inbound' | 'outbound' };
+  /** Server-owned anchor; never accepted from a client or included in old DTOs. */
+  quotationCustomerId?: Types.ObjectId;
   status: 'active' | 'archived';
   createdAt: Date;
   updatedAt: Date;
@@ -38,7 +40,7 @@ export interface IAgentRun {
   provider: AgentProviderName;
   model: string;
   status: 'running' | 'completed' | 'failed';
-  kind: 'chat' | 'scratchpad' | 'customer_analysis' | 'mail_analysis' | 'evaluation';
+  kind: 'chat' | 'scratchpad' | 'customer_analysis' | 'mail_analysis' | 'evaluation' | 'memory_extraction' | 'reply_strategies';
   inputTokens: number;
   outputTokens: number;
   totalTokens: number;
@@ -79,6 +81,10 @@ export interface IAgentAction {
   approvalStatus: 'not_required' | 'pending' | 'approved' | 'rejected';
   executionStatus: 'pending' | 'succeeded' | 'failed' | 'rejected';
   resultSummary?: string;
+  requestKey?: string;
+  proposalDigest?: string;
+  businessKey?: string;
+  resultId?: Types.ObjectId;
   approvedBy?: Types.ObjectId;
   approvedAt?: Date;
   executedAt?: Date;
@@ -88,7 +94,7 @@ export interface IAgentAction {
 
 const contextSchema = new Schema(
   {
-    type: { type: String, enum: ['global', 'customer', 'mail'], required: true, default: 'global' },
+    type: { type: String, enum: ['global', 'customer', 'mail', 'quotation'], required: true, default: 'global' },
     resourceId: { type: String, maxlength: 128 },
     direction: { type: String, enum: ['inbound', 'outbound'] },
   },
@@ -101,6 +107,7 @@ const agentSessionSchema = new Schema<IAgentSession>(
     userId: { type: Schema.Types.ObjectId, ref: 'User', required: true },
     title: { type: String, required: true, trim: true, maxlength: 80 },
     context: { type: contextSchema, required: true, default: () => ({ type: 'global' }) },
+    quotationCustomerId: { type: Schema.Types.ObjectId, ref: 'Customer' },
     status: { type: String, enum: ['active', 'archived'], default: 'active', required: true },
   },
   { timestamps: true, versionKey: false },
@@ -139,7 +146,7 @@ const agentRunSchema = new Schema<IAgentRun>(
     provider: { type: String, enum: ['mock', 'openai'], required: true },
     model: { type: String, required: true, maxlength: 100 },
     status: { type: String, enum: ['running', 'completed', 'failed'], required: true },
-    kind: { type: String, enum: ['chat', 'scratchpad', 'customer_analysis', 'mail_analysis', 'evaluation'], required: true, default: 'chat' },
+    kind: { type: String, enum: ['chat', 'scratchpad', 'customer_analysis', 'mail_analysis', 'evaluation', 'memory_extraction', 'reply_strategies'], required: true, default: 'chat' },
     inputTokens: { type: Number, default: 0, min: 0 },
     outputTokens: { type: Number, default: 0, min: 0 },
     totalTokens: { type: Number, default: 0, min: 0 },
@@ -170,6 +177,10 @@ const agentActionSchema = new Schema<IAgentAction>(
     approvalStatus: { type: String, enum: ['not_required', 'pending', 'approved', 'rejected'], required: true },
     executionStatus: { type: String, enum: ['pending', 'succeeded', 'failed', 'rejected'], required: true },
     resultSummary: { type: String, maxlength: 300 },
+    requestKey: { type: String, maxlength: 128 },
+    proposalDigest: { type: String, maxlength: 64 },
+    businessKey: { type: String, maxlength: 64 },
+    resultId: Schema.Types.ObjectId,
     approvedBy: { type: Schema.Types.ObjectId, ref: 'User' },
     approvedAt: Date,
     executedAt: Date,
@@ -178,6 +189,12 @@ const agentActionSchema = new Schema<IAgentAction>(
 );
 agentActionSchema.index({ projectId: 1, userId: 1, createdAt: -1 });
 agentActionSchema.index({ projectId: 1, userId: 1, approvalStatus: 1, createdAt: -1 });
+agentActionSchema.index({ organizationId: 1, projectId: 1, userId: 1, requestKey: 1 }, {
+  unique: true, partialFilterExpression: { requestKey: { $type: 'string' } }, name: 'agent_action_controlled_request',
+});
+agentActionSchema.index({ organizationId: 1, projectId: 1, businessKey: 1 }, {
+  unique: true, partialFilterExpression: { businessKey: { $type: 'string' } }, name: 'agent_action_controlled_business',
+});
 
 const agentQuotaBucketSchema = new Schema<IAgentQuotaBucket>(
   {

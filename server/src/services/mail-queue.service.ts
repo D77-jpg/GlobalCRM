@@ -1,8 +1,10 @@
+import { isDraining } from './runtime-state';
 import {hasProtectedCustomerMail} from './agent/mail-thread-analysis.service';
 import {recordAgentSendReceipt} from './agent/automation.service';
 import { randomUUID } from 'node:crypto';
 import { domainToASCII } from 'node:url';
 import { AgentTask } from '../models/AgentTask';
+import { MailMessage } from '../models/MailMessage';
 import { createFollowUp } from './followup.service';
 import { DevelopmentLetter, Customer, User, Project, OutreachAutomationConfig, OutreachAutomationEnrollment, type DevelopmentLetterDocument } from '../models';
 import env from '../config/env';
@@ -12,11 +14,14 @@ import { createLogger } from '../config/logger';
 import { auditMailResult, reserveMailAttempt } from './mail-account.service';
 import {
   cancelPendingOutreachLetters,
-  hasInboundReplySince,
+  hasOutreachReplySince,
   scheduleOutreachFollowUp,
 } from './outreach-followup.service';
 import { appendUnsubscribeFooter, isEmailSuppressed, suppressEmail, unsubscribeHeaders } from './mail-compliance.service';
+import { queuedTrackingHtml } from './mail-tracking.service';
 import { getAttachmentForDownload } from './attachment.service';
+import { renderLockedQuotationPdf } from './quotation-pdf.service';
+import { ApiError } from '../utils/ApiError';
 import { stripReplySubjectPrefix } from '../utils/text';
 import { automatedReviewIssue, repeatedOutreachIssue } from './agent/knowledge-send-gate';
 import { previousOutreachDrafts } from './agent/outreach-history';
@@ -109,9 +114,10 @@ async function reconcile(id: string): Promise<void> {
   if (letter.markAsDeveloped) await Customer.updateOne({ _id: letter.customerId, projectId: letter.projectId, status: 'pending' }, { $set: { status: 'contacted' } });
   // 开发信按 3/7/14 的节奏自动排下一次跟进（有回复就靠同步停表）
   try {
-    await scheduleOutreachFollowUp(letter);
+    if (!await scheduleOutreachFollowUp(letter)) return;
   } catch (error) {
     logger.warn('排开发信跟进失败（不影响投递结果）：', error instanceof Error ? error.message : String(error));
+    return;
   }
   await DevelopmentLetter.updateOne({ _id: id, projectId: letter.projectId, status: { $in: ['sent', 'opened'] } }, { $set: { effectsPending: false } });
 }
@@ -126,7 +132,7 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
     $set: { status: 'sending', claimedAt: new Date() },
     $inc: { attempts: 1 },
     $push: { history: { at: new Date(), status: 'sending' } },
-  }, { new: true, sort: { nextAttemptAt: 1 } }).select('+deliveryContent');
+  }, { new: true, sort: { nextAttemptAt: 1 } }).select('+deliveryContent +bcc');
   if (!job) return;
 
   // A reassignment/disabled user/deleted customer must also revoke pending sends.
@@ -150,7 +156,7 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
     || job.automationEnrollmentId || job.agentTaskId);
   if (sequenceFollowUp && job.outreachStep && job.outreachStep > 1) {
     const replied = Boolean(customer.outreachRepliedAt)
-      || await hasInboundReplySince(job.projectId, job.customerId, customer.outreachLastAt);
+      || await hasOutreachReplySince(job.projectId, job.customerId, customer.outreachLastAt);
     if (replied) {
       const reason = '客户已回复，已停止后续开发信';
       await cancelPendingOutreachLetters(job.projectId, job.customerId, reason);
@@ -165,11 +171,16 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
   if((job.agentOutreachId||job.agentTaskId)&&await hasProtectedCustomerMail(String(job.customerId),String(job.projectId))){
     await DevelopmentLetter.updateOne({_id:job._id,status:'sending'},{$set:{status:'cancelled',cancelOrigin:'rule_stop',error:'检测到停止营销联系记录，已阻止投递'},$push:{history:{at:new Date(),status:'cancelled'}}});return;
   }
-  const suppression = await isEmailSuppressed(String(job.projectId), job.recipientEmail);
-  if (suppression) {
+  const isGroupReply = Boolean(job.cc?.length || job.bcc?.length);
+  const parent = isGroupReply && job.replyToMailId ? await MailMessage.exists({
+    _id: job.replyToMailId, projectId: job.projectId, customerId: job.customerId, from: job.recipientEmail,
+    ...(user.organizationId ? { organizationId: user.organizationId } : {}),
+    mailboxUserId: { $in: [user._id, null] }, deleted: { $ne: true },
+  }) : null;
+  if (isGroupReply && (!parent || job.mailKind !== 'inbound_reply' || job.automationCampaignId || job.agentTaskId || job.outreachStep)) {
     await DevelopmentLetter.updateOne({ _id: job._id, status: 'sending' }, {
-      $set: { status: 'cancelled', cancelOrigin: 'rule_stop', error: `收件人已进入不再发送名单（${suppression.reason}），已阻止投递` },
-      $push: { history: { at: new Date(), status: 'cancelled', error: '收件人已退订或被标记为退信/投诉' } },
+      $set: { status: 'cancelled', cancelOrigin: 'permission', error: '原邮件或群组回复权限已变化，任务已取消' },
+      $push: { history: { at: new Date(), status: 'cancelled' } },
     });
     return;
   }
@@ -180,7 +191,7 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
         id: user.id, role: user.role, projectId: String(job.projectId), organizationId: user.organizationId?.toString(),
         username: user.username, displayName: user.displayName,
       });
-      if (!checkResult && await hasInboundReplySince(job.projectId, job.customerId, customer.outreachLastAt ?? customer.createdAt)) {
+      if (!checkResult && await hasOutreachReplySince(job.projectId, job.customerId, customer.outreachLastAt ?? customer.createdAt)) {
         checkResult = { reason: '客户已回复，已停止自动开发', cancelOrigin: 'rule_stop' };
       }
     } catch {
@@ -195,15 +206,26 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
     }
   }
   let result: SendMailResult;
+  let deliveredTracking = false;
   const accountId = job.mailAccountId ? String(job.mailAccountId) : undefined;
   const senderUserId = job.sentBy ? String(job.sentBy) : undefined;
   if (job.channel === 'smtp' && (!accountId || !senderUserId)) {
     result = { accepted: false, channel: 'smtp', error: '发送任务未绑定业务员邮箱，已阻止发送', durationMs: 0 };
   } else {
     try {
+      const quote = job.quotationAttachment
+        ? await renderLockedQuotationPdf({
+          projectId: String(job.projectId), organizationId: String(user.organizationId ?? ''),
+          customerId: String(job.customerId), attachment: job.quotationAttachment,
+        })
+        : undefined;
+      const maxAttachmentBytes = 10 * 1024 * 1024;
+      if (quote && quote.buffer.length > maxAttachmentBytes) throw ApiError.conflict('核准报价附件超过 10 MB');
       if (accountId && senderUserId) await reserveMailAttempt(accountId, String(job.projectId), senderUserId);
       const isInboundReply = job.mailKind === 'inbound_reply';
-      const html = job.deliveryContent || job.content;
+      const trackedHtml = job.tracking?.prepared ? queuedTrackingHtml(job.deliveryContent) : undefined;
+      const html = trackedHtml ?? job.content;
+      deliveredTracking = Boolean(trackedHtml);
       const withUnsubscribe = isInboundReply
         ? { html, text: job.contentText }
         : appendUnsubscribeFooter(
@@ -216,13 +238,14 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
       const deliverySubject = job.outreachStep && job.outreachStep > 1
         ? (stripReplySubjectPrefix(job.subject) || job.subject)
         : job.subject;
-      const attachments: SendMailAttachment[] = [];
+      const attachments: SendMailAttachment[] = quote
+        ? [{ filename: quote.asciiFilename, content: quote.buffer, contentType: 'application/pdf' }] : [];
       if (job.attachmentIds?.length) {
-        let totalAttachmentBytes = 0;
-        for (const attachmentId of job.attachmentIds.slice(0, 5)) {
+        let totalAttachmentBytes = quote?.buffer.length ?? 0;
+        for (const attachmentId of job.attachmentIds.slice(0, 5 - attachments.length)) {
           try {
             const loaded = await getAttachmentForDownload(String(job.customerId), String(attachmentId), String(job.projectId));
-            if (totalAttachmentBytes + loaded.buffer.length > 10 * 1024 * 1024) continue;
+            if (totalAttachmentBytes + loaded.buffer.length > maxAttachmentBytes) continue;
             totalAttachmentBytes += loaded.buffer.length;
             attachments.push({ filename: loaded.originalName, content: loaded.buffer, contentType: loaded.mimeType });
           } catch {
@@ -230,16 +253,25 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
           }
         }
       }
-      const inlined = embedInlineBrandLogos(withUnsubscribe.html);
+      const inlined = embedInlineBrandLogos(withUnsubscribe.html, isInboundReply);
       const deliveryAttachments = inlined.inlineAttachments.length
         ? [...attachments, ...inlined.inlineAttachments]
         : attachments;
+      const suppression = await isEmailSuppressed(String(job.projectId), [job.recipientEmail, ...(job.cc ?? []), ...(job.bcc ?? [])]);
+      if (suppression) {
+        await DevelopmentLetter.updateOne({ _id: job._id, status: 'sending' }, {
+          $set: { status: 'cancelled', cancelOrigin: 'rule_stop', error: `收件人已进入不再发送名单（${suppression.reason}），已阻止投递` },
+          $push: { history: { at: new Date(), status: 'cancelled', error: '收件人已退订或被标记为退信/投诉' } },
+        });
+        return;
+      }
       result = await deliver({ projectId: String(job.projectId), mailAccountId: accountId, senderUserId, from: job.senderAddress,
         to: job.recipientEmail, toName: job.recipientName, subject: deliverySubject,
+        ...(isGroupReply ? { cc: job.cc, bcc: job.bcc } : {}),
         html: inlined.html, text: withUnsubscribe.text, messageId: job.messageId,
         inReplyTo: job.inReplyTo, references: job.references,
         ...(deliveryAttachments.length ? { attachments: deliveryAttachments } : {}),
-        ...(isInboundReply ? {} : { headers: unsubscribeHeaders(String(job.projectId), job.recipientEmail) }) });
+        ...(isInboundReply ? {} : { requireUnsubscribe: true, headers: unsubscribeHeaders(String(job.projectId), job.recipientEmail) }) });
     } catch (error) {
       result = error instanceof Error && error.name === 'ApiError'
         ? { accepted: false, channel: job.channel, error: error.message, durationMs: 0 }
@@ -267,9 +299,10 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
   await DevelopmentLetter.updateOne({ _id: job._id, status: 'sending' }, {
     $set: { status, channel: result.channel, sentAt: result.accepted ? at : undefined,
       ...(result.hardBounce ? { hardBouncedAt: at } : {}),
+      ...(result.partialDelivery ? { partialDelivery: result.partialDelivery } : {}),
       error: result.accepted ? '' : result.error || 'SMTP 发送失败',
       needsReview: Boolean(result.uncertain), effectsPending: result.accepted,
-      'tracking.enabled': Boolean(result.accepted && job.tracking?.prepared),
+      'tracking.enabled': result.accepted && deliveredTracking,
       nextAttemptAt: new Date(at.getTime() + env.MAIL_RETRY_DELAY_MS * 2 ** (job.attempts - 1)) },
     $push: { history: { $each: [{ at, status, error: result.accepted ? undefined : result.error }], $slice: -50 } },
   });
@@ -285,7 +318,7 @@ export async function runMailQueue(): Promise<void> {
       $set: { status: 'failed', needsReview: true, error: '发送期间服务中断，投递结果未知；请核实，系统不会自动重发' },
       $push: { history: { at: new Date(), status: 'failed', error: '投递结果待核实' } },
     });
-    for (let i = 0; i < 10; i++) await processMailJob();
+    for (let i = 0; i < 10 && !isDraining(); i++) await processMailJob();
     const pending = await DevelopmentLetter.find({ effectsPending: true, status: { $in: ['sent', 'opened'] } }).limit(100).select('_id');
     for (const job of pending) await reconcile(String(job._id));
   } catch {

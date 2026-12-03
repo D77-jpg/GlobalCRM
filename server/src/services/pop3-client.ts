@@ -3,6 +3,7 @@ import tls from 'node:tls';
 
 export interface Pop3Options {
   host: string;
+  servername?: string;
   port: number;
   secure: boolean;
   username: string;
@@ -113,7 +114,7 @@ export class Pop3Client implements Pop3Connection {
       throw failure('POP3_INVALID_CREDENTIAL');
     }
     const connection = { host: this.options.host, port: this.options.port };
-    const tlsOptions = { servername: net.isIP(this.options.host) ? undefined : this.options.host, rejectUnauthorized: true };
+    const tlsOptions = { servername: this.options.servername ?? (net.isIP(this.options.host) ? undefined : this.options.host), rejectUnauthorized: true };
     this.attach(this.options.secure ? tls.connect({ ...connection, ...tlsOptions }) : net.connect(connection));
     await this.bounded(async () => {
       if (!/^\+OK(?:\s|$)/.test((await this.line(4096)).toString('utf8'))) throw failure('POP3_GREETING_FAILED');

@@ -1,0 +1,45 @@
+{
+  "name": "globalcrm-desktop",
+  "version": "3.0.0",
+  "description": "GlobalCRM Windows 桌面工作台（内置官方 WhatsApp / Instagram / LinkedIn 隔离浏览器与实时翻译）",
+  "private": true,
+  "main": "src/main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "start:preview": "node scripts/launch.cjs http://crm-preview.localhost:18138",
+    "build:win": "electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "com.globalcrm.desktop",
+    "productName": "GlobalCRM 桌面工作台",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "src/**/*",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    }
+  }
+}

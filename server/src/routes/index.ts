@@ -1,4 +1,5 @@
 import oauthRoutes from './oauth.routes';
+import dealBriefingRoutes from './deal-briefing.routes';
 import inquiryRoutes from './integration-inquiry.routes';
 /**
  * API 路由汇总
@@ -32,12 +33,16 @@ import {
 import { getActiveChannel } from '../services/mailer.service';
 import { BRAND_LOGO_ROUTE, BRAND_LOGO_PNG_BASE64 } from '../constants/brand-logo';
 import { IRONHUE_LOGO_ROUTE, IRONHUE_LOGO_PNG_BASE64 } from '../constants/ironhue-logo';
-import { healthHandler, liveHandler, overviewHandler, readyHandler } from '../controllers/stats.controller';
+import { dealRadarFeedbackHandler, dealRadarHandler, healthHandler, liveHandler, overviewHandler, readyHandler } from '../controllers/stats.controller';
 import { requireAuth, requireProject } from '../middleware/auth.middleware';
 
 import websiteResearchRoutes from './website-research.routes';
 import authRoutes from './auth.routes';
 import customerRoutes from './customer.routes';
+import accountDealRoutes from './account-deal.routes';
+import sampleOrderRoutes from './sample-order.routes';
+import fulfillmentRoutes from './fulfillment.routes';
+import inboxRoutes from './inbox.routes';
 import letterRoutes from './letter.routes';
 import quotationRoutes from './quotation.routes';
 import templateRoutes from './template.routes';
@@ -62,6 +67,8 @@ import platformRoutes from './platform.routes';
 import publicRoutes from './public.routes';
 import customsRoutes from './customs.routes';
 import workbenchRoutes from './workbench.routes';
+import salesWorkRoutes from './sales-work.routes';
+import socialWorkbenchRoutes from './social-workbench.routes';
 import { channelsRoutes, channelsWebhookRoutes } from './channels.routes';
 
 const router = Router();
@@ -135,6 +142,9 @@ router.use('/platform', platformRoutes);
 router.use('/projects', projectRoutes);
 router.use('/globalsite-inquiries',requireAuth,requireProject,inquiryRoutes);
 router.use('/customers', requireAuth, requireProject, customerRoutes);
+router.use('/accounts', requireAuth, requireProject, accountDealRoutes, sampleOrderRoutes);
+router.use('/fulfillment', requireAuth, requireProject, fulfillmentRoutes);
+router.use('/inbox', requireAuth, requireProject, inboxRoutes);
 router.use('/website-research', requireAuth, requireProject, websiteResearchRoutes);
 router.use('/letters', requireAuth, requireProject, letterRoutes);
 router.use('/mail', requireAuth, requireProject, mailRoutes);
@@ -144,6 +154,9 @@ router.use('/customs', requireAuth, requireProject, customsRoutes);
 router.use('/templates', requireAuth, requireProject, templateRoutes);
 router.use('/scratchpad', requireAuth, requireProject, scratchpadRoutes);
 router.use('/workbench', requireAuth, requireProject, workbenchRoutes);
+router.use('/sales-work', requireAuth, requireProject, salesWorkRoutes);
+router.use('/social-workbench', requireAuth, requireProject, socialWorkbenchRoutes);
+router.use('/deal-briefings', requireAuth, requireProject, dealBriefingRoutes);
 router.use('/channels', requireAuth, requireProject, channelsRoutes);
 router.use('/agent', requireAuth, requireProject, agentRoutes);
 router.use('/knowledge-index', requireAuth, requireProject, knowledgeIndexRoutes);
@@ -155,5 +168,7 @@ router.use('/mail-compliance', mailComplianceRoutes);
 router.use('/users', userRoutes);
 router.use('/audit-logs', auditRoutes);
 router.get('/stats/overview', requireAuth, requireProject, overviewHandler);
+router.get('/stats/deal-radar', requireAuth, requireProject, dealRadarHandler);
+router.put('/stats/deal-radar/feedback', requireAuth, requireProject, dealRadarFeedbackHandler);
 
 export default router;

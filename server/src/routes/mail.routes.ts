@@ -9,8 +9,9 @@ import { validate } from '../middleware/validate.middleware';
 import { asyncHandler } from '../utils/asyncHandler';
 import { sendSuccess, buildPaginated } from '../utils/pagination';
 import { ApiError } from '../utils/ApiError';
-import { customerRefScope, isAdmin, projectScope } from '../utils/access';
+import { customerRefScope, isAdmin, isReadOnly, projectScope } from '../utils/access';
 import { MailMessage, MailSyncState } from '../models/MailMessage';
+import { PersonalSentMessage } from '../models/PersonalSentMessage';
 import { DevelopmentLetter, Customer } from '../models';
 import { Prospect } from '../models/Prospect';
 import { getCustomerByIdOrThrow } from '../services/customer.service';
@@ -26,7 +27,8 @@ import { getMailAccount } from '../services/mail-account.service';
 import { buildMailCustomerPlan, importMailCustomers } from '../services/mail-customer-import.service';
 import { listOutreachFollowUps } from '../services/outreach-followup.service';
 
-import {inboundAgentScope} from '../services/agent/mail-access';
+import { inboundMailboxScope } from '../services/agent/mail-access';
+import { claimPersonalMailCustomer } from '../services/mail-customer-claim.service';
 import { translateLetter } from '../services/agent/translation.service';
 import { retryConfirmedUndeliveredOutreachLetter } from '../services/outreach-automation.service';
 const router = Router();
@@ -54,13 +56,17 @@ async function withCustomerNames<T extends { customerId?: unknown; prospectId?: 
     prospectName: i.prospectId ? prospectNames.get(String(i.prospectId)) : undefined,
   }));
 }
-async function inbound(id: string, actor: AuthUser) {
-  const doc = await MailMessage.findOne({ deleted: { $ne: true }, _id: id, ...await inboundAgentScope(actor) });
+async function inbound(id: string, actor: AuthUser, includeAttachmentKeys = false) {
+  const query = MailMessage.findOne({ deleted: { $ne: true }, _id: id, ...await inboundMailboxScope(actor) });
+  if (includeAttachmentKeys) query.select('+attachments.filename');
+  const doc = await query;
   if (!doc) throw ApiError.notFound('邮件不存在或无权访问');
   return doc;
 }
-async function outgoing(id: string, actor: AuthUser) {
-  const doc = await DevelopmentLetter.findOne({ _id: id, ...await customerRefScope(actor) });
+async function outgoing(id: string, actor: AuthUser, includeBcc = false) {
+  const query = DevelopmentLetter.findOne({ _id: id, ...await customerRefScope(actor) });
+  if (includeBcc) query.select('+bcc');
+  const doc = await query;
   if (!doc) throw ApiError.notFound('邮件不存在或无权访问');
   return doc;
 }
@@ -71,15 +77,40 @@ function incomingDto(doc: InstanceType<typeof MailMessage>, actor: AuthUser) {
     readBy: undefined, dedupKey: undefined, html: safeMailHtml(doc.html),
     attachments: doc.attachments.map(a => ({ id: String(a._id), name: a.name, mimeType: a.mimeType, size: a.size, blocked: a.blocked })) };
 }
-function outgoingDto(doc: InstanceType<typeof DevelopmentLetter>) {
+function outgoingDto(doc: InstanceType<typeof DevelopmentLetter>, actor?: AuthUser) {
   return { id: String(doc._id), customerId: doc.customerId, direction: 'outbound',
-    subject: doc.subject, from: doc.senderAddress || env.MAIL_FROM, to: [doc.recipientEmail], cc: [],
+    subject: doc.subject, from: doc.senderAddress || env.MAIL_FROM, to: [doc.recipientEmail], cc: doc.cc ?? [],
+    ...(actor && String(doc.sentBy) === actor.id && doc.bcc?.length ? { bcc: doc.bcc } : {}),
+    ...(doc.partialDelivery ? { partialDelivery: { accepted: doc.partialDelivery.accepted, rejected: doc.partialDelivery.rejected } } : {}),
     html: safeMailHtml(doc.content), text: doc.contentText, status: doc.status, sentAt: doc.sentAt || doc.createdAt,
     scheduledAt: doc.scheduledAt, nextAttemptAt: doc.nextAttemptAt, attempts: doc.attempts,
     error: doc.error, needsReview: doc.needsReview, channel: doc.channel, history: doc.history,
     tracking: trackingSummary(doc.tracking),
     messageId: doc.messageId, inReplyTo: doc.inReplyTo, references: doc.references,
     threadId: doc.threadId || String(doc._id), attachments: [], read: true };
+}
+
+function archiveDto(doc: InstanceType<typeof PersonalSentMessage>) {
+  return {
+    id: String(doc._id), direction: 'outbound' as const, customerId: doc.customerId,
+    subject: doc.subject, from: doc.from, to: doc.to, cc: doc.cc, bcc: doc.bcc,
+    html: doc.html, text: doc.text, status: 'sent', sentAt: doc.sentAt,
+    messageId: doc.messageId, threadId: doc.threadId, inReplyTo: doc.inReplyTo, read: true,
+    source: 'mailbox',
+    attachments: doc.attachments.map(att => ({
+      id: String(att._id), name: att.name, mimeType: att.mimeType, size: att.size, blocked: '请在原邮箱中查看附件',
+    })),
+  };
+}
+
+async function sentArchiveScope(actor: AuthUser) {
+  const { customerId, ...project } = await customerRefScope(actor);
+  return {
+    ...project,
+    mailboxUserId: new Types.ObjectId(actor.id),
+    ...(actor.organizationId ? { organizationId: new Types.ObjectId(actor.organizationId) } : {}),
+    ...(customerId ? { $or: [{ customerId }, { customerId: null }] } : {}),
+  };
 }
 
 // 开发信跟进提醒：到期（含今天到期）仍未回复、该发下一封的客户
@@ -140,31 +171,62 @@ router.get('/', validate({ query: listQuery }), asyncHandler(async (req, res) =>
   const { folder, page, limit } = req.query as unknown as z.infer<typeof listQuery>;
   const scope = await customerRefScope(req.user);
   if (folder === 'unknown' && !isAdmin(req.user)) throw ApiError.notFound();
-  if (folder === 'sent' || folder === 'tasks') {
-    const filter = { ...scope, status: folder === 'sent' ? { $in: ['sent', 'opened', 'failed'] } : { $in: ['queued', 'scheduled', 'sending', 'retrying', 'cancelled'] } };
+  if (folder === 'sent') {
+    const filter = { ...scope, status: { $in: ['sent', 'opened', 'failed'] } };
+    const archive = await sentArchiveScope(req.user!);
+    const [docs, nativeTotal, archiveTotal] = await Promise.all([
+      DevelopmentLetter.aggregate([
+        { $match: filter },
+        { $project: { bcc: 0 } },
+        { $set: { mailSortAt: '$createdAt' } },
+        { $unionWith: { coll: PersonalSentMessage.collection.name, pipeline: [
+          { $match: archive }, { $project: { bcc: 0 } }, { $set: { personalArchive: true, mailSortAt: '$sentAt' } },
+        ] } },
+        { $sort: { mailSortAt: -1, _id: -1 } },
+        { $skip: (page - 1) * limit },
+        { $limit: limit },
+      ]).allowDiskUse(true),
+      DevelopmentLetter.countDocuments(filter), PersonalSentMessage.countDocuments(archive),
+    ]);
+    const items = docs.map(doc => doc.personalArchive
+      ? archiveDto(PersonalSentMessage.hydrate(doc)) : outgoingDto(DevelopmentLetter.hydrate(doc)));
+    sendSuccess(res, buildPaginated(await withCustomerNames(items), nativeTotal + archiveTotal, page, limit));
+    return;
+  }
+  if (folder === 'tasks') {
+    const filter = { ...scope, status: { $in: ['queued', 'scheduled', 'sending', 'retrying', 'cancelled'] } };
     const [docs, total] = await Promise.all([DevelopmentLetter.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit), DevelopmentLetter.countDocuments(filter)]);
-    sendSuccess(res, buildPaginated(await withCustomerNames(docs.map(outgoingDto)), total, page, limit));
+    sendSuccess(res, buildPaginated(await withCustomerNames(docs.map(doc => outgoingDto(doc))), total, page, limit));
   } else {
     // 公司共享邮箱的信不进个人收件箱：每个人只看自己邮箱收到的信。
     // 「未关联邮件」例外——管理员要靠它把陌生来信建客户/线索。
-    const filter = { deleted: { $ne: true }, ...(folder === 'inbox' ? { visibility: { $ne: 'project_shared' } } : {}), ...await inboundAgentScope(req.user!), ...(folder === 'unknown' ? { customerId: null } : {}) };
+    const filter = { deleted: { $ne: true }, ...(folder === 'inbox' ? { visibility: { $ne: 'project_shared' } } : {}), ...await inboundMailboxScope(req.user!), ...(folder === 'unknown' ? { customerId: null } : {}) };
     const [docs, total] = await Promise.all([MailMessage.find({ ...filter, deleted: { $ne: true } }).sort({ sentAt: -1 }).skip((page - 1) * limit).limit(limit), MailMessage.countDocuments(filter)]);
     sendSuccess(res, buildPaginated(await withCustomerNames(docs.map(d => incomingDto(d, req.user!))), total, page, limit));
   }
 }));
 router.get('/:id', validate({ params, query: z.object({ direction: z.enum(['inbound', 'outbound']).default('inbound') }) }), asyncHandler(async (req, res) => {
   const isOut = req.query.direction === 'outbound';
-  const doc = isOut ? await outgoing(req.params.id, req.user!) : await inbound(req.params.id, req.user!);
+  const archiveScope = await sentArchiveScope(req.user!);
+  const archived = isOut ? await PersonalSentMessage.findOne({ ...archiveScope, _id: req.params.id }).select('+bcc') : null;
+  const doc = archived ?? (isOut ? await outgoing(req.params.id, req.user!, true) : await inbound(req.params.id, req.user!));
   const threadId = doc.threadId || String(doc._id);
   const scope = await customerRefScope(req.user);
   // Filter every thread member again, including customer identity, not only the root.
   const filter = { ...scope, customerId: doc.customerId || null, threadId };
-  const [received, sent] = await Promise.all([
-    MailMessage.find(filter).sort({ sentAt: 1 }).limit(200),
-    DevelopmentLetter.find({ ...filter, status: { $ne: 'draft' } }).sort({ createdAt: 1 }).limit(200),
+  const inboxScope = await inboundMailboxScope(req.user!);
+  const [received, sent, personal] = await Promise.all([
+    MailMessage.find({
+      ...filter, ...inboxScope, customerId: doc.customerId || null, deleted: { $ne: true },
+      ...(!doc.customerId && !isAdmin(req.user) ? { mailboxUserId: req.user!.id } : {}),
+    }).sort({ sentAt: 1 }).limit(200),
+    DevelopmentLetter.find({ ...filter, status: { $ne: 'draft' } }).select('+bcc').sort({ createdAt: 1 }).limit(200),
+    PersonalSentMessage.find({ ...archiveScope, customerId: doc.customerId || null, threadId })
+      .select('+bcc').sort({ sentAt: 1 }).limit(200),
   ]);
-  const mail = isOut ? outgoingDto(doc as InstanceType<typeof DevelopmentLetter>) : incomingDto(doc as InstanceType<typeof MailMessage>, req.user!);
-  const thread = [...received.map(d => incomingDto(d, req.user!)), ...sent.map(outgoingDto)];
+  const mail = archived ? archiveDto(archived) : isOut
+    ? outgoingDto(doc as InstanceType<typeof DevelopmentLetter>, req.user!) : incomingDto(doc as InstanceType<typeof MailMessage>, req.user!);
+  const thread = [...received.map(d => incomingDto(d, req.user!)), ...sent.map(d => outgoingDto(d, req.user!)), ...personal.map(archiveDto)];
   if (!thread.some(m => m.id === mail.id)) thread.push(mail);
   thread.sort((a, b) => new Date(a.sentAt).getTime() - new Date(b.sentAt).getTime());
   const customer = doc.customerId ? await getCustomerByIdOrThrow(String(doc.customerId), req.user) : null;
@@ -178,9 +240,16 @@ router.post('/:id/translate', validate({
   let subject = '';
   let plain = '';
   if (dir === 'outbound') {
-    const doc = await outgoing(req.params.id, req.user!);
-    subject = doc.subject || '';
-    plain = (doc.contentText || doc.content.replace(/<[^>]+>/g, ' ')).replace(/\s{3,}/g, '\n\n').trim();
+    const archived = await PersonalSentMessage.findOne({ ...await sentArchiveScope(req.user!), _id: req.params.id });
+    if (archived) {
+      subject = archived.subject;
+      plain = archived.text || archived.html.replace(/<[^>]+>/g, ' ');
+    } else {
+      const doc = await outgoing(req.params.id, req.user!);
+      subject = doc.subject || '';
+      plain = doc.contentText || doc.content.replace(/<[^>]+>/g, ' ');
+    }
+    plain = plain.replace(/\s{3,}/g, '\n\n').trim();
   } else {
     const doc = await inbound(req.params.id, req.user!);
     subject = doc.subject || '';
@@ -195,15 +264,16 @@ router.post('/:id/translate', validate({
 }));
 
 router.post('/:id/read', validate({ params, body: z.object({ read: z.boolean() }) }), asyncHandler(async (req, res) => {
-  await inbound(req.params.id, req.user!);
   const change = req.body.read ? { $addToSet: { readBy: req.user!.id } } : { $pull: { readBy: req.user!.id } };
-  await MailMessage.updateOne({ _id: req.params.id, ...await customerRefScope(req.user) }, change);
+  const result = await MailMessage.updateOne({
+    _id: req.params.id, deleted: { $ne: true }, ...await inboundMailboxScope(req.user!),
+  }, change);
+  if (!result.matchedCount) throw ApiError.notFound('邮件不存在或无权访问');
   sendSuccess(res, { read: req.body.read });
 }));
 router.post('/:id/link', validate({ params, body: z.object({ customerId: idSchema }) }), asyncHandler(async (req, res) => {
-  // Unknown mailbox is admin-only, including its mutation endpoints.
-  if (!isAdmin(req.user)) throw ApiError.notFound();
   const doc = await inbound(req.params.id, req.user!);
+  if (isReadOnly(req.user) || (!isAdmin(req.user) && String(doc.mailboxUserId ?? '') !== req.user!.id)) throw ApiError.notFound();
   const customer = await getCustomerByIdOrThrow(req.body.customerId, req.user);
   // Personal inbox mail belongs to its mailbox owner even when still unknown.
   // Linking it to another person's customer would expose private mail through customer scope.
@@ -211,9 +281,15 @@ router.post('/:id/link', validate({ params, body: z.object({ customerId: idSchem
   if (doc.customerId) throw ApiError.conflict('邮件已关联客户');
   const threadId = await findThread(customer._id, doc.subject, [...doc.references, doc.inReplyTo || ''], doc.from,
     req.user!.projectId, doc.mailAccountId ? String(doc.mailAccountId) : undefined);
-  const result = await MailMessage.updateOne({ _id: doc._id, customerId: null, ...projectScope(req.user) }, { $set: { customerId: customer._id, threadId } });
+  const result = await MailMessage.updateOne({
+    _id: doc._id, customerId: null, deleted: { $ne: true }, ...projectScope(req.user),
+    mailboxUserId: doc.mailboxUserId ?? null,
+  }, { $set: { customerId: customer._id, threadId } });
   if (!result.modifiedCount) throw ApiError.conflict('邮件已关联客户');
   sendSuccess(res, { id: String(doc._id), customerId: String(customer._id) });
+}));
+router.post('/:id/claim-customer', validate({ params }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await claimPersonalMailCustomer(req.params.id, req.user!), 201);
 }));
 router.post('/:id/reply', validate({ params, body: sendLetterSchema }), asyncHandler(async (req, res) => {
   const doc = await inbound(req.params.id, req.user!);
@@ -252,9 +328,7 @@ router.post('/:id/resolve', validate({ params, body: z.object({ outcome: z.enum(
   sendSuccess(res, { ...outgoingDto(doc), ...(autoFollowUp ? { autoFollowUp } : {}) });
 }));
 router.get('/:id/attachments/:attachmentId', validate({ params: params.extend({ attachmentId: idSchema }) }), asyncHandler(async (req, res) => {
-  await inbound(req.params.id, req.user!);
-  const doc = await MailMessage.findOne({ _id: req.params.id, ...await customerRefScope(req.user) }).select('+attachments.filename');
-  if (!doc) throw ApiError.notFound('邮件不存在或无权访问');
+  const doc = await inbound(req.params.id, req.user!, true);
   const att = doc?.attachments.id(new Types.ObjectId(req.params.attachmentId));
   if (!att?.filename || att.blocked || path.basename(att.filename) !== att.filename) throw ApiError.notFound('附件不存在或被安全策略拦截');
   let buffer: Buffer;

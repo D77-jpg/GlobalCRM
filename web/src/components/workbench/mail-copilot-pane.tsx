@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { useWorkspacePage } from '@/components/workspace/workspace-context';
 import {
   AlertTriangle,
   BookOpen,
@@ -15,11 +16,17 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { apiPost, toErrorMessage } from '@/lib/api';
+import { aiStageLabel, postAiEvents, type AiStage } from '@/lib/ai-events';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Input } from '@/components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { useI18n } from '@/i18n';
+import { useAuthStore } from '@/store/auth.store';
+import { useProjectStore } from '@/store/project.store';
+import { replyRequestSlot } from '@/lib/reply-strategy-drafts';
+import { MailReplyStrategies } from './mail-reply-strategies';
 import type { GuardCheckItem, LearnedCandidate, MultiChannelDraftResult, ReplyScoreResult } from '@/types';
 
 export interface MailCopilotPaneProps {
@@ -55,7 +62,32 @@ const SCENARIO_OPTIONS = [
 type ReplyScenario = (typeof SCENARIO_OPTIONS)[number]['id'];
 type DraftKey = 'B' | 'A' | 'K';
 
-export function MailCopilotPane({
+export function MailCopilotPane(props: MailCopilotPaneProps): React.JSX.Element {
+  const actorId = useAuthStore(state => state.user?.id);
+  const projectId = useProjectStore(state => state.activeProject?.id);
+  return <ScopedCopilot key={JSON.stringify([actorId, projectId, props.mode, props.customerId, props.sourceMailId])} {...props} actorId={actorId} projectId={projectId} />;
+}
+
+function ScopedCopilot(props: MailCopilotPaneProps & { actorId?: string; projectId?: string }): React.JSX.Element {
+  const { t } = useI18n();
+  const [legacy, setLegacy] = React.useState(false);
+  const [legacyOpened, setLegacyOpened] = React.useState(false);
+  const { sourceMailId, customerId, actorId, projectId } = props;
+  if (props.mode === 'multichannel' || !sourceMailId || !customerId || !actorId || !projectId) return <CopilotEditor {...props} />;
+  return <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden">
+    <div className={legacy ? 'hidden' : 'flex min-h-0 flex-1 flex-col'}>
+      <MailReplyStrategies {...props} sourceMailId={sourceMailId} customerId={customerId}
+        requestSlot={replyRequestSlot(actorId, projectId, sourceMailId, customerId)} enabled={!legacy}
+        onLegacy={() => { setLegacyOpened(true); setLegacy(true); }} />
+    </div>
+    {legacyOpened ? <div className={legacy ? 'flex min-h-0 flex-1 flex-col' : 'hidden'}>
+      <div className="border-b p-3"><Button size="sm" variant="outline" className="w-full text-xs" onClick={() => setLegacy(false)}>{t('replyStrategies.back')}</Button></div>
+      <CopilotEditor {...props} enabled={legacy} />
+    </div> : null}
+  </div>;
+}
+
+function CopilotEditor({
   mode = 'mail',
   channel: fixedChannel,
   applyLabel = '填入回复审稿',
@@ -66,7 +98,12 @@ export function MailCopilotPane({
   threadText = '',
   sourceMailId,
   onApplyReply,
-}: MailCopilotPaneProps): React.JSX.Element {
+  enabled = true,
+}: MailCopilotPaneProps & { enabled?: boolean }): React.JSX.Element {
+  const { t } = useI18n();
+  const workspace = useWorkspacePage();
+  const focused = enabled && (!workspace || workspace.focused && workspace.visible);
+  const reviewRevision = React.useRef(0);
   const [channel, setChannel] = React.useState<'email' | 'whatsapp' | 'alibaba' | 'trademanager' | 'instagram'>('email');
   const activeChannel = fixedChannel ?? (mode === 'mail' ? 'email' : channel);
   const [scenario, setScenario] = React.useState<ReplyScenario>('auto');
@@ -76,6 +113,9 @@ export function MailCopilotPane({
   const [attachments, setAttachments] = React.useState<{ name: string; status: 'read' | 'partial' | 'binary' | 'unread'; text?: string; note?: string }[]>([]);
 
   const [loading, setLoading] = React.useState(false);
+  const [streamStage, setStreamStage] = React.useState<AiStage>('retrieving');
+  const [streamText, setStreamText] = React.useState('');
+  const activeStream = React.useRef<AbortController | null>(null);
   const [rewriting, setRewriting] = React.useState(false);
   const [learning, setLearning] = React.useState(false);
   const [savingItems, setSavingItems] = React.useState(false);
@@ -92,18 +132,21 @@ export function MailCopilotPane({
     if (mode === 'mail') {
       setPasteSubject(initialSubject);
       setPasteText(initialInbound);
+      reviewRevision.current++;
       setResult(null);
       setZhPreview('');
       setLiveScore(null);
       setLearned([]);
     }
   }, [mode, initialSubject, initialInbound, sourceMailId]);
+  React.useEffect(() => () => { activeStream.current?.abort(); }, [customerId, mode, sourceMailId, initialInbound]);
 
   const effectiveInbound = mode === 'mail' ? initialInbound : pasteText;
   const effectiveSubject = mode === 'mail' ? initialSubject : pasteSubject;
 
   const switchVersion = React.useCallback((key: DraftKey, res: MultiChannelDraftResult | null = result) => {
     if (!res) return;
+    reviewRevision.current++;
     setActiveVersion(key);
     const chosen = res.drafts[key];
     setEditedSubject(chosen.subject);
@@ -114,7 +157,7 @@ export function MailCopilotPane({
 
   // Alt+1 / Alt+2 / Alt+3 quick switch between B / A / K
   React.useEffect(() => {
-    if (!result) return;
+    if (!result || !focused) return;
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey) return;
       if (e.key === '1') { e.preventDefault(); switchVersion('B', result); }
@@ -123,17 +166,22 @@ export function MailCopilotPane({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [result, switchVersion]);
+  }, [result, switchVersion, focused]);
 
   const generateDrafts = async () => {
+    if (activeStream.current) return;
     const body = effectiveInbound.trim();
     if (!body) {
       toast.error('请先选择一封邮件或粘贴买家来信内容');
       return;
     }
     setLoading(true);
+    setStreamStage('retrieving');
+    setStreamText('');
+    const controller = new AbortController();
+    activeStream.current = controller;
     try {
-      const res = await apiPost<MultiChannelDraftResult>('/workbench/draft-inquiry', {
+      const res = await postAiEvents<MultiChannelDraftResult>('/workbench/draft-inquiry', {
         customerId,
         channel: activeChannel,
         scenario,
@@ -143,28 +191,41 @@ export function MailCopilotPane({
         contactName: contactName?.slice(0, 180),
         inboundAttachments: attachments.length > 0 ? attachments : undefined,
         instruction: instruction.trim().slice(0, 950) || undefined,
-      });
+      }, update => {
+        if (update.type === 'stage') setStreamStage(update.stage);
+        else setStreamText(update.text);
+      }, controller.signal);
+      controller.signal.throwIfAborted();
       setResult(res);
       switchVersion(res.duelWinner, res);
       toast.success(res.usedAi ? '已生成 3 版回复建议并完成风险检查' : '已按公司对外口径生成标准回复草稿');
     } catch (e) {
-      toast.error(toErrorMessage(e, '起草失败'));
+      if (!controller.signal.aborted) toast.error(toErrorMessage(e, '起草失败'));
     } finally {
+      activeStream.current = null;
+      setStreamText('');
       setLoading(false);
     }
   };
 
   const recheckGuardrails = async () => {
     if (!editedBody.trim()) return;
+    const revision = ++reviewRevision.current;
+    setLiveScore(null);
     try {
       const res = await apiPost<{ checks: GuardCheckItem[]; score: ReplyScoreResult }>('/workbench/guardrails/check', {
-        subject: editedSubject.slice(0, 450),
-        body: editedBody.slice(0, 28000),
+        customerId,
+        subject: editedSubject,
+        body: editedBody,
+        scenario,
+        inboundAttachments: attachments.length ? attachments : undefined,
         inboundText: effectiveInbound.slice(0, 30000),
+        threadText: threadText.slice(-30000),
         contactName: contactName?.slice(0, 180),
         channel: activeChannel,
         threadSubject: effectiveSubject.slice(0, 450),
       });
+      if (revision !== reviewRevision.current) return;
       setLiveScore(res.score);
       toast.success(`发送前风险检查完成：${res.score.score} 分`);
     } catch (e) {
@@ -174,6 +235,7 @@ export function MailCopilotPane({
 
   const rewriteTone = async (tone: 'concise' | 'professional' | 'friendly' | 'formal') => {
     if (!editedBody.trim()) return;
+    const revision = ++reviewRevision.current;
     setRewriting(true);
     try {
       const res = await apiPost<{ body: string; zh: string; score: ReplyScoreResult }>('/workbench/rewrite', {
@@ -183,10 +245,11 @@ export function MailCopilotPane({
         customerId,
         inboundText: effectiveInbound.slice(0, 30000),
       });
+      if (revision !== reviewRevision.current) return;
       setEditedBody(res.body);
       setZhPreview(res.zh);
-      setLiveScore(res.score);
-      toast.success('已按所选语气改写并完成发送前检查');
+      setLiveScore(null);
+      toast.success(t('copilot.reviewRewrite'));
     } catch (e) {
       toast.error(toErrorMessage(e, '语气改写失败'));
     } finally {
@@ -294,6 +357,11 @@ export function MailCopilotPane({
 
   const checks = liveScore?.checks ?? [];
   const badChecks = checks.filter((c) => c.severity === 'bad');
+  function invalidateReview() {
+    reviewRevision.current++;
+    setLiveScore(null);
+    setZhPreview('');
+  }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card">
@@ -370,14 +438,21 @@ export function MailCopilotPane({
           />
         </div>
 
-        {!result ? (
+        {loading && (
+          <div className="space-y-1 rounded-md border border-border p-2 text-xs" aria-busy="true">
+            <p role="status" className="font-medium text-muted-foreground">{aiStageLabel[streamStage]}{streamText && ' · 预览待审核'}</p>
+            {streamText && <p className="whitespace-pre-wrap break-words">{streamText}</p>}
+          </div>
+        )}
+
+        {!result && !loading ? (
           <div className="rounded-lg border border-dashed border-border p-4 text-center text-muted-foreground">
             <p className="font-medium text-foreground">支持询盘首回、多轮跟进、打样工艺、大货物流与客诉处理</p>
             <p className="mt-1 text-[11px] leading-relaxed">
               一键生成 AI 完整版 · AI 简洁版 · 知识库秒回（Alt+1/2/3 切换），自动结合历史往来并对照对外口径与红线打分。
             </p>
           </div>
-        ) : (
+        ) : result ? (
           <>
             {result.scamSignals.length > 0 ? (
               <div className="rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-destructive">
@@ -444,12 +519,13 @@ export function MailCopilotPane({
 
             {/* Draft Editor */}
             <div className="space-y-1.5 rounded-lg border border-border p-2.5">
-              {editedSubject ? (
-                <Input value={editedSubject} onChange={(e) => setEditedSubject(e.target.value)} className="h-7 border-0 border-b border-border px-0 text-xs font-semibold shadow-none" />
+              {editedSubject || activeChannel === 'email' ? (
+                <Input value={editedSubject} maxLength={500} onChange={(e) => { invalidateReview(); setEditedSubject(e.target.value); }} className="h-7 border-0 border-b border-border px-0 text-xs font-semibold shadow-none" />
               ) : null}
               <Textarea
                 value={editedBody}
-                onChange={(e) => setEditedBody(e.target.value)}
+                maxLength={30000}
+                onChange={(e) => { invalidateReview(); setEditedBody(e.target.value); }}
                 rows={8}
                 className="border-0 px-0 text-xs leading-relaxed shadow-none focus-visible:ring-0"
               />
@@ -466,7 +542,7 @@ export function MailCopilotPane({
               <div className="flex items-center justify-between">
                 <span className="flex items-center gap-1 font-semibold">
                   {badChecks.length > 0 ? <ShieldAlert className="h-3.5 w-3.5 text-destructive" /> : <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />}
-                  发送前质量检查（{liveScore?.score ?? 0} 分 · {liveScore?.words ?? 0} 词）
+                  {liveScore ? `发送前质量检查（${liveScore.score} 分 · ${liveScore.words} 词）` : t('copilot.reviewPending')}
                 </span>
                 <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px]" onClick={() => void recheckGuardrails()}>重新检查</Button>
               </div>
@@ -579,7 +655,7 @@ export function MailCopilotPane({
               </div>
             ) : null}
           </>
-        )}
+        ) : null}
       </div>
 
       {/* Bottom Action Bar */}
@@ -595,7 +671,7 @@ export function MailCopilotPane({
             <Button
               size="sm"
               className="ml-auto h-7 text-xs"
-              disabled={badChecks.length > 0}
+              disabled={!liveScore || badChecks.length > 0}
               title={badChecks.length > 0 ? '请先处理标红的风险项' : undefined}
               onClick={() => onApplyReply({ subject: editedSubject, content: editedBody, zh: zhPreview || undefined })}
             >

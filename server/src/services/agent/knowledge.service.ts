@@ -122,7 +122,7 @@ export function productApplies(products:string[]|undefined,text:string):boolean{
 }
 export function sourceOf(id:string,v:KnowledgeRevision):KnowledgeSource{
  return {sourceId:'knowledge:'+id+':v'+v.version,knowledgeId:id,version:v.version,title:v.title,
- category:v.category??'product',kind:'knowledge',content:v.content,source:v.source,publication:{contentHash:createHash('sha256').update(v.content).digest('hex'),location:{kind:'published_text',offsetUnit:'unicode_codepoints',start:0,end:Array.from(v.content).length},sourceRefs:boundedRefs(v.sourceRefs)},
+ category:v.category??'product',kind:'knowledge',accessScope:v.accessScope,content:v.content,source:v.source,publication:{contentHash:createHash('sha256').update(v.content).digest('hex'),location:{kind:'published_text',offsetUnit:'unicode_codepoints',start:0,end:Array.from(v.content).length},sourceRefs:boundedRefs(v.sourceRefs)},
  applicability:v.applicability??'历史资料，适用条件需审核',products:v.products??[],
  validFrom:v.validFrom?.toISOString()??'',validUntil:v.validUntil?.toISOString(),terms:(v.terms??[]).map((t,publicationIndex)=>({...JSON.parse(JSON.stringify(t)),publicationIndex}))};
 }

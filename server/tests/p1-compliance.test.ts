@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import env from '../src/config/env';
 import {
   appendUnsubscribeFooter,
   createUnsubscribeToken,
@@ -37,16 +38,23 @@ test('unsubscribe token round-trips and rejects tampering', () => {
 });
 
 test('outbound mail gets a visible unsubscribe link and RFC 8058 headers', () => {
-  const projectId = '507f1f77bcf86cd799439011';
-  const output = appendUnsubscribeFooter('<p>Hello</p>', 'Hello', projectId, 'buyer@example.com');
-  assert.match(output.html, /rel="unsubscribe"/);
-  assert.match(output.html, /\/api\/unsubscribe\//);
-  assert.match(output.text, /Unsubscribe:/);
-  assert.equal(appendUnsubscribeFooter(output.html, output.text, projectId, 'buyer@example.com').html, output.html);
+  const original = { PUBLIC_BASE_URL: env.PUBLIC_BASE_URL, TRACKING_BASE_URL: env.TRACKING_BASE_URL };
+  env.PUBLIC_BASE_URL = 'https://localhost:5173';
+  env.TRACKING_BASE_URL = 'https://crm.fixture.test';
+  try {
+    const projectId = '507f1f77bcf86cd799439011';
+    const output = appendUnsubscribeFooter('<p>Hello</p>', 'Hello', projectId, 'buyer@example.com');
+    assert.match(output.html, /rel="unsubscribe"/);
+    assert.match(output.html, /\/api\/unsubscribe\//);
+    assert.match(output.text, /Unsubscribe:/);
+    assert.deepEqual(appendUnsubscribeFooter(output.html, output.text, projectId, 'buyer@example.com'), output);
 
-  const headers = unsubscribeHeaders(projectId, 'buyer@example.com');
-  assert.match(headers['List-Unsubscribe'], /^<http.*\/api\/unsubscribe\/.+>$/);
-  assert.equal(headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+    const headers = unsubscribeHeaders(projectId, 'buyer@example.com');
+    assert.match(headers['List-Unsubscribe'], /^<https:\/\/crm\.fixture\.test\/api\/unsubscribe\/.+>$/);
+    assert.equal(headers['List-Unsubscribe-Post'], 'List-Unsubscribe=One-Click');
+  } finally {
+    Object.assign(env, original);
+  }
 });
 
 test('warm-up cap is the minimum of account, project and ramp limits', () => {

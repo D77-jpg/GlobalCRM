@@ -8,7 +8,9 @@
  */
 import * as React from 'react';
 import type ReactQuillType from 'react-quill-new';
-import { Loader2 } from 'lucide-react';
+import { ImagePlus, Loader2, Table2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { useI18n } from '@/i18n';
 import { cn } from '@/lib/utils';
 
 const LazyReactQuill = React.lazy(async () => {
@@ -26,6 +28,7 @@ interface QuillLike {
   getSelection(focus?: boolean): { index: number; length: number } | null;
   getLength(): number;
   insertText(index: number, text: string, source?: string): unknown;
+  deleteText(index: number, length: number, source?: string): unknown;
   setSelection(index: number, length?: number, source?: string): void;
   getText(): string;
 }
@@ -51,6 +54,7 @@ export interface LetterEditorProps {
   className?: string;
   id?: string;
   onBlur?: () => void;
+  quotationReply?: boolean;
 }
 
 /** 工具栏配置：邮件正文常用的那几组，去掉图片上传等用不上的能力 */
@@ -78,12 +82,40 @@ const FORMATS = [
   'link',
 ];
 
+const REPLY_FORMATS = [...FORMATS, 'table', 'image'];
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+type EditorDelta = ReturnType<ReturnType<ReactQuillType['getEditor']>['getContents']>;
+
+async function productImage(file: File): Promise<string> {
+  if (!IMAGE_TYPES.includes(file.type) || file.size > 5 * 1024 * 1024) throw new Error('Invalid image file');
+  const bitmap = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    const context = canvas.getContext('2d');
+    if (!context) throw new Error('Image canvas unavailable');
+    for (const maxDimension of [720, 540, 400]) {
+      const scale = Math.min(1, maxDimension / Math.max(bitmap.width, bitmap.height));
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      const url = canvas.toDataURL('image/webp', 0.8);
+      if (url.length <= 64 * 1024 && /^data:image\/(png|webp);base64,/.test(url)) return url;
+    }
+    throw new Error('Image exceeds the inline limit');
+  } finally {
+    bitmap.close();
+  }
+}
+
 export const LetterEditor = React.forwardRef<LetterEditorHandle, LetterEditorProps>(function LetterEditor(
-  { value, onChange, placeholder, invalid = false, readOnly = false, className, id, onBlur },
+  { value, onChange, placeholder, invalid = false, readOnly = false, className, id, onBlur, quotationReply = false },
   ref,
 ) {
+  const { t } = useI18n();
   const quillRef = React.useRef<ReactQuillType | null>(null);
   const wrapRef = React.useRef<HTMLDivElement | null>(null);
+  const imageInput = React.useRef<HTMLInputElement | null>(null);
+  const [imageError, setImageError] = React.useState(false);
 
   // Quill's generated icon controls do not supply descriptive names by default.
   // Only accessibility attributes are added; formats, clipboard and change handlers stay intact.
@@ -116,10 +148,38 @@ export const LetterEditor = React.forwardRef<LetterEditorHandle, LetterEditorPro
   const modules = React.useMemo(
     () => ({
       toolbar: { container: TOOLBAR_OPTIONS },
-      clipboard: { matchVisual: false },
+      clipboard: {
+        matchVisual: false,
+        ...(quotationReply ? {
+          matchers: [['IMG', (node: Element, delta: EditorDelta) => {
+            const src = node.getAttribute('src') ?? '';
+            return src.length <= 64 * 1024 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(src)
+              ? delta : delta.slice(0, 0);
+          }]],
+        } : {}),
+      },
+      ...(quotationReply ? { table: true, uploader: { mimetypes: [] } } : {}),
     }),
-    [],
+    [quotationReply],
   );
+
+  async function insertImage(file: File) {
+    const instance = quillRef.current;
+    if (!instance) return;
+    setImageError(false);
+    try {
+      const url = await productImage(file);
+      if (quillRef.current !== instance) return;
+      const editor = instance.getEditor();
+      if (!editor.isEnabled()) return;
+      if (editor.getSemanticHTML().length + url.length + 120 > 100000) throw new Error('Message exceeds the body limit');
+      const index = editor.getSelection(true)?.index ?? editor.getLength() - 1;
+      editor.insertEmbed(index, 'image', url, 'user');
+      editor.setSelection(index + 1, 0, 'silent');
+    } catch {
+      setImageError(true);
+    }
+  }
 
   const getEditor = React.useCallback((): QuillLike | null => {
     const instance = quillRef.current;
@@ -132,21 +192,18 @@ export const LetterEditor = React.forwardRef<LetterEditorHandle, LetterEditorPro
   }, []);
 
   /**
-   * 粘贴兜底：Quill 只处理「落在自己身上」的 paste。
-   * 在 Radix Dialog 里焦点常被弹窗容器抢走，导致 Ctrl+V 丢失、正文粘不进。
-   * 这里在 document 捕获阶段拦截：若焦点不在任何可编辑字段（input/textarea/本编辑器），
-   * 则把剪贴板纯文本插入编辑器光标处，保证「直接粘贴」永远生效。
+   * Quill handles the clipboard inside its own editable region, including rich text.
+   * Fall back to plain text only when this editor's dialog itself holds focus.
    */
   React.useEffect(() => {
     if (readOnly) return;
     const onPaste = (event: ClipboardEvent): void => {
-      const target = event.target as HTMLElement | null;
-      const inOwnEditor = Boolean(target && wrapRef.current?.contains(target));
-      if (target && !inOwnEditor) {
-        const tag = target.tagName;
-        // 焦点在其它输入框 / 文本域 / 其它可编辑区 → 交给原生处理
-        if (tag === 'INPUT' || tag === 'TEXTAREA' || target.isContentEditable) return;
-      }
+      if (event.defaultPrevented || !(event.target instanceof HTMLElement)) return;
+      const target = event.target;
+      const dialog = wrapRef.current?.closest('[role="dialog"]');
+      if (!dialog || target.closest('[role="dialog"]') !== dialog) return;
+      if (target.closest('input, textarea, select, button, a, [role="combobox"], [contenteditable]')) return;
+      if (dialog.querySelectorAll('.ql-editor[contenteditable="true"]').length !== 1) return;
       const editor = getEditor();
       if (!editor) return;
       const text = event.clipboardData?.getData('text/plain');
@@ -154,7 +211,8 @@ export const LetterEditor = React.forwardRef<LetterEditorHandle, LetterEditorPro
       event.preventDefault();
       event.stopPropagation();
       const selection = editor.getSelection(true);
-      const index = selection ? selection.index : editor.getLength();
+      const index = selection?.index ?? Math.max(0, editor.getLength() - 1);
+      if (selection?.length) editor.deleteText(index, selection.length, 'user');
       editor.insertText(index, text, 'user');
       editor.setSelection(index + text.length, 0, 'user');
     };
@@ -228,6 +286,27 @@ export const LetterEditor = React.forwardRef<LetterEditorHandle, LetterEditorPro
       )}
       onBlur={onBlur}
     >
+      {quotationReply && !readOnly && (
+        <div className="flex flex-wrap items-center gap-2 pb-2">
+          <Button type="button" size="sm" variant="outline" onClick={() => {
+            const editor = quillRef.current?.getEditor();
+            if (!editor) return;
+            editor.focus();
+            (editor.getModule('table') as { insertTable: (rows: number, columns: number) => void }).insertTable(2, 2);
+          }}>
+            <Table2 className="h-4 w-4" aria-hidden />{t('inbox.insertSpecTable')}
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => imageInput.current?.click()}>
+            <ImagePlus className="h-4 w-4" aria-hidden />{t('inbox.insertProductImage')}
+          </Button>
+          <input ref={imageInput} type="file" accept={IMAGE_TYPES.join(',')} hidden onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (file) void insertImage(file);
+          }} />
+          {imageError && <p role="alert" className="w-full text-sm text-destructive">{t('inbox.productImageError')}</p>}
+        </div>
+      )}
       <React.Suspense fallback={<LetterEditorSkeleton />}>
         <LazyReactQuill
           ref={quillRef}
@@ -235,7 +314,7 @@ export const LetterEditor = React.forwardRef<LetterEditorHandle, LetterEditorPro
           value={value}
           onChange={onChange}
           modules={modules}
-          formats={FORMATS}
+          formats={quotationReply ? REPLY_FORMATS : FORMATS}
           placeholder={placeholder}
           readOnly={readOnly}
           preserveWhitespace

@@ -1,5 +1,5 @@
 import * as React from 'react';
-import {useNavigate} from 'react-router-dom';
+import { useWorkspaceNavigate as useNavigate } from '@/hooks/use-workspace-navigate';
 import {Globe,ArrowRight,Loader2,RefreshCw,ExternalLink} from 'lucide-react';
 import {Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription,DialogBody} from '@/components/ui/dialog';
 import {Button} from '@/components/ui/button';

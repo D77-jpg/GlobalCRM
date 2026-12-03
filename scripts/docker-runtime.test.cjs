@@ -28,7 +28,9 @@ test('standalone ingress and healthcheck contract', () => {
   assert.match(compose, /backups:\/backups/);
   assert.match(compose, /service_healthy/g);
   assert.match(read('server/Dockerfile'), /\/api\/health/);
-  assert.match(read('web/nginx.conf'), /proxy_pass http:\/\/server:5000;/);
+  assert.match(read('web/nginx.conf'), /resolver 127\.0\.0\.11 valid=5s ipv6=off;/);
+  assert.match(read('web/nginx.conf'), /set \$crm_api server:5000;/);
+  assert.equal([...read('web/nginx.conf').matchAll(/proxy_pass http:\/\/\$crm_api;/g)].length, 2);
   assert.match(read('web/nginx.conf'), /absolute_redirect off;/);
   assert.match(read('web/nginx.conf'), /port_in_redirect off;/);
   assert.match(read('web/nginx.conf'), /try_files \$uri \/index\.html;/);

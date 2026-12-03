@@ -70,6 +70,7 @@ export async function draftEvidence(id:string,sourceId:string,actor:AuthUser){
  const source=review.sources.find(s=>s.sourceId===sourceId);if(!source)throw ApiError.notFound('本稿没有使用该依据');
  // Revoke current access even though a historical snapshot exists in the draft.
  const freshness=await knowledgeFreshness(review,actor);if(freshness.failed)throw ApiError.conflict('暂时无法核对资料权限，请稍后重试');
+ if(source.policyId&&freshness.changed.some(c=>c.sourceId===sourceId))throw ApiError.notFound('项目口径已变更或撤回');
  if(source.knowledgeId){const k=await AgentKnowledge.findOne({_id:source.knowledgeId,projectId:requireProjectId(actor)});const published=k?.revisions.find(v=>v.version===k.approvedVersion);const saved=k?.revisions.find(v=>v.version===source.version);if(actor.role!=='admin'&&saved?.accessScope==='admins')throw ApiError.notFound('无权查看该历史版本');if(!k||k.archived||!revisionActive(published)||(actor.role!=='admin'&&published?.accessScope==='admins'))throw ApiError.notFound('依据已停用、失效或无权访问');}
  const refs=source.publication?.sourceRefs??source.index?.chunks.flatMap(c=>c.sourceRefs)??[];
  const locations=[];
