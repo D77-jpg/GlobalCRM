@@ -3,10 +3,11 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { RGBELoader } from 'three/examples/jsm/loaders/RGBELoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
+import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import {
   ArrowRight,
   Building2,
+  Coffee,
   Compass,
   Maximize2,
   Minimize2,
@@ -77,9 +78,9 @@ const OFFICE_STATIONS: StationMeta[] = [
     deskX: 0,
     deskZ: -2.0,
     standPos: [0, 0, 0],
-    walkLaneZ: -0.45,
-    camPos: [-0.8, 7.2, 11.4],
-    camTarget: [0.0, 1.35, -1.6],
+    walkLaneZ: -0.42,
+    camPos: [-0.2, 2.58, 6.55],
+    camTarget: [0.0, 1.32, -1.9],
     accentHex: '#38bdf8',
     accentNum: 0x38bdf8,
     queueFilter: 'all',
@@ -93,9 +94,9 @@ const OFFICE_STATIONS: StationMeta[] = [
     deskX: -5.2,
     deskZ: -2.0,
     standPos: [-5.2, 0, -1.08],
-    walkLaneZ: -0.45,
-    camPos: [-6.8, 3.6, 3.4],
-    camTarget: [-5.1, 1.25, -1.8],
+    walkLaneZ: -0.42,
+    camPos: [-6.1, 2.05, 2.35],
+    camTarget: [-5.1, 1.25, -1.65],
     accentHex: '#0ea5e9',
     accentNum: 0x0ea5e9,
     queueFilter: 'all',
@@ -109,9 +110,9 @@ const OFFICE_STATIONS: StationMeta[] = [
     deskX: -1.8,
     deskZ: -2.0,
     standPos: [-1.8, 0, -1.08],
-    walkLaneZ: -0.45,
-    camPos: [-2.8, 3.5, 3.3],
-    camTarget: [-1.8, 1.25, -1.8],
+    walkLaneZ: -0.42,
+    camPos: [-2.3, 2.05, 2.35],
+    camTarget: [-1.8, 1.25, -1.65],
     accentHex: '#6366f1',
     accentNum: 0x6366f1,
     queueFilter: 'all',
@@ -125,9 +126,9 @@ const OFFICE_STATIONS: StationMeta[] = [
     deskX: 1.6,
     deskZ: -2.0,
     standPos: [1.6, 0, -1.08],
-    walkLaneZ: -0.45,
-    camPos: [1.9, 3.5, 3.3],
-    camTarget: [1.6, 1.25, -1.8],
+    walkLaneZ: -0.42,
+    camPos: [1.8, 2.05, 2.35],
+    camTarget: [1.6, 1.25, -1.65],
     accentHex: '#f59e0b',
     accentNum: 0xf59e0b,
     queueFilter: 'paused',
@@ -141,14 +142,218 @@ const OFFICE_STATIONS: StationMeta[] = [
     deskX: 5.0,
     deskZ: -2.0,
     standPos: [5.0, 0, -1.08],
-    walkLaneZ: -0.45,
-    camPos: [3.2, 3.6, 3.8],
-    camTarget: [5.6, 1.45, -1.8],
+    walkLaneZ: -0.42,
+    camPos: [2.8, 2.1, 2.55],
+    camTarget: [5.6, 1.38, -1.75],
     accentHex: '#10b981',
     accentNum: 0x10b981,
     queueFilter: 'action_needed',
   },
 ];
+
+interface AvatarSpec {
+  url: string;
+  gender: 'F' | 'M';
+  scale: number;
+  preserveRootY: boolean;
+  tintOverrides?: {
+    hairHex?: number;
+    suitHex?: number;
+  };
+}
+
+const AVATAR_SPECS: AvatarSpec[] = [
+  {
+    url: '/assets/office-glb/characters/avatar_scout.glb',
+    gender: 'F',
+    scale: 0.98,
+    preserveRootY: true,
+    tintOverrides: { hairHex: 0x3b2a22 },
+  },
+  {
+    url: '/assets/office-glb/characters/avatar_drafter.glb',
+    gender: 'M',
+    scale: 1.07,
+    preserveRootY: false,
+  },
+  {
+    url: '/assets/office-glb/characters/avatar_drafter.glb',
+    gender: 'M',
+    scale: 1.09,
+    preserveRootY: false,
+    tintOverrides: { suitHex: 0x3a4a63, hairHex: 0x4b382a },
+  },
+  {
+    url: '/assets/office-glb/characters/avatar_dispatch.glb',
+    gender: 'F',
+    scale: 1.13,
+    preserveRootY: false,
+  },
+];
+
+function normalizeBoneKey(name: string): string {
+  return name
+    .replace(/^mixamorig\d*[:_]?/i, '')
+    .replace(/[^a-z0-9]/gi, '')
+    .toLowerCase();
+}
+
+function retargetClipToAvatar(
+  sourceClip: THREE.AnimationClip,
+  targetRoot: THREE.Object3D,
+  clipName: string,
+  preserveRootY: boolean
+): THREE.AnimationClip {
+  const boneMap = new Map<string, string>();
+  targetRoot.traverse((obj) => {
+    if (obj.name) {
+      const key = normalizeBoneKey(obj.name);
+      if (key && !boneMap.has(key)) {
+        boneMap.set(key, obj.name);
+      }
+    }
+  });
+
+  const tracks: THREE.KeyframeTrack[] = [];
+  for (const track of sourceClip.tracks) {
+    const dotIdx = track.name.lastIndexOf('.');
+    if (dotIdx <= 0) continue;
+    const rawBone = track.name.slice(0, dotIdx);
+    const prop = track.name.slice(dotIdx + 1);
+    if (prop === 'scale') continue;
+
+    const boneKey = normalizeBoneKey(rawBone);
+    const matchedName = boneMap.get(boneKey);
+    if (!matchedName) continue;
+
+    if (prop === 'position') {
+      // Only preserve subtle vertical hip bob on native RPM skeleton; strip X/Z drift so walking path is exact
+      if (preserveRootY && boneKey === 'hips' && track.values.length >= 3) {
+        const cloned = track.clone();
+        cloned.name = `${matchedName}.position`;
+        const baseX = cloned.values[0];
+        const baseZ = cloned.values[2];
+        for (let i = 0; i < cloned.values.length; i += 3) {
+          cloned.values[i] = baseX;
+          cloned.values[i + 2] = baseZ;
+        }
+        tracks.push(cloned);
+      }
+      continue;
+    }
+
+    if (prop === 'quaternion') {
+      const cloned = track.clone();
+      cloned.name = `${matchedName}.quaternion`;
+      tracks.push(cloned);
+    }
+  }
+
+  return new THREE.AnimationClip(clipName, sourceClip.duration, tracks);
+}
+
+const CHAR_AXIS_X = new THREE.Vector3(1, 0, 0);
+const CHAR_AXIS_Y = new THREE.Vector3(0, 1, 0);
+const _tmpRootQ = new THREE.Quaternion();
+const _tmpParentQ = new THREE.Quaternion();
+const _tmpAxis = new THREE.Vector3();
+const _tmpDeltaQ = new THREE.Quaternion();
+
+function applyCharacterAxisDelta(
+  bone: THREE.Object3D | undefined,
+  charRoot: THREE.Object3D,
+  charAxis: THREE.Vector3,
+  angleRad: number
+) {
+  if (!bone || !bone.parent || Math.abs(angleRad) < 1e-4) return;
+  charRoot.updateMatrixWorld(true);
+  charRoot.getWorldQuaternion(_tmpRootQ);
+  bone.parent.getWorldQuaternion(_tmpParentQ);
+  _tmpAxis.copy(charAxis).applyQuaternion(_tmpRootQ).normalize();
+  _tmpAxis.applyQuaternion(_tmpParentQ.invert()).normalize();
+  _tmpDeltaQ.setFromAxisAngle(_tmpAxis, angleRad);
+  bone.quaternion.premultiply(_tmpDeltaQ);
+}
+
+interface KeyBones {
+  spine?: THREE.Object3D;
+  spine1?: THREE.Object3D;
+  head?: THREE.Object3D;
+  leftUpLeg?: THREE.Object3D;
+  leftLeg?: THREE.Object3D;
+  rightUpLeg?: THREE.Object3D;
+  rightLeg?: THREE.Object3D;
+  leftArm?: THREE.Object3D;
+  leftForeArm?: THREE.Object3D;
+  rightArm?: THREE.Object3D;
+  rightForeArm?: THREE.Object3D;
+  rightHand?: THREE.Object3D;
+}
+
+function extractKeyBones(root: THREE.Object3D): KeyBones {
+  const b: KeyBones = {};
+  root.traverse((obj) => {
+    const k = normalizeBoneKey(obj.name || '');
+    if (k === 'spine' && !b.spine) b.spine = obj;
+    else if (k === 'spine1' && !b.spine1) b.spine1 = obj;
+    else if (k === 'head' && !b.head) b.head = obj;
+    else if (k === 'leftupleg' && !b.leftUpLeg) b.leftUpLeg = obj;
+    else if (k === 'leftleg' && !b.leftLeg) b.leftLeg = obj;
+    else if (k === 'rightupleg' && !b.rightUpLeg) b.rightUpLeg = obj;
+    else if (k === 'rightleg' && !b.rightLeg) b.rightLeg = obj;
+    else if (k === 'leftarm' && !b.leftArm) b.leftArm = obj;
+    else if (k === 'leftforearm' && !b.leftForeArm) b.leftForeArm = obj;
+    else if (k === 'rightarm' && !b.rightArm) b.rightArm = obj;
+    else if (k === 'rightforearm' && !b.rightForeArm) b.rightForeArm = obj;
+    else if (k === 'righthand' && !b.rightHand) b.rightHand = obj;
+  });
+  return b;
+}
+
+function applySeatedTypingPose(bones: KeyBones, root: THREE.Object3D, elapsed: number, phaseOffset: number) {
+  const t = elapsed + phaseOffset;
+  // Thighs forward on chair cushion, shins straight down to oak floor
+  applyCharacterAxisDelta(bones.leftUpLeg, root, CHAR_AXIS_X, -1.42);
+  applyCharacterAxisDelta(bones.rightUpLeg, root, CHAR_AXIS_X, -1.42);
+  applyCharacterAxisDelta(bones.leftLeg, root, CHAR_AXIS_X, 1.4);
+  applyCharacterAxisDelta(bones.rightLeg, root, CHAR_AXIS_X, 1.4);
+  // Subtle attentive forward lean + breathing
+  applyCharacterAxisDelta(bones.spine, root, CHAR_AXIS_X, 0.08 + Math.sin(t * 1.4) * 0.015);
+  // Arms reaching forward onto laptop keyboard with natural alternating typing motion
+  const typeL = Math.sin(t * 9.5) * 0.045;
+  const typeR = Math.sin(t * 9.5 + 1.9) * 0.045;
+  applyCharacterAxisDelta(bones.leftArm, root, CHAR_AXIS_X, -0.58 + typeL * 0.4);
+  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, -0.58 + typeR * 0.4);
+  applyCharacterAxisDelta(bones.leftForeArm, root, CHAR_AXIS_X, -0.82 + typeL);
+  applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, -0.82 + typeR);
+  // Natural slight head glance between laptop screen and desk documents
+  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_X, 0.14);
+  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_Y, Math.sin(t * 0.7) * 0.16);
+}
+
+function applySofaRelaxPose(bones: KeyBones, root: THREE.Object3D, elapsed: number) {
+  // Relaxed seated posture leaning gently against reception sofa backrest
+  applyCharacterAxisDelta(bones.leftUpLeg, root, CHAR_AXIS_X, -1.34);
+  applyCharacterAxisDelta(bones.rightUpLeg, root, CHAR_AXIS_X, -1.34);
+  applyCharacterAxisDelta(bones.leftLeg, root, CHAR_AXIS_X, 1.18);
+  applyCharacterAxisDelta(bones.rightLeg, root, CHAR_AXIS_X, 1.18);
+  applyCharacterAxisDelta(bones.spine, root, CHAR_AXIS_X, -0.14);
+  // Left arm resting comfortably, right arm holding warm coffee mug with periodic sipping motion!
+  const sipCycle = Math.max(0, Math.sin(elapsed * 0.85 - 0.5));
+  const sipLift = sipCycle * sipCycle * 0.42;
+  applyCharacterAxisDelta(bones.leftArm, root, CHAR_AXIS_X, -0.25);
+  applyCharacterAxisDelta(bones.leftForeArm, root, CHAR_AXIS_X, -0.52);
+  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, -0.48 - sipLift * 0.45);
+  applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, -0.95 - sipLift * 0.75);
+  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_Y, Math.sin(elapsed * 0.45) * 0.18);
+}
+
+function applyCoffeeSipStandingPose(bones: KeyBones, root: THREE.Object3D, elapsed: number) {
+  const sip = Math.max(0, Math.sin(elapsed * 1.4)) * 0.38;
+  applyCharacterAxisDelta(bones.rightArm, root, CHAR_AXIS_X, -0.52 - sip * 0.4);
+  applyCharacterAxisDelta(bones.rightForeArm, root, CHAR_AXIS_X, -1.02 - sip * 0.65);
+  applyCharacterAxisDelta(bones.head, root, CHAR_AXIS_X, 0.08);
+}
 
 const WORKER_STATIONS = OFFICE_STATIONS.slice(1);
 
@@ -425,6 +630,7 @@ export default function RealisticCampusGlbStage({
   const [customModelName, setCustomModelName] = useState<string | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
   const [activeHandoffIdx, setActiveHandoffIdx] = useState<HandoffStageIdx>(0);
+  const [workerModes, setWorkerModes] = useState<Record<string, string>>({});
   const [pinCoords, setPinCoords] = useState<Record<string, { x: number; y: number; visible: boolean }>>({});
 
   const enabled = telemetry?.config.enabled ?? false;
@@ -467,6 +673,7 @@ export default function RealisticCampusGlbStage({
   const flyToRef = useRef<((station: StationId) => void) | null>(null);
   const loadCustomGlbRef = useRef<((url: string | null, label: string | null) => void) | null>(null);
   const triggerHandoffRef = useRef<((stage: HandoffStageIdx) => void) | null>(null);
+  const triggerBreakRef = useRef<(() => void) | null>(null);
   const redrawScreenRef = useRef<(() => void) | null>(null);
   const customBlobUrlRef = useRef<string | null>(null);
 
@@ -568,7 +775,7 @@ export default function RealisticCampusGlbStage({
     scene.backgroundIntensity = TIME_PRESETS.day.bgIntensity;
     scene.environmentIntensity = TIME_PRESETS.day.envIntensity;
 
-    const camera = new THREE.PerspectiveCamera(38, initW / initH, 0.2, 240);
+    const camera = new THREE.PerspectiveCamera(50, initW / initH, 0.15, 220);
     const initialOverview = OFFICE_STATIONS[0];
     camera.position.set(...initialOverview.camPos);
 
@@ -576,10 +783,10 @@ export default function RealisticCampusGlbStage({
     controls.enableDamping = true;
     controls.dampingFactor = 0.065;
     controls.target.set(...initialOverview.camTarget);
-    controls.minDistance = 4.2;
-    controls.maxDistance = 24;
-    controls.maxPolarAngle = Math.PI * 0.455;
-    controls.minPolarAngle = 0.2;
+    controls.minDistance = 2.4;
+    controls.maxDistance = 10.6;
+    controls.maxPolarAngle = Math.PI * 0.51;
+    controls.minPolarAngle = 0.52;
 
     const flight = {
       active: false,
@@ -655,39 +862,33 @@ export default function RealisticCampusGlbStage({
     const shellGroup = new THREE.Group();
     scene.add(shellGroup);
 
-    // 1. Warm Oak Herringbone Parquet Floor (16.4m x 10.4m)
+    // 1. Continuous Warm Oak Herringbone Parquet Floor (16.6m x 13.0m — fully enclosed real office room!)
     const oakMat = new THREE.MeshStandardMaterial({
-      map: loadTiled('/assets/office-glb/textures/oak_floor_diff.jpg', 7, 4.5, true),
-      normalMap: loadTiled('/assets/office-glb/textures/oak_floor_nor.jpg', 7, 4.5, false),
+      map: loadTiled('/assets/office-glb/textures/oak_floor_diff.jpg', 7.5, 5.8, true),
+      normalMap: loadTiled('/assets/office-glb/textures/oak_floor_nor.jpg', 7.5, 5.8, false),
       normalScale: new THREE.Vector2(0.55, 0.55),
-      roughnessMap: loadTiled('/assets/office-glb/textures/oak_floor_rough.jpg', 7, 4.5, false),
+      roughnessMap: loadTiled('/assets/office-glb/textures/oak_floor_rough.jpg', 7.5, 5.8, false),
       roughness: 0.62,
       metalness: 0.05,
     });
-    const floorTop = new THREE.Mesh(new THREE.BoxGeometry(16.4, 0.08, 10.4), oakMat);
-    floorTop.position.set(0, -0.04, 0);
+    const floorTop = new THREE.Mesh(new THREE.BoxGeometry(16.6, 0.12, 13.0), oakMat);
+    floorTop.position.set(0, -0.06, 1.2);
     floorTop.receiveShadow = true;
     shellGroup.add(floorTop);
 
-    // Architectural cutaway concrete slab beneath oak floor
-    const slabMat = new THREE.MeshStandardMaterial({
-      color: 0x1e293b,
-      roughness: 0.85,
-      metalness: 0.12,
-    });
-    const floorSlab = new THREE.Mesh(new THREE.BoxGeometry(16.6, 0.42, 10.6), slabMat);
-    floorSlab.position.set(0, -0.29, 0);
-    floorSlab.receiveShadow = true;
-    shellGroup.add(floorSlab);
-
-    // 2. White Architectural Plaster Back/Side Feature Walls
+    // 2. White Architectural Plaster Walls + Full Acoustic Office Ceiling (ZERO floating floor ever!)
     const plasterMat = new THREE.MeshStandardMaterial({
-      map: loadTiled('/assets/office-glb/textures/plaster_wall_diff.jpg', 3.5, 1.5, true),
-      normalMap: loadTiled('/assets/office-glb/textures/plaster_wall_nor.jpg', 3.5, 1.5, false),
-      normalScale: new THREE.Vector2(0.45, 0.45),
-      roughnessMap: loadTiled('/assets/office-glb/textures/plaster_wall_rough.jpg', 3.5, 1.5, false),
+      map: loadTiled('/assets/office-glb/textures/plaster_wall_diff.jpg', 4, 1.5, true),
+      normalMap: loadTiled('/assets/office-glb/textures/plaster_wall_nor.jpg', 4, 1.5, false),
+      normalScale: new THREE.Vector2(0.42, 0.42),
+      roughnessMap: loadTiled('/assets/office-glb/textures/plaster_wall_rough.jpg', 4, 1.5, false),
       color: 0xf4f1ea,
       roughness: 0.88,
+      metalness: 0.02,
+    });
+    const ceilingMat = new THREE.MeshStandardMaterial({
+      color: 0xf1f3f5,
+      roughness: 0.92,
       metalness: 0.02,
     });
     const mullionMat = new THREE.MeshStandardMaterial({
@@ -696,18 +897,35 @@ export default function RealisticCampusGlbStage({
       metalness: 0.78,
     });
 
-    // West Sample Showroom Wall (x = -8.12, z in [-5.1, +5.1])
-    const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.85, 10.4), plasterMat);
-    westWall.position.set(-8.12, 1.925, 0);
+    // Full Architectural Ceiling (y = 3.92m) with recessed warm-white linear LED office light panels
+    const ceilingSlab = new THREE.Mesh(new THREE.BoxGeometry(16.8, 0.16, 13.2), ceilingMat);
+    ceilingSlab.position.set(0, 3.94, 1.2);
+    shellGroup.add(ceilingSlab);
+
+    const ledStripMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0xfff8eb,
+      emissiveIntensity: 1.15,
+      roughness: 0.25,
+    });
+    for (const lz of [-2.1, 1.2, 4.3]) {
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(13.8, 0.03, 0.18), ledStripMat);
+      strip.position.set(0, 3.85, lz);
+      shellGroup.add(strip);
+    }
+
+    // West Sample Showroom Wall (full length z in [-5.3, +7.7])
+    const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 4.0, 13.0), plasterMat);
+    westWall.position.set(-8.12, 1.96, 1.2);
     westWall.receiveShadow = true;
     westWall.castShadow = true;
     shellGroup.add(westWall);
 
     // Warm oak acoustic wall slats behind sample area
     const slatMat = new THREE.MeshStandardMaterial({ color: 0x8b6342, roughness: 0.65, metalness: 0.04 });
-    for (let i = 0; i < 12; i++) {
-      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.05, 3.4, 0.09), slatMat);
-      slat.position.set(-7.97, 1.8, 2.2 + i * 0.22);
+    for (let i = 0; i < 14; i++) {
+      const slat = new THREE.Mesh(new THREE.BoxGeometry(0.05, 3.55, 0.09), slatMat);
+      slat.position.set(-7.97, 1.85, 2.2 + i * 0.24);
       slat.castShadow = true;
       slat.receiveShadow = true;
       shellGroup.add(slat);
@@ -724,15 +942,30 @@ export default function RealisticCampusGlbStage({
       })
     );
     wallSign.rotation.y = Math.PI / 2;
-    wallSign.position.set(-7.97, 2.95, -0.5);
+    wallSign.position.set(-7.97, 2.92, -0.5);
     shellGroup.add(wallSign);
 
-    // East Command Wall (x = +8.12, z in [-5.1, +1.8]) hosting the Live Global Screen
-    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 3.85, 7.0), plasterMat);
-    eastWall.position.set(8.12, 1.925, -1.65);
+    // East Command Wall (full length z in [-5.3, +7.7]) hosting the Live Global Screen
+    const eastWall = new THREE.Mesh(new THREE.BoxGeometry(0.24, 4.0, 13.0), plasterMat);
+    eastWall.position.set(8.12, 1.96, 1.2);
     eastWall.receiveShadow = true;
     eastWall.castShadow = true;
     shellGroup.add(eastWall);
+
+    // South Reception/Corridor Enclosure Wall behind the camera (z = +7.55) so 360° interior orbit is 100% enclosed!
+    const southWall = new THREE.Mesh(new THREE.BoxGeometry(16.6, 4.0, 0.24), plasterMat);
+    southWall.position.set(0, 1.96, 7.55);
+    southWall.receiveShadow = true;
+    shellGroup.add(southWall);
+
+    // Sleek dark baseboard skirting around all enclosed walls for real architectural finish
+    const baseWest = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, 12.8), mullionMat);
+    baseWest.position.set(-7.98, 0.07, 1.2);
+    const baseEast = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.14, 12.8), mullionMat);
+    baseEast.position.set(7.98, 0.07, 1.2);
+    const baseSouth = new THREE.Mesh(new THREE.BoxGeometry(16.2, 0.14, 0.05), mullionMat);
+    baseSouth.position.set(0, 0.07, 7.42);
+    shellGroup.add(baseWest, baseEast, baseSouth);
 
     // Live 3D Global Outreach Command Wall Screen (facing West into the office right next to Station ④!)
     const screenCanvas = document.createElement('canvas');
@@ -872,6 +1105,28 @@ export default function RealisticCampusGlbStage({
     dossierGroup.visible = false;
     scene.add(dossierGroup);
 
+    // Warm Ceramic Coffee Mug prop carried during Coffee Cart & Lounge Sofa break!
+    const mugGroup = new THREE.Group();
+    const mugBody = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.044, 0.038, 0.1, 16),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25, metalness: 0.05 })
+    );
+    const mugCoffee = new THREE.Mesh(
+      new THREE.CircleGeometry(0.038, 14),
+      new THREE.MeshStandardMaterial({ color: 0x451a03, roughness: 0.18 })
+    );
+    mugCoffee.rotation.x = -Math.PI / 2;
+    mugCoffee.position.y = 0.046;
+    const mugHandle = new THREE.Mesh(
+      new THREE.TorusGeometry(0.028, 0.008, 8, 14, Math.PI),
+      new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.25 })
+    );
+    mugHandle.rotation.z = -Math.PI / 2;
+    mugHandle.position.set(0.042, 0.0, 0);
+    mugGroup.add(mugBody, mugCoffee, mugHandle);
+    mugGroup.visible = false;
+    scene.add(mugGroup);
+
     // Dispatch pulse flying from Desk ④ up into the live Wall Command Screen on step 3->4 completion
     const dispatchBeam = new THREE.Mesh(
       new THREE.SphereGeometry(0.11, 14, 14),
@@ -938,16 +1193,24 @@ export default function RealisticCampusGlbStage({
     // LOAD OFFICE FURNITURE GLB + 4 REAL RIGGED 3D HUMAN SPECIALISTS
     // =========================================================================
     const gltfLoader = new GLTFLoader();
+    const dracoLoader = new DRACOLoader();
+    dracoLoader.setDecoderPath('/assets/draco/');
+    gltfLoader.setDRACOLoader(dracoLoader);
     let activeOfficeGroup: THREE.Object3D | null = null;
 
     interface WorkerAgent {
       meta: StationMeta;
       root: THREE.Object3D;
+      bones: KeyBones;
       mixer: THREE.AnimationMixer;
       actions: Record<string, THREE.AnimationAction>;
       currentAction: string;
-      homePos: THREE.Vector3;
+      seatPos: THREE.Vector3;
+      aisleExitPos: THREE.Vector3;
+      standFrontPos: THREE.Vector3;
       homeRotY: number;
+      posture: 'sit_work' | 'stand_walk' | 'stand_talk' | 'pour_coffee' | 'sit_sofa';
+      statusTag: string;
     }
 
     const workers: WorkerAgent[] = [];
@@ -966,7 +1229,7 @@ export default function RealisticCampusGlbStage({
       w.currentAction = nextName;
     };
 
-    // Live Handoff Choreography State Machine
+    // Live Handoff Choreography State Machine (Workflow ①->②->③->④)
     const choreo = {
       stageIdx: 0 as HandoffStageIdx,
       phase: 'pause' as 'pause' | 'walk_out' | 'exchange' | 'walk_back',
@@ -974,6 +1237,16 @@ export default function RealisticCampusGlbStage({
       dispatchFlash: 0,
       manualStageQueued: null as HandoffStageIdx | null,
     };
+
+    // Independent Coffee Cart & Lounge Sofa Break State Machine (makes office feel genuinely alive!)
+    const breakState = {
+      workerIdx: 3, // Start with Dispatch specialist taking a quick coffee/sofa break while ①②③ work!
+      phase: 'sofa_rest' as 'idle_wait' | 'to_coffee' | 'pour_coffee' | 'to_sofa' | 'sofa_rest' | 'to_desk',
+      phaseTime: 0,
+    };
+    const COFFEE_SPOT = new THREE.Vector3(-5.35, 0, 3.15);
+    const SOFA_SPOT_SEAT = new THREE.Vector3(-2.15, -0.34, 3.45);
+    const SOFA_APPROACH = new THREE.Vector3(-2.15, 0, 2.75);
 
     const redrawWallScreen = () => {
       const st = liveRef.current;
@@ -997,9 +1270,39 @@ export default function RealisticCampusGlbStage({
     redrawWallScreen();
 
     triggerHandoffRef.current = (stage: HandoffStageIdx) => {
+      // If the needed specialist is on break, smoothly bring them back to their desk first
+      const sc = HANDOFF_SCRIPTS[stage];
+      if (breakState.workerIdx === sc.fromIdx || breakState.workerIdx === sc.toIdx) {
+        breakState.phase = 'idle_wait';
+        breakState.phaseTime = 0;
+        const bw = workers[breakState.workerIdx];
+        if (bw) {
+          bw.root.position.copy(bw.seatPos);
+          bw.root.rotation.y = bw.homeRotY;
+          bw.posture = 'sit_work';
+          bw.statusTag = '办公中';
+        }
+      }
       choreo.manualStageQueued = stage;
       choreo.phase = 'pause';
-      choreo.phaseTime = 99; // trigger immediately on next tick
+      choreo.phaseTime = 99;
+    };
+
+    triggerBreakRef.current = () => {
+      // Pick an available specialist not involved in the current handoff to go grab coffee & sit on sofa!
+      const sc = HANDOFF_SCRIPTS[choreo.stageIdx];
+      const candidates = [3, 0, 1, 2].filter((i) => i !== sc.fromIdx && i !== sc.toIdx);
+      const chosen = candidates[0] ?? 3;
+      if (breakState.workerIdx !== chosen && workers[breakState.workerIdx]) {
+        const oldW = workers[breakState.workerIdx];
+        oldW.root.position.copy(oldW.seatPos);
+        oldW.root.rotation.y = oldW.homeRotY;
+        oldW.posture = 'sit_work';
+        oldW.statusTag = '办公中';
+      }
+      breakState.workerIdx = chosen;
+      breakState.phase = 'to_coffee';
+      breakState.phaseTime = 0;
     };
 
     const disposeObject = (obj: THREE.Object3D) => {
@@ -1087,78 +1390,134 @@ export default function RealisticCampusGlbStage({
     loadCustomGlbRef.current = loadOfficeModel;
     loadOfficeModel(null, null);
 
-    // Load Rigged 3D Human Specialist Model ONCE and clone 4 role-styled animated team members
-    gltfLoader.load(
-      '/assets/office-glb/characters/specialist.glb',
-      (gltf) => {
+    // Load 4 DISTINCT REALISTIC CLOTHED HUMANS + Natural Mocap Idle / Walk / Talk Animation Clips!
+    const loadGlbAsync = (url: string) =>
+      new Promise<{ scene: THREE.Group; animations: THREE.AnimationClip[] }>((resolve, reject) => {
+        gltfLoader.load(url, resolve, undefined, reject);
+      });
+
+    Promise.all([
+      loadGlbAsync('/assets/office-glb/characters/F_Idle.glb'),
+      loadGlbAsync('/assets/office-glb/characters/F_Walk.glb'),
+      loadGlbAsync('/assets/office-glb/characters/F_Talk.glb'),
+      loadGlbAsync('/assets/office-glb/characters/M_Idle.glb'),
+      loadGlbAsync('/assets/office-glb/characters/M_Walk.glb'),
+      loadGlbAsync('/assets/office-glb/characters/M_Talk.glb'),
+      ...AVATAR_SPECS.map((sp) => loadGlbAsync(sp.url)),
+    ])
+      .then(([fIdle, fWalk, fTalk, mIdle, mWalk, mTalk, ...avatarGltfs]) => {
         if (disposed) return;
-        // Refined architectural executive attire palettes (realistic muted business tones; role colors stay on badges/folders/floor rings)
-        const suitColors = [0x2b3a4f, 0x374151, 0x6b5344, 0x264645];
-        const jointColors = [0xd1d5db, 0xcbd5e1, 0xe2d9cc, 0xcbd5e1];
+
+        const clipsByGender = {
+          F: {
+            idle: fIdle.animations[0],
+            walk: fWalk.animations[0],
+            talk: fTalk.animations[0],
+          },
+          M: {
+            idle: mIdle.animations[0],
+            walk: mWalk.animations[0],
+            talk: mTalk.animations[0],
+          },
+        };
 
         WORKER_STATIONS.forEach((st, idx) => {
-          const clone = SkeletonUtils.clone(gltf.scene);
-          clone.scale.setScalar(0.95); // ~1.72m realistic human height
-          clone.position.set(...st.standPos);
-          // Slight natural angle toward camera & workstation
-          const homeRotY = idx === 3 ? -0.35 : idx === 0 ? 0.22 : 0.08;
-          clone.rotation.y = homeRotY;
+          const spec = AVATAR_SPECS[idx];
+          const root = avatarGltfs[idx].scene;
+          root.scale.setScalar(spec.scale);
+          // Seat position directly inside the chair behind the desk facing +Z toward the laptop!
+          const seatPos = new THREE.Vector3(st.deskX, -0.34, st.deskZ - 0.78);
+          const aisleExitPos = new THREE.Vector3(st.deskX + 1.18, 0, st.deskZ - 0.1);
+          const standFrontPos = new THREE.Vector3(st.deskX, 0, -0.68);
+          const homeRotY = idx === 3 ? -0.18 : 0.0;
 
-          clone.traverse((child) => {
+          root.position.copy(seatPos);
+          root.rotation.y = homeRotY;
+
+          root.traverse((child) => {
             if ((child as THREE.Mesh).isMesh) {
               const mesh = child as THREE.Mesh;
               mesh.castShadow = true;
               mesh.receiveShadow = true;
-              const orig = mesh.material as THREE.MeshStandardMaterial;
-              if (orig && orig.clone) {
-                const mat = orig.clone();
-                if (orig.name.includes('Joints')) {
-                  mat.color.setHex(jointColors[idx]);
-                  mat.roughness = 0.55;
-                  mat.metalness = 0.25;
-                } else {
-                  mat.color.setHex(suitColors[idx]);
-                  mat.roughness = 0.42;
-                  mat.metalness = 0.18;
+              mesh.frustumCulled = false;
+              const rawMat = mesh.material;
+              if (
+                spec.tintOverrides &&
+                (rawMat instanceof THREE.MeshStandardMaterial || rawMat instanceof THREE.MeshBasicMaterial)
+              ) {
+                const matName = (rawMat.name || '').toLowerCase();
+                if (spec.tintOverrides.hairHex && matName.includes('hair')) {
+                  const clonedMat = rawMat.clone();
+                  clonedMat.color.setHex(spec.tintOverrides.hairHex);
+                  mesh.material = clonedMat;
+                } else if (
+                  spec.tintOverrides.suitHex &&
+                  (matName === 'mat-body' || matName.includes('outfit_top'))
+                ) {
+                  const clonedMat = rawMat.clone();
+                  clonedMat.color.setHex(spec.tintOverrides.suitHex);
+                  mesh.material = clonedMat;
                 }
-                mesh.material = mat;
               }
             }
           });
 
-          const mixer = new THREE.AnimationMixer(clone);
+          const bones = extractKeyBones(root);
+          const mixer = new THREE.AnimationMixer(root);
+          const gClips = clipsByGender[spec.gender];
           const actions: Record<string, THREE.AnimationAction> = {};
-          gltf.animations.forEach((clip) => {
-            const act = mixer.clipAction(clip);
-            actions[clip.name] = act;
-          });
-          if (actions['idle']) {
-            actions['idle'].play();
-            // Stagger idle breathing phase so characters don't sway in robotic unison
-            mixer.update(idx * 0.73);
+
+          if (gClips.idle) {
+            actions['idle'] = mixer.clipAction(
+              retargetClipToAvatar(gClips.idle, root, 'idle', spec.preserveRootY)
+            );
+          }
+          if (gClips.walk) {
+            actions['walk'] = mixer.clipAction(
+              retargetClipToAvatar(gClips.walk, root, 'walk', spec.preserveRootY)
+            );
+          }
+          if (gClips.talk) {
+            const talkClip = retargetClipToAvatar(gClips.talk, root, 'agree', spec.preserveRootY);
+            actions['agree'] = mixer.clipAction(talkClip);
+            actions['headShake'] = mixer.clipAction(talkClip);
           }
 
-          teamGroup.add(clone);
+          if (actions['idle']) {
+            actions['idle'].play();
+            mixer.update(idx * 0.85);
+          }
+
+          const startOnSofa = idx === breakState.workerIdx && breakState.phase === 'sofa_rest';
+          if (startOnSofa) {
+            root.position.copy(SOFA_SPOT_SEAT);
+            root.rotation.y = Math.PI; // Facing North toward the coffee table & colleagues!
+          }
+
+          teamGroup.add(root);
           workers.push({
             meta: st,
-            root: clone,
+            root,
+            bones,
             mixer,
             actions,
             currentAction: 'idle',
-            homePos: new THREE.Vector3(...st.standPos),
+            seatPos,
+            aisleExitPos,
+            standFrontPos,
             homeRotY,
+            posture: startOnSofa ? 'sit_sofa' : 'sit_work',
+            statusTag: startOnSofa ? '沙发小憩' : '工位办公',
           });
         });
 
         charsLoaded = true;
         markReadyIfDone();
-      },
-      undefined,
-      () => {
+      })
+      .catch(() => {
         charsLoaded = true;
         markReadyIfDone();
-      }
-    );
+      });
 
     // Resize Observer
     const handleResize = () => {
@@ -1200,78 +1559,119 @@ export default function RealisticCampusGlbStage({
         }
       }
       controls.update();
+      // Keep camera smoothly inside the real 4-wall office interior (never clips outside into thin air!)
+      camera.position.x = THREE.MathUtils.clamp(camera.position.x, -7.25, 7.25);
+      camera.position.y = THREE.MathUtils.clamp(camera.position.y, 1.15, 3.45);
+      camera.position.z = THREE.MathUtils.clamp(camera.position.z, -4.0, 6.75);
+      controls.target.x = THREE.MathUtils.clamp(controls.target.x, -6.8, 6.8);
+      controls.target.y = THREE.MathUtils.clamp(controls.target.y, 0.7, 2.6);
+      controls.target.z = THREE.MathUtils.clamp(controls.target.z, -4.4, 4.5);
 
       // Compliance desk gentle amber pulse when approvals are pending
       const hasPending = liveRef.current.pendingApprovals > 0;
       complianceBeaconLight.intensity = hasPending ? 4.5 + Math.sin(elapsed * 3.2) * 2.2 : 0;
 
       // =======================================================================
-      // LIVE 4-STATION CHARACTER HANDOFF CHOREOGRAPHY (① -> ② -> ③ -> ④)
+      // 1) LIVE 4-STATION WORKFLOW HANDOFFS (Stand up from chair -> Walk around desk -> Hand off -> Sit back!)
+      // 2) SIMULTANEOUS COFFEE CART & LOUNGE SOFA BREAK LIFE CYCLE!
       // =======================================================================
+      const walkAlongWaypoints = (
+        w: WorkerAgent,
+        pts: THREE.Vector3[],
+        tNorm: number
+      ) => {
+        const segCount = pts.length - 1;
+        const scaled = Math.min(segCount - 1e-4, Math.max(0, tNorm * segCount));
+        const segIdx = Math.floor(scaled);
+        const segT = scaled - segIdx;
+        const a = pts[segIdx];
+        const b = pts[segIdx + 1];
+        const nx = THREE.MathUtils.lerp(a.x, b.x, segT);
+        const nz = THREE.MathUtils.lerp(a.z, b.z, segT);
+        const dx = b.x - a.x;
+        const dz = b.z - a.z;
+        w.root.position.set(nx, 0, nz);
+        if (Math.hypot(dx, dz) > 0.02) {
+          w.root.rotation.y = Math.atan2(dx, dz);
+        }
+      };
+
       if (workers.length === 4 && teamGroup.visible) {
+        // --- A. WORKFLOW HANDOFF STATE MACHINE ---
         choreo.phaseTime += delta;
         const script = HANDOFF_SCRIPTS[choreo.stageIdx];
         const sender = workers[script.fromIdx];
         const receiver = workers[script.toIdx];
 
-        // Highlight active floor guide rail
         floorRailMats.forEach((m, idx) => {
           const isCur = idx === choreo.stageIdx && choreo.phase !== 'pause';
           m.opacity = isCur ? 0.72 + Math.sin(elapsed * 5) * 0.2 : 0.22;
         });
 
-        const startPt = sender.homePos;
-        const meetPt = new THREE.Vector3(receiver.homePos.x - 0.85, 0, -0.42);
-        const walkOutDur = 2.0;
-        const exchangeDur = 2.1;
-        const walkBackDur = 2.0;
-        const pauseDur = liveRef.current.enabled ? 1.4 : 2.6;
+        const meetPt = new THREE.Vector3(receiver.meta.deskX - 0.2, 0, -0.82);
+        const outPath = [
+          new THREE.Vector3(sender.aisleExitPos.x, 0, sender.seatPos.z + 0.1),
+          sender.aisleExitPos,
+          new THREE.Vector3(sender.aisleExitPos.x, 0, -0.45),
+          new THREE.Vector3(meetPt.x, 0, -0.45),
+          meetPt,
+        ];
+        const backPath = [...outPath].reverse();
+
+        const walkOutDur = 2.6;
+        const exchangeDur = 2.4;
+        const walkBackDur = 2.6;
+        const pauseDur = liveRef.current.enabled ? 1.8 : 2.8;
 
         if (choreo.phase === 'pause') {
           dossierGroup.visible = false;
-          // While waiting, if compliance has pending approvals, Manager ③ shows subtle review headShake occasionally
           workers.forEach((w, idx) => {
-            if (idx === 2 && hasPending && Math.sin(elapsed * 0.9) > 0.65) {
-              switchAction(w, 'headShake', 0.3);
-            } else {
-              switchAction(w, 'idle', 0.3);
-            }
+            if (idx === breakState.workerIdx && breakState.phase !== 'idle_wait') return;
+            w.root.position.copy(w.seatPos);
+            w.root.rotation.y = w.homeRotY;
+            w.posture = 'sit_work';
+            w.statusTag = idx === 2 && hasPending ? '审阅待放行' : '工位办公';
+            switchAction(w, 'idle', 0.3);
           });
+
           if (choreo.phaseTime >= pauseDur) {
+            let nextStage: HandoffStageIdx;
             if (choreo.manualStageQueued !== null) {
-              choreo.stageIdx = choreo.manualStageQueued;
+              nextStage = choreo.manualStageQueued;
               choreo.manualStageQueued = null;
             } else {
-              choreo.stageIdx = ((choreo.stageIdx + 1) % 3) as HandoffStageIdx;
+              nextStage = ((choreo.stageIdx + 1) % 3) as HandoffStageIdx;
+              // Skip stage if either participant is currently relaxing on a coffee/sofa break
+              const ns = HANDOFF_SCRIPTS[nextStage];
+              if (
+                breakState.phase !== 'idle_wait' &&
+                (breakState.workerIdx === ns.fromIdx || breakState.workerIdx === ns.toIdx)
+              ) {
+                nextStage = ((nextStage + 1) % 3) as HandoffStageIdx;
+              }
             }
+            choreo.stageIdx = nextStage;
             setActiveHandoffIdx(choreo.stageIdx);
             choreo.phase = 'walk_out';
             choreo.phaseTime = 0;
           }
         } else if (choreo.phase === 'walk_out') {
           const t = Math.min(1, choreo.phaseTime / walkOutDur);
-          const smooth = t * t * (3 - 2 * t);
-          // Walk cleanly out into the front aisle (-0.42) then across to the next station
-          const posX = THREE.MathUtils.lerp(startPt.x, meetPt.x, smooth);
-          const posZ =
-            t < 0.25
-              ? THREE.MathUtils.lerp(startPt.z, meetPt.z, t / 0.25)
-              : meetPt.z;
-          const dx = meetPt.x - sender.root.position.x;
-          const dz = posZ - sender.root.position.z;
-          sender.root.position.set(posX, 0, posZ);
-          if (Math.hypot(dx, dz) > 0.02) {
-            sender.root.rotation.y = Math.atan2(dx, dz);
-          }
+          sender.posture = 'stand_walk';
+          sender.statusTag = '走动交接';
+          walkAlongWaypoints(sender, outPath, t);
           switchAction(sender, 'walk', 0.2);
 
-          // Show glowing file dossier carried cleanly in front of walking specialist
           dossierGroup.visible = true;
           dossierBodyMat.color.setHex(script.color);
           dossierBodyMat.emissive.setHex(script.color);
           const fwdX = Math.sin(sender.root.rotation.y);
           const fwdZ = Math.cos(sender.root.rotation.y);
-          dossierGroup.position.set(posX + fwdX * 0.34, 1.02 + Math.sin(elapsed * 8) * 0.02, posZ + fwdZ * 0.34);
+          dossierGroup.position.set(
+            sender.root.position.x + fwdX * 0.34,
+            1.02 + Math.sin(elapsed * 8) * 0.02,
+            sender.root.position.z + fwdZ * 0.34
+          );
           dossierGroup.rotation.y = sender.root.rotation.y;
 
           if (t >= 1) {
@@ -1279,42 +1679,31 @@ export default function RealisticCampusGlbStage({
             choreo.phaseTime = 0;
           }
         } else if (choreo.phase === 'exchange') {
-          // Turn sender & receiver to face each other cleanly!
-          const toRecvAngle = Math.atan2(
-            receiver.root.position.x - sender.root.position.x,
-            receiver.root.position.z - sender.root.position.z
+          sender.posture = 'stand_talk';
+          sender.statusTag = '面对面交接';
+          const toDeskAngle = Math.atan2(
+            receiver.meta.deskX - sender.root.position.x,
+            receiver.meta.deskZ - sender.root.position.z
           );
-          const toSendAngle = Math.atan2(
-            sender.root.position.x - receiver.root.position.x,
-            sender.root.position.z - receiver.root.position.z
-          );
-          sender.root.rotation.y = THREE.MathUtils.lerp(sender.root.rotation.y, toRecvAngle, Math.min(1, delta * 8));
-          receiver.root.rotation.y = THREE.MathUtils.lerp(receiver.root.rotation.y, toSendAngle, Math.min(1, delta * 8));
+          sender.root.rotation.y = THREE.MathUtils.lerp(sender.root.rotation.y, toDeskAngle, Math.min(1, delta * 8));
+          switchAction(sender, 'agree', 0.25);
 
-          switchAction(sender, 'agree', 0.2);
-          // If handing off to Compliance (stage 1) and approvals are pending, manager reviews thoughtfully!
-          if (choreo.stageIdx === 1 && hasPending) {
-            switchAction(receiver, 'headShake', 0.2);
-          } else {
-            switchAction(receiver, 'agree', 0.2);
-          }
+          // Seated receiver stays comfortably at their desk & nods while receiving the dossier!
+          receiver.posture = 'sit_work';
+          receiver.statusTag = '接收交接';
+          switchAction(receiver, 'idle', 0.25);
 
-          // Slide dossier visibly from sender to receiver's desk!
-          const p = Math.min(1, choreo.phaseTime / (exchangeDur * 0.7));
-          const deskTargetX = receiver.meta.deskX - 0.1;
-          const deskTargetZ = receiver.meta.deskZ + 0.15;
+          const p = Math.min(1, choreo.phaseTime / (exchangeDur * 0.72));
           dossierGroup.visible = true;
           dossierGroup.position.set(
-            THREE.MathUtils.lerp(sender.root.position.x + 0.28, deskTargetX, p),
-            THREE.MathUtils.lerp(1.04, 0.84, p) + Math.sin(p * Math.PI) * 0.18,
-            THREE.MathUtils.lerp(sender.root.position.z, deskTargetZ, p)
+            THREE.MathUtils.lerp(sender.root.position.x, receiver.meta.deskX + 0.12, p),
+            THREE.MathUtils.lerp(1.04, 0.84, p) + Math.sin(p * Math.PI) * 0.16,
+            THREE.MathUtils.lerp(sender.root.position.z, receiver.meta.deskZ + 0.1, p)
           );
 
-          // On final stage (③ -> ④), fire an emerald dispatch pulse into the East Live Command Wall Screen!
           if (choreo.stageIdx === 2 && choreo.phaseTime > exchangeDur * 0.45 && choreo.dispatchFlash <= 0) {
             choreo.dispatchFlash = 1.0;
           }
-
           if (choreo.phaseTime >= exchangeDur) {
             dossierGroup.visible = false;
             choreo.phase = 'walk_back';
@@ -1322,30 +1711,142 @@ export default function RealisticCampusGlbStage({
           }
         } else if (choreo.phase === 'walk_back') {
           const t = Math.min(1, choreo.phaseTime / walkBackDur);
-          const smooth = t * t * (3 - 2 * t);
-          const posX = THREE.MathUtils.lerp(meetPt.x, startPt.x, smooth);
-          const posZ =
-            t > 0.75
-              ? THREE.MathUtils.lerp(meetPt.z, startPt.z, (t - 0.75) / 0.25)
-              : meetPt.z;
-          const dx = startPt.x - sender.root.position.x;
-          const dz = posZ - sender.root.position.z;
-          sender.root.position.set(posX, 0, posZ);
-          if (Math.hypot(dx, dz) > 0.02) {
-            sender.root.rotation.y = Math.atan2(dx, dz);
-          }
+          sender.posture = 'stand_walk';
+          sender.statusTag = '返回工位';
+          walkAlongWaypoints(sender, backPath, t);
           switchAction(sender, 'walk', 0.2);
-          // Receiver smoothly turns back to their workstation
-          receiver.root.rotation.y = THREE.MathUtils.lerp(receiver.root.rotation.y, receiver.homeRotY, Math.min(1, delta * 5));
-          switchAction(receiver, 'idle', 0.25);
 
           if (t >= 1) {
-            sender.root.position.copy(startPt);
+            sender.root.position.copy(sender.seatPos);
             sender.root.rotation.y = sender.homeRotY;
+            sender.posture = 'sit_work';
+            sender.statusTag = '工位办公';
             switchAction(sender, 'idle', 0.25);
             choreo.phase = 'pause';
             choreo.phaseTime = 0;
           }
+        }
+
+        // --- B. COFFEE CART & LOUNGE SOFA BREAK LIFE CYCLE ---
+        const bw = workers[breakState.workerIdx];
+        if (bw) {
+          breakState.phaseTime += delta;
+          if (breakState.phase === 'idle_wait') {
+            mugGroup.visible = false;
+            if (breakState.phaseTime > 8.5) {
+              // Pick a colleague who is NOT currently handing off
+              const cands = [3, 0, 1, 2].filter(
+                (i) => i !== script.fromIdx && i !== script.toIdx
+              );
+              breakState.workerIdx = cands[Math.floor(elapsed) % cands.length] ?? 3;
+              breakState.phase = 'to_coffee';
+              breakState.phaseTime = 0;
+            }
+          } else if (breakState.phase === 'to_coffee') {
+            const dur = 4.0;
+            const t = Math.min(1, breakState.phaseTime / dur);
+            const path = [
+              new THREE.Vector3(bw.aisleExitPos.x, 0, bw.seatPos.z + 0.1),
+              bw.aisleExitPos,
+              new THREE.Vector3(bw.aisleExitPos.x, 0, 1.35),
+              new THREE.Vector3(-4.6, 0, 1.35),
+              COFFEE_SPOT,
+            ];
+            bw.posture = 'stand_walk';
+            bw.statusTag = '去倒咖啡';
+            walkAlongWaypoints(bw, path, t);
+            switchAction(bw, 'walk', 0.2);
+            mugGroup.visible = false;
+            if (t >= 1) {
+              breakState.phase = 'pour_coffee';
+              breakState.phaseTime = 0;
+            }
+          } else if (breakState.phase === 'pour_coffee') {
+            bw.root.position.copy(COFFEE_SPOT);
+            bw.root.rotation.y = -Math.PI * 0.35; // Face Coffee Cart!
+            bw.posture = 'pour_coffee';
+            bw.statusTag = '倒水喝咖啡';
+            switchAction(bw, 'idle', 0.25);
+            if (breakState.phaseTime > 3.6) {
+              breakState.phase = 'to_sofa';
+              breakState.phaseTime = 0;
+            }
+          } else if (breakState.phase === 'to_sofa') {
+            const dur = 2.6;
+            const t = Math.min(1, breakState.phaseTime / dur);
+            bw.posture = 'stand_walk';
+            bw.statusTag = '前往沙发休息';
+            walkAlongWaypoints(bw, [COFFEE_SPOT, new THREE.Vector3(-3.6, 0, 2.75), SOFA_APPROACH], t);
+            switchAction(bw, 'walk', 0.2);
+            if (t >= 1) {
+              breakState.phase = 'sofa_rest';
+              breakState.phaseTime = 0;
+            }
+          } else if (breakState.phase === 'sofa_rest') {
+            bw.root.position.copy(SOFA_SPOT_SEAT);
+            bw.root.rotation.y = Math.PI; // Sit comfortably facing North toward coffee table & office!
+            bw.posture = 'sit_sofa';
+            bw.statusTag = '沙发小憩';
+            switchAction(bw, 'idle', 0.25);
+            if (breakState.phaseTime > 8.5) {
+              breakState.phase = 'to_desk';
+              breakState.phaseTime = 0;
+            }
+          } else if (breakState.phase === 'to_desk') {
+            const dur = 3.8;
+            const t = Math.min(1, breakState.phaseTime / dur);
+            const backDeskPath = [
+              SOFA_APPROACH,
+              new THREE.Vector3(bw.aisleExitPos.x, 0, 1.35),
+              bw.aisleExitPos,
+              new THREE.Vector3(bw.aisleExitPos.x, 0, bw.seatPos.z + 0.1),
+            ];
+            bw.posture = 'stand_walk';
+            bw.statusTag = '休息完毕回工位';
+            walkAlongWaypoints(bw, backDeskPath, t);
+            switchAction(bw, 'walk', 0.2);
+            mugGroup.visible = false;
+            if (t >= 1) {
+              bw.root.position.copy(bw.seatPos);
+              bw.root.rotation.y = bw.homeRotY;
+              bw.posture = 'sit_work';
+              bw.statusTag = '工位办公';
+              switchAction(bw, 'idle', 0.25);
+              breakState.phase = 'idle_wait';
+              breakState.phaseTime = 0;
+            }
+          }
+        }
+
+        // --- C. APPLY PROCEDURAL SITTING / TYPING / COFFEE-SIPPING BONE POSES AFTER MIXER ---
+        let mugHeldBy: WorkerAgent | null = null;
+        workers.forEach((w, idx) => {
+          if (w.posture === 'sit_work') {
+            applySeatedTypingPose(w.bones, w.root, elapsed, idx * 1.7);
+          } else if (w.posture === 'sit_sofa') {
+            applySofaRelaxPose(w.bones, w.root, elapsed);
+            mugHeldBy = w;
+          } else if (w.posture === 'pour_coffee') {
+            applyCoffeeSipStandingPose(w.bones, w.root, elapsed);
+            mugHeldBy = w;
+          } else if (idx === breakState.workerIdx && breakState.phase === 'to_sofa') {
+            mugHeldBy = w;
+          }
+        });
+
+        // Position warm porcelain coffee mug right in the resting specialist's right hand!
+        if (mugHeldBy) {
+          const holder = mugHeldBy as WorkerAgent;
+          holder.root.updateMatrixWorld(true);
+          if (holder.bones.rightHand) {
+            const handWorld = new THREE.Vector3();
+            holder.bones.rightHand.getWorldPosition(handWorld);
+            mugGroup.visible = true;
+            mugGroup.position.set(handWorld.x, handWorld.y - 0.02, handWorld.z);
+            mugGroup.rotation.y = holder.root.rotation.y;
+          }
+        } else {
+          mugGroup.visible = false;
         }
       }
 
@@ -1366,24 +1867,29 @@ export default function RealisticCampusGlbStage({
       renderer.render(scene, camera);
 
       // Project floating role badges right above each specialist's live 3D head position
-      if (elapsed - lastPinUpdate > 0.05) {
+      if (elapsed - lastPinUpdate > 0.08) {
         lastPinUpdate = elapsed;
         const w = renderer.domElement.clientWidth;
         const h = renderer.domElement.clientHeight;
         const next: Record<string, { x: number; y: number; visible: boolean }> = {};
+        const nextModes: Record<string, string> = {};
         WORKER_STATIONS.forEach((st, idx) => {
-          const workerObj = workers[idx]?.root;
-          const anchorX = workerObj ? workerObj.position.x : st.standPos[0];
-          const anchorZ = workerObj ? workerObj.position.z : st.standPos[2];
-          projVec.set(anchorX, 2.15, anchorZ).project(camera);
+          const worker = workers[idx];
+          const anchorX = worker ? worker.root.position.x : st.deskX;
+          const anchorZ = worker ? worker.root.position.z : st.deskZ - 0.78;
+          const isSeated = worker?.posture === 'sit_work' || worker?.posture === 'sit_sofa';
+          const headY = isSeated ? 1.68 : 2.08;
+          projVec.set(anchorX, headY, anchorZ).project(camera);
           const visible = projVec.z >= -1 && projVec.z <= 1;
           next[st.id] = {
             x: (projVec.x * 0.5 + 0.5) * w,
             y: (-projVec.y * 0.5 + 0.5) * h,
             visible,
           };
+          if (worker) nextModes[st.id] = worker.statusTag;
         });
         setPinCoords(next);
+        setWorkerModes(nextModes);
       }
     };
     animate();
@@ -1402,6 +1908,7 @@ export default function RealisticCampusGlbStage({
         bg.dispose();
       });
       pmrem.dispose();
+      dracoLoader.dispose();
       renderer.dispose();
       if (customBlobUrlRef.current) {
         URL.revokeObjectURL(customBlobUrlRef.current);
@@ -1712,6 +2219,9 @@ export default function RealisticCampusGlbStage({
                   <span>
                     {st.stepNum} {st.roleTitle}
                   </span>
+                  {workerModes[st.id] && (
+                    <span className="text-[10px] opacity-75">· {workerModes[st.id]}</span>
+                  )}
                   <span
                     className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
                       isSelected
@@ -1818,6 +2328,15 @@ export default function RealisticCampusGlbStage({
                   {idx + 1}→{idx + 2}
                 </button>
               ))}
+              <button
+                type="button"
+                onClick={() => triggerBreakRef.current?.()}
+                title="触发一位专员去咖啡车倒水并坐沙发休息"
+                className="ml-0.5 inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200 ring-1 ring-amber-400/35 transition hover:bg-amber-500/35"
+              >
+                <Coffee className="h-2.5 w-2.5" />
+                茶歇
+              </button>
             </div>
           </div>
         )}
