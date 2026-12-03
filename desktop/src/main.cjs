@@ -306,6 +306,29 @@ function createMainWindow() {
     return { action: 'deny' };
   });
 
+  // Never show an unexplained blank white screen when the server is stopped or unreachable
+  mainWindow.webContents.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+    if (!isMainFrame || errorCode === -3 || !mainWindow || mainWindow.isDestroyed()) return;
+    hideAllSocialViews();
+    const safeUrl = String(validatedURL || crmUrl).replace(/[<>&"']/g, '');
+    const safeErr = String(errorDescription || errorCode).replace(/[<>&"']/g, '');
+    const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>GlobalCRM 桌面端</title><style>
+      body{margin:0;font-family:"Segoe UI","Microsoft YaHei",sans-serif;background:#faf8f5;color:#1f2937;display:flex;align-items:center;justify-content:center;min-height:100vh}
+      .card{max-width:440px;background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:28px;box-shadow:0 10px 30px rgba(0,0,0,.06);text-align:center}
+      h2{margin:0 0 10px;font-size:18px}
+      p{margin:0 0 14px;font-size:13px;line-height:1.6;color:#6b7280}
+      code{display:inline-block;background:#f3f4f6;padding:3px 8px;border-radius:6px;font-size:12px;color:#111827}
+      button{margin-top:8px;background:#111827;color:#fff;border:0;border-radius:10px;padding:9px 20px;font-size:13px;font-weight:600;cursor:pointer}
+      button:hover{opacity:.9}
+    </style></head><body><div class="card">
+      <h2>暂时无法连接到 GlobalCRM 服务</h2>
+      <p>目标地址：<code>${safeUrl}</code><br/>原因：${safeErr}</p>
+      <p>如果电脑刚刚重启，请确认本机服务已启动，然后点击下方重试。</p>
+      <button onclick="location.href='${safeUrl}'">重新连接</button>
+    </div></body></html>`;
+    void mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+  });
+
   buildAppMenu(crmUrl);
   // Clear only HTTP asset cache for the CRM shell on startup (cookies/sessions stay untouched)
   // so updated web builds take effect immediately without stale bundles.
