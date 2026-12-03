@@ -1925,3 +1925,68 @@ export interface OutreachAutomationStartResult {
   skipped: number;
   overview: OutreachAutomationOverview;
 }
+
+export interface OutreachLiveTelemetry {
+  config: {
+    enabled: boolean;
+    autoPullFromProspects: boolean;
+    autoPullMinScore: number;
+    dailyLimit: number;
+    rolloutMode: 'shadow' | 'pilot' | 'active';
+    windowStart: string;
+    windowEnd: string;
+    timezone: string;
+    useBuyerTimezone: boolean;
+    lastTickAt: string | null;
+    nextPacingAt: string | null;
+  };
+  prospectPool: {
+    availableCount: number;
+    pulledTodayCount: number;
+    recentPulled: Array<{
+      id: string;
+      name: string;
+      country: string;
+      industry: string;
+      score: number;
+      status: string;
+    }>;
+  };
+  pipeline: {
+    poolReady: number;
+    drafting: number;
+    readyToSend: number;
+    sentToday: number;
+    dailyLimit: number;
+    activeCount: number;
+    pausedCount: number;
+    blockedCount: number;
+    completedCount: number;
+    sent7d: number;
+    opened7d: number;
+    replied7d: number;
+  };
+  currentActivity: {
+    activeCustomerName: string;
+    activeCompany: string;
+    activeStep: number;
+    windowOpen: boolean;
+    nextPacingAt: string | null;
+    summary: string;
+  };
+  recentOutcomes: Array<{
+    id: string;
+    kind: 'replied' | 'opened' | 'sent';
+    customerName: string;
+    company: string;
+    detail: string;
+    at: string;
+  }>;
+  signals: Array<{
+    id: string;
+    agent: 'SCOUT' | 'DRAFTER' | 'SCHEDULER' | 'SENTINEL' | 'GUARD';
+    color: 'cyan' | 'purple' | 'amber' | 'emerald' | 'rose';
+    message: string;
+    at: string;
+  }>;
+}

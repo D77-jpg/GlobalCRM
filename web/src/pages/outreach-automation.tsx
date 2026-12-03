@@ -7,17 +7,13 @@ import {
   CheckCircle2,
   Clock3,
   Loader2,
-  MailCheck,
-  Pause,
-  Play,
   RefreshCw,
   Send,
   Settings2,
   ShieldCheck,
   Users,
 } from 'lucide-react';
-import { PageHeader } from '@/components/common/page-header';
-import { LiveNeuralStage, type OutreachLiveTelemetry } from '@/components/outreach/live-neural-stage';
+import { LiveNeuralStage } from '@/components/outreach/live-neural-stage';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { SendLetterDialog, type FlaggedExcerptItem } from '@/components/letters/send-letter-dialog';
 import { Badge } from '@/components/ui/badge';
@@ -42,6 +38,7 @@ import type {
   OutreachAutomationQueueRow,
   OutreachAutomationStartResult,
   OutreachEnrollmentErrorHistoryItem,
+  OutreachLiveTelemetry,
   OutreachSendGateDetail,
   ProjectApprovedProofBlock,
   UserDto,
@@ -489,6 +486,7 @@ export function OutreachAutomationPage(): React.JSX.Element {
   const [telemetry, setTelemetry] = React.useState<OutreachLiveTelemetry | null>(null);
   const [pullingProspects, setPullingProspects] = React.useState(false);
   const [togglingAutoPull, setTogglingAutoPull] = React.useState(false);
+  const [settingsOpen, setSettingsOpen] = React.useState(false);
 
   const loadTelemetry = React.useCallback(async () => {
     try {
@@ -957,7 +955,6 @@ export function OutreachAutomationPage(): React.JSX.Element {
 
   const mailbox = overview?.mailbox;
   const canStart = (overview?.config.rolloutMode === 'shadow' || Boolean(mailbox?.canSend)) && Boolean(overview?.stats.eligible || overview?.stats.enrolled);
-  const ruleStoppedCount = overview?.stats.ruleStopped ?? 0;
   const actionNeededCount = overview?.stats.actionNeededCount
     ?? (overview?.queue.filter(isActionNeededRow).length ?? 0);
   const pausedRowCount = overview?.queue.filter((r) => r.status === 'paused' && r.draftStage !== 'delivery_cancelled').length ?? 0;
@@ -1001,23 +998,6 @@ export function OutreachAutomationPage(): React.JSX.Element {
 
   return (
     <div className="workspace-page">
-      <PageHeader
-        title="自动开发"
-        description="用你自己的已验证邮箱，按 3/7/14 天节奏自动完成三封开发信；回复、退订、退信后立即停止。"
-        actions={
-          <div className="flex items-center gap-2">
-            <Button type="button" variant="outline" size="sm" onClick={() => void load()} disabled={busy || loading}>
-              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} aria-hidden />
-              刷新
-            </Button>
-            <Button type="button" size="sm" onClick={() => void toggle()} disabled={busy || loading || (!overview?.config.enabled && !canStart)}>
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : overview?.config.enabled ? <Pause className="h-4 w-4" aria-hidden /> : <Play className="h-4 w-4" aria-hidden />}
-              {overview?.config.enabled ? '暂停自动开发' : '开始自动开发'}
-            </Button>
-          </div>
-        }
-      />
-
       {error ? (
         <p role="alert" className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-sm text-destructive">
           <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" aria-hidden />
@@ -1041,548 +1021,196 @@ export function OutreachAutomationPage(): React.JSX.Element {
             loading={loading}
             pulling={pullingProspects}
             togglingAutoPull={togglingAutoPull}
+            mailboxEmail={mailbox?.email}
+            mailboxReady={Boolean(mailbox?.canSend)}
+            mailboxWarmupText={
+              mailbox?.warmup?.enabled
+                ? `预热 ${mailbox.warmup.activeSendDays}天 · 限 ${mailbox.warmup.effectiveLimit}/${mailbox.dailyLimit}`
+                : undefined
+            }
+            actionNeededCount={actionNeededCount}
+            eligibleCount={overview.stats.eligible}
             onPullProspects={() => void handlePullProspects()}
             onToggleAutoPull={(next) => void handleToggleAutoPull(next)}
             onForceResumePaused={() => {
+              if (!overview.config.enabled) {
+                toast.info('请先点击右上角「启动活系统」开启自动开发，再一键放行暂停队列');
+                return;
+              }
               const pausedIds = overview.queue.filter((r) => r.status === 'paused').slice(0, 100).map((r) => r.id);
               if (!pausedIds.length) return;
               setCheckSelection({ projectId: activeProjectId, ownerId, enrollmentIds: pausedIds });
             }}
-            onToggleRunning={() => void toggle()}
+            onToggleRunning={() => {
+              if (!overview.config.enabled && !canStart) {
+                toast.warning(
+                  !mailbox?.canSend && overview.config.rolloutMode !== 'shadow'
+                    ? '请先配置并验证个人发件邮箱，或在「发送设置」中切换为模拟校验模式'
+                    : '当前队列暂无可发送客户，可先点击「立即补位」从线索池领客',
+                );
+                return;
+              }
+              void toggle();
+            }}
+            onOpenSettings={() => setSettingsOpen(true)}
+            onSelectQueueFilter={(filter) => {
+              setQueueFilter(filter);
+              queueCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+            }}
             onRefresh={() => void load()}
           />
 
-          <section className="rounded-lg border bg-card p-3.5">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="flex min-w-0 items-start gap-2.5">
-                <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-md ${overview.config.enabled ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300' : 'bg-muted text-muted-foreground'}`}>
-                  {overview.config.enabled ? <Bot className="h-4 w-4" aria-hidden /> : <Pause className="h-4 w-4" aria-hidden />}
-                </span>
-                <div className="min-w-0">
-                  <p className="flex flex-wrap items-center gap-2 text-sm font-semibold">
-                    {overview.config.enabled ? '自动开发运行中' : '自动开发未运行'}
-                    <Badge variant={overview.config.enabled ? 'developed' : 'outline'}>
-                      {overview.config.enabled ? '自动发送' : '已停止'}
-                    </Badge>
-                  </p>
-                  <p className="mt-1 text-xs leading-5 text-muted-foreground">
-                    {overview.config.enabled
-                      ? `工作日 ${formatWindow(overview.config)} · 每天最多 ${overview.config.dailyLimit} 封 · 每域名 ${overview.config.perDomainLimit} 封`
-                      : overview.config.pausedReason || '开启后会从符合条件的客户开始，第 1、2、3 封自动发送。'}
-                  </p>
+          {/* Compact Actionable Alert Strip — Only Renders When Action Is Truly Needed */}
+          {(!mailbox?.canSend
+            || circuitOpen
+            || circuitFailedCount > 0
+            || aiFailedCount > 0
+            || deliveryUncertainCount > 0
+            || unverifiedCount > 0
+            || sendGateBlockedCount > 0
+            || Boolean(lastReverifyResult)
+            || Boolean(lastAutoFixResult)
+            || (overview.config.enabled && overview.stats.remainingToday === 0)
+            || (queuedTasksCount > 0 || runningTasksCount > 0 || retryingTasksCount > 0 || failedTasksCount > 0)) ? (
+            <div className="space-y-2">
+              {!mailbox?.canSend ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50/75 px-3.5 py-2 text-xs text-amber-900 dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-amber-200">
+                  <span className="flex items-center gap-2">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    {mailbox?.reason || '还没有可用的个人发件邮箱，自动开发不会发送任何邮件。'}
+                  </span>
+                  {isAdmin ? (
+                    <Link to="/users" className="font-semibold underline underline-offset-2">
+                      去用户管理配置 →
+                    </Link>
+                  ) : (
+                    <span className="font-medium">请联系管理员配置发件邮箱</span>
+                  )}
                 </div>
-              </div>
-              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                <span className="inline-flex items-center gap-1.5">
-                  <MailCheck className="h-3.5 w-3.5" aria-hidden />
-                  {mailbox?.email || '未配置发件邮箱'}
-                </span>
-                <Badge variant={mailbox?.canSend ? 'developed' : 'failed'}>
-                  {mailbox?.canSend ? '邮箱已验证' : '邮箱未就绪'}
-                </Badge>
-                {mailbox?.warmup?.enabled ? (
-                  <Badge variant={mailbox.warmup.reason === 'mailbox_bounce_cooldown' ? 'warning' : 'outline'}>
-                    独立预热 · 活跃 {mailbox.warmup.activeSendDays} 天 · 今日限 {mailbox.warmup.effectiveLimit}/{mailbox.dailyLimit} 封
-                    {mailbox.warmup.reason === 'mailbox_bounce_cooldown' ? '（退信降速中）' : mailbox.warmup.reason === 'mailbox_bounce_hold' ? '（退信暂缓加量）' : ''}
-                  </Badge>
-                ) : null}
-              </div>
-            </div>
-            {!mailbox?.canSend ? (
-              <p className="mt-3 flex items-start gap-2 rounded-md border border-amber-200/70 bg-amber-50/70 p-2.5 text-xs leading-5 text-amber-800 dark:border-amber-400/20 dark:bg-amber-400/10 dark:text-amber-200">
-                <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                {mailbox?.reason || '还没有可用的个人发件邮箱，自动开发不会发送任何邮件。'}{' '}
-                {isAdmin
-                  ? <Link to="/users" className="font-medium underline underline-offset-2">去用户管理配置</Link>
-                  : <span className="font-medium">请联系管理员配置并发件邮箱。</span>}
-              </p>
-            ) : null}
-            {overview.config.enabled && overview.config.useBuyerTimezone ? (
-              <p className="mt-3 flex items-start gap-2 rounded-md border border-sky-200/70 bg-sky-50/70 p-2.5 text-xs leading-5 text-sky-800 dark:border-sky-400/20 dark:bg-sky-400/10 dark:text-sky-200">
-                <Clock3 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                已开启按买家当地时间发送（各客户按其当地工作日 {formatWindow(overview.config)} 排程；无法识别时区时回退默认时区 {overview.config.timezone}）。具体时区与下次发送时间见下方队列。
-              </p>
-            ) : overview.config.enabled && !overview.windowOpen ? (
-              <p className="mt-3 flex items-start gap-2 rounded-md border border-sky-200/70 bg-sky-50/70 p-2.5 text-xs leading-5 text-sky-800 dark:border-sky-400/20 dark:bg-sky-400/10 dark:text-sky-200">
-                <Clock3 className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                当前不在发送时段（工作日 {formatWindow(overview.config)}，{overview.config.timezone}）。队列会保留，等到下一个工作日自动继续。
-              </p>
-            ) : null}
-            {(queuedTasksCount > 0 || runningTasksCount > 0 || retryingTasksCount > 0 || failedTasksCount > 0) ? (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-3 py-2 text-xs">
-                <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-muted-foreground">
-                  <span className="font-medium text-foreground">草稿准备进度：</span>
-                  <span>排队中 <strong className="tabular-nums text-foreground">{queuedTasksCount}</strong></span>
-                  <span>· 生成中 <strong className="tabular-nums text-foreground">{runningTasksCount}</strong></span>
-                  {retryingTasksCount > 0 ? (
-                    <span>· 自动重试中 <strong className="tabular-nums text-foreground">{retryingTasksCount}</strong></span>
-                  ) : null}
-                  {failedTasksCount > 0 ? (
-                    <span>· 未完成 <strong className="tabular-nums text-destructive">{failedTasksCount}</strong></span>
-                  ) : null}
-                  {isAdmin && historicalFailedTasksCount > 0 ? (
-                    <span className="text-[11px] text-muted-foreground/80">（历史记录 {historicalFailedTasksCount}）</span>
+              ) : null}
+
+              {overview.config.enabled && overview.stats.remainingToday === 0 ? (
+                <p className="rounded-xl border border-border/80 bg-card px-3.5 py-2 text-xs text-muted-foreground">
+                  今天该邮箱的 {overview.config.dailyLimit} 封额度已用完，明天买方工作日发送时段将自动续跑。
+                </p>
+              ) : null}
+
+              {(queuedTasksCount > 0 || runningTasksCount > 0 || retryingTasksCount > 0 || failedTasksCount > 0) ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-card px-3.5 py-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-muted-foreground">
+                    <span className="font-medium text-foreground">AI 备稿进度：</span>
+                    <span>排队中 <strong className="tabular-nums text-foreground">{queuedTasksCount}</strong></span>
+                    <span>· 生成中 <strong className="tabular-nums text-foreground">{runningTasksCount}</strong></span>
+                    {retryingTasksCount > 0 ? <span>· 重试中 <strong className="tabular-nums text-foreground">{retryingTasksCount}</strong></span> : null}
+                    {failedTasksCount > 0 ? <span>· 未完成 <strong className="tabular-nums text-destructive">{failedTasksCount}</strong></span> : null}
+                    {isAdmin && historicalFailedTasksCount > 0 ? <span className="text-[11px]">（历史 {historicalFailedTasksCount}）</span> : null}
+                  </div>
+                  {queuedTasksCount > 0 ? (
+                    <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void drainQueuedTasks()}>
+                      清空排队（{queuedTasksCount}）
+                    </Button>
                   ) : null}
                 </div>
-                {queuedTasksCount > 0 ? (
-                  <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void drainQueuedTasks()}>
-                    清空排队（{queuedTasksCount}）
+              ) : null}
+
+              {circuitOpen || circuitFailedCount > 0 || aiFailedCount > 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/5 px-3.5 py-2 text-xs text-destructive">
+                  <span className="flex items-center gap-2 font-medium">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    {circuitOpen
+                      ? `AI 服务暂时繁忙，约 ${circuitCooldownSec} 秒后自动恢复`
+                      : circuitFailedCount > 0
+                        ? `有 ${circuitFailedCount} 位客户因 AI 服务繁忙暂停生成`
+                        : `有 ${aiFailedCount} 位客户草稿暂未生成成功，可一键分批重试`}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {circuitFailedCount > 0 ? (
+                      <Button type="button" size="sm" variant="outline" className="h-7 border-destructive/40 bg-background text-xs text-destructive" disabled={busy} onClick={() => void recoverCircuitFailed(false)}>
+                        恢复繁忙暂停（{circuitFailedCount}）
+                      </Button>
+                    ) : null}
+                    {aiFailedCount > 0 ? (
+                      <Button type="button" size="sm" variant="outline" className="h-7 border-destructive/40 bg-background text-xs text-destructive" disabled={busy} onClick={() => void recoverCircuitFailed(true)}>
+                        重试未生成客户（{aiFailedCount}）
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              ) : null}
+
+              {deliveryUncertainCount > 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/5 px-3.5 py-2 text-xs text-destructive">
+                  <span className="flex items-center gap-2 font-medium">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    请确认 {deliveryUncertainCount} 封邮件是否已发出（确认前不会重复发信）
+                  </span>
+                  <Button type="button" size="sm" variant="outline" className="h-7 shrink-0 text-xs" asChild>
+                    <Link to={uncertainLetterId ? `/mail?folder=sent&direction=outbound&id=${encodeURIComponent(uncertainLetterId)}` : '/mail?folder=sent'}>
+                      {isAdmin && uncertainLetterId ? '核对并确认' : '查看发件记录'}
+                    </Link>
                   </Button>
-                ) : null}
-              </div>
-            ) : null}
-            {overview.config.enabled && overview.stats.remainingToday === 0 ? (
-              <p className="mt-3 rounded-md bg-muted/50 px-2.5 py-2 text-xs text-muted-foreground">
-                今天这个邮箱的 {overview.config.dailyLimit} 封额度已用完，明天发送时段会继续。
-              </p>
-            ) : null}
-            {circuitOpen || circuitFailedCount > 0 || aiFailedCount > 0 ? (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-xs text-destructive">
-                <div className="flex min-w-0 items-start gap-2">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                  <div className="space-y-0.5">
-                    <p className="font-semibold">
-                      {circuitOpen
-                        ? `AI 服务暂时繁忙，约 ${circuitCooldownSec} 秒后自动恢复`
-                        : circuitFailedCount > 0
-                          ? `有 ${circuitFailedCount} 位客户因 AI 服务繁忙暂停生成`
-                          : `有 ${aiFailedCount} 位客户草稿暂未生成成功，可一键分批重试`}
-                    </p>
-                    <p className="leading-5 text-muted-foreground">
-                      确认 AI 服务正常后，点击右侧按钮可分批恢复草稿生成（不会影响已发信失败或已停止跟进的客户）。
-                    </p>
-                  </div>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {circuitFailedCount > 0 ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="shrink-0 border-destructive/40 bg-background text-destructive hover:bg-destructive/10"
-                      disabled={busy}
-                      onClick={() => void recoverCircuitFailed(false)}
-                    >
-                      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RefreshCw className="h-3.5 w-3.5" aria-hidden />}
-                      恢复繁忙暂停（{circuitFailedCount}）
-                    </Button>
-                  ) : null}
-                  {aiFailedCount > 0 ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="shrink-0 border-destructive/40 bg-background text-destructive hover:bg-destructive/10"
-                      disabled={busy}
-                      onClick={() => void recoverCircuitFailed(true)}
-                    >
-                      {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RefreshCw className="h-3.5 w-3.5" aria-hidden />}
-                      重试未生成客户（{aiFailedCount}）
-                    </Button>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
-            {deliveryUncertainCount > 0 ? (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-destructive/40 bg-destructive/5 p-2.5 text-xs text-destructive">
-                <div className="flex min-w-0 items-start gap-2">
-                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                  <div className="space-y-0.5">
-                    <p className="font-semibold">
-                      请确认 {deliveryUncertainCount} 封邮件是否已发出 · 确认前不会重发
-                    </p>
-                    <p className="leading-5 text-muted-foreground">
-                      发送期间发生中断。请先到发件邮箱的「已发送」核对；{isAdmin ? '核对后在邮件记录里确认结果。' : '核对后请项目管理员在邮件记录里确认结果。'}
-                    </p>
-                  </div>
-                </div>
-                <Button type="button" size="sm" variant="outline" className="shrink-0" asChild>
-                  <Link to={uncertainLetterId ? `/mail?folder=sent&direction=outbound&id=${encodeURIComponent(uncertainLetterId)}` : '/mail?folder=sent'}>
-                     {isAdmin && uncertainLetterId ? '核对并确认' : '查看发件记录'}
-                   </Link>
-                </Button>
-              </div>
-            ) : null}
-            {unverifiedCount > 0 ? (
-              <div className="mt-3 space-y-2 rounded-md border border-amber-300/70 bg-amber-50/70 p-2.5 text-xs text-amber-900 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-200">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-start gap-2">
-                    <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden />
-                    <div className="space-y-0.5">
-                      <p className="font-semibold">
-                        请修改邮件：{unverifiedCount} 封草稿有内容待调整（可重新生成 {rebuildableCount} 封）
-                      </p>
-                      <p className="leading-5">
-                        {rebuildableCount > 0
-                          ? '可在下方点「查看并修改」直接定位到对应句子，或点击右侧按钮重新生成（不会覆盖你已手动确认过的草稿）。'
-                          : '当前待调整草稿暂不符合自动重新生成条件（如客户已手动暂停或缺少邮箱），请点下方「查看并修改」处理。'}
-                      </p>
-                    </div>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="shrink-0 border-amber-400/70 bg-background text-amber-900 hover:bg-amber-100 dark:text-amber-200 dark:hover:bg-amber-500/20"
-                    disabled={busy || rebuildableCount === 0}
-                    onClick={() => void reverifyAllUnverified()}
-                  >
+              ) : null}
+
+              {unverifiedCount > 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/75 px-3.5 py-2 text-xs text-amber-900 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-200">
+                  <span className="flex items-center gap-2">
+                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    <strong>{unverifiedCount} 封草稿待确认</strong>（可直接点下方「查看并修改 / 查看详情 → 直接放行」或一键重新生成 {rebuildableCount} 封）
+                  </span>
+                  <Button type="button" size="sm" variant="outline" className="h-7 shrink-0 border-amber-400/70 bg-background text-xs text-amber-900 hover:bg-amber-100" disabled={busy || rebuildableCount === 0} onClick={() => void reverifyAllUnverified()}>
                     {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RefreshCw className="h-3.5 w-3.5" aria-hidden />}
                     一键重新生成（{rebuildableCount}）
                   </Button>
                 </div>
-              </div>
-            ) : null}
-            {lastReverifyResult ? (
-              <div className="mt-2.5 flex flex-wrap items-start justify-between gap-2 rounded-md border border-border bg-muted/30 p-2.5 text-xs">
-                <div className="space-y-1">
-                  <p className="font-medium text-foreground">
-                    本次批量重新生成：扫描 {lastReverifyResult.scanned} 封 · 已加入生成 <strong className="text-emerald-600 dark:text-emerald-400">{lastReverifyResult.queued}</strong> 封 · 跳过 <strong>{lastReverifyResult.skipped}</strong> 封
-                    {(lastReverifyResult.remainingUnverified ?? 0) > 0 || (lastReverifyResult.remainingSendGateBlocked ?? 0) > 0 ? (
-                      <>
-                        {' · '}当前仍有 <strong className="text-destructive">{(lastReverifyResult.remainingUnverified ?? 0) + (lastReverifyResult.remainingSendGateBlocked ?? 0)}</strong> 封需要修改
-                      </>
-                    ) : null}
-                  </p>
-                  {lastReverifyResult.skippedReasons && lastReverifyResult.skippedReasons.length > 0 ? (
-                    <p className="text-muted-foreground">
-                      跳过原因：{lastReverifyResult.skippedReasons.map((r) => `${r.reason}（${r.count}）`).join('；')}
-                    </p>
-                  ) : null}
-                  {lastReverifyResult.skippedDetails && lastReverifyResult.skippedDetails.length > 0 ? (
-                    <p className="text-[11px] text-muted-foreground">
-                      跳过明细：{lastReverifyResult.skippedDetails.slice(0, 8).map((d) => `${d.customerName}：${d.reason}`).join('；')}
-                      {lastReverifyResult.skippedDetails.length > 8 ? ` 等共 ${lastReverifyResult.skippedDetails.length} 条` : ''}
-                    </p>
-                  ) : null}
-                  {lastReverifyResult.remainingDetails && lastReverifyResult.remainingDetails.length > 0 ? (
-                    <p className="text-[11px] text-muted-foreground">
-                      仍需修改：{lastReverifyResult.remainingDetails.slice(0, 6).map((d) => `${d.customerName}（${d.reason}）`).join('；')}
-                      {lastReverifyResult.remainingDetails.length > 6 ? ` 等共 ${lastReverifyResult.remainingDetails.length} 条` : ''}
-                    </p>
-                  ) : null}
-                </div>
-                <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setLastReverifyResult(null)}>
-                  收起
-                </Button>
-              </div>
-            ) : null}
-            {sendGateBlockedCount > 0 ? (
-              <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-sky-300/70 bg-sky-50/70 p-2.5 text-xs text-sky-900 dark:border-sky-400/30 dark:bg-sky-400/10 dark:text-sky-200">
-                <div className="space-y-0.5">
-                  <p className="font-semibold">
-                    请修改邮件：{sendGateBlockedCount} 封草稿需要微调后发出
-                  </p>
-                  <p className="leading-5">
+              ) : null}
+
+              {sendGateBlockedCount > 0 ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-300/70 bg-sky-50/75 px-3.5 py-2 text-xs text-sky-900 dark:border-sky-400/30 dark:bg-sky-400/10 dark:text-sky-200">
+                  <span>
+                    <strong>{sendGateBlockedCount} 封草稿需微调</strong>：
                     {[
-                      sendGateCounts.missingEvidence > 0 ? `首封缺少公司能力介绍 ${sendGateCounts.missingEvidence} 封` : '',
-                      sendGateCounts.offerMismatch > 0 ? `提到了寄样或免费/运费提议 ${sendGateCounts.offerMismatch} 封` : '',
-                      sendGateCounts.layoutOrLength > 0 ? `段落或字数待调整 ${sendGateCounts.layoutOrLength} 封` : '',
-                    ].filter(Boolean).join(' · ') || '可点「一键自动修复」或到下方点「查看并修改」。'}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="shrink-0 border-sky-400/70 bg-background text-sky-900 hover:bg-sky-100 dark:text-sky-200 dark:hover:bg-sky-500/20"
-                    disabled={busy}
-                    onClick={() => void autoFixAllSendGates()}
-                  >
+                      sendGateCounts.missingEvidence > 0 ? `缺能力介绍 ${sendGateCounts.missingEvidence} 封` : '',
+                      sendGateCounts.offerMismatch > 0 ? `含寄样/运费提议 ${sendGateCounts.offerMismatch} 封` : '',
+                      sendGateCounts.layoutOrLength > 0 ? `段落/字数待调 ${sendGateCounts.layoutOrLength} 封` : '',
+                    ].filter(Boolean).join(' · ') || '可一键自动修复或在下方直接放行'}
+                  </span>
+                  <Button type="button" size="sm" variant="outline" className="h-7 shrink-0 border-sky-400/70 bg-background text-xs text-sky-900 hover:bg-sky-100" disabled={busy} onClick={() => void autoFixAllSendGates()}>
                     {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RefreshCw className="h-3.5 w-3.5" aria-hidden />}
                     一键自动修复（{sendGateBlockedCount}）
                   </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    className="shrink-0"
-                    onClick={() => {
-                      setQueueFilter('action_needed');
-                      queueCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                    }}
-                  >
-                    查看列表
-                  </Button>
                 </div>
-              </div>
-            ) : null}
-            {lastAutoFixResult ? (
-              <div className="mt-2.5 flex flex-wrap items-start justify-between gap-2 rounded-md border border-border bg-muted/30 p-2.5 text-xs">
-                <div className="space-y-1">
-                  <p className="font-medium text-foreground">
-                    本次自动修复：共处理 {lastAutoFixResult.scanned} 封 · 直接通过 <strong className="text-emerald-600 dark:text-emerald-400">{lastAutoFixResult.fixed}</strong> 封 · 已重新生成 <strong>{lastAutoFixResult.requeued}</strong> 封 · 跳过 <strong>{lastAutoFixResult.skipped}</strong> 封
-                  </p>
-                  {lastAutoFixResult.details.length > 0 ? (
-                    <p className="text-[11px] text-muted-foreground">
-                      明细：{lastAutoFixResult.details.slice(0, 8).map((d) => `${d.customerName}（${d.message}）`).join('；')}
-                      {lastAutoFixResult.details.length > 8 ? ` 等共 ${lastAutoFixResult.details.length} 条` : ''}
-                    </p>
-                  ) : null}
-                </div>
-                <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setLastAutoFixResult(null)}>
-                  收起
-                </Button>
-              </div>
-            ) : null}
-            {deliveryCancelledCount > 0 || deliveryFailedCount > 0 ? (
-              <div className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1.5 rounded-md border border-border/70 bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
-                {deliveryCancelledCount > 0 ? (
+              ) : null}
+
+              {lastReverifyResult ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-2 text-xs">
                   <span>
-                    已取消，未发送 <strong className="text-foreground">{deliveryCancelledCount}</strong> 位（不计入待办）
+                    批量重新生成：扫描 {lastReverifyResult.scanned} 封 · 已加入生成 <strong className="text-emerald-600">{lastReverifyResult.queued}</strong> 封 · 跳过 <strong>{lastReverifyResult.skipped}</strong> 封
                   </span>
-                ) : null}
-                {deliveryFailedCount > 0 ? (
+                  <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setLastReverifyResult(null)}>收起</Button>
+                </div>
+              ) : null}
+
+              {lastAutoFixResult ? (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-2 text-xs">
                   <span>
-                    邮件未发出 <strong className="text-destructive">{deliveryFailedCount}</strong> 位
+                    自动修复完成：扫描 {lastAutoFixResult.scanned} 封 · 直接通过 <strong className="text-emerald-600">{lastAutoFixResult.fixed}</strong> 封 · 重新生成 <strong>{lastAutoFixResult.requeued}</strong> 封
                   </span>
-                ) : null}
-              </div>
-            ) : null}
-
-            {/* Integrated Telemetry Ribbon & Connected Cadence Journey Track (Eliminates 10 Nested KPI/Stage Cards) */}
-            {(() => {
-              const q = overview.queue;
-              const prepCount = q.filter((r) => r.status === 'active' && r.currentStep === 0 && !isActionNeededRow(r)).length;
-              const step1Count = q.filter((r) => r.status === 'active' && r.currentStep === 1 && !isActionNeededRow(r)).length;
-              const step2Count = q.filter((r) => r.status === 'active' && r.currentStep === 2 && !isActionNeededRow(r)).length;
-              const step3Count = q.filter((r) => r.status === 'active' && r.currentStep >= 3 && !isActionNeededRow(r)).length;
-              const doneCount = q.filter((r) => r.status === 'completed').length;
-              const quotaPct = Math.min(
-                100,
-                Math.round((overview.stats.sentToday / Math.max(1, overview.config.dailyLimit)) * 100),
-              );
-              const stations = [
-                { step: 'S0', timing: '入列准备', label: '智能备稿', sub: '结合资料与红线核验', count: prepCount, urgent: false, filter: 'all' as const },
-                { step: 'D0', timing: 'Day 0', label: '首封破冰', sub: '能力匹配与价值切入', count: step1Count, urgent: false, filter: 'all' as const },
-                { step: 'D3', timing: 'Day +3', label: '二轮跟进', sub: '规格确认与打样建议', count: step2Count, urgent: false, filter: 'all' as const },
-                { step: 'D7', timing: 'Day +7', label: '终轮触达', sub: '轻量提醒与礼貌收尾', count: step3Count, urgent: false, filter: 'all' as const },
-                { step: 'QA', timing: '人工护栏', label: '待你处理', sub: '口径待调或状态待确认', count: actionNeededCount, urgent: actionNeededCount > 0, filter: 'action_needed' as const },
-                { step: 'OK', timing: '闭环分流', label: '完结 / 回复', sub: '收到回复立即转人工', count: doneCount, urgent: false, filter: 'all' as const },
-              ];
-              return (
-                <div className="mt-4 border-t border-border/80 pt-4">
-                  {/* Inline Telemetry Strip */}
-                  <div className="grid grid-cols-2 gap-3 rounded-xl border border-border/80 bg-surface/55 p-3 sm:grid-cols-4">
-                    <div className="space-y-1 px-1">
-                      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                        <span>今日发送配额</span>
-                        <span className="font-mono font-semibold tabular-nums text-foreground">
-                          {overview.stats.sentToday}/{overview.config.dailyLimit}
-                        </span>
-                      </div>
-                      <div className="h-1.5 overflow-hidden rounded-full bg-border/80">
-                        <div className="h-full rounded-full bg-indigo-500 transition-all" style={{ width: `${quotaPct}%` }} />
-                      </div>
-                      <p className="text-[10.5px] text-muted-foreground">今日余量 {overview.stats.remainingToday} 封</p>
-                    </div>
-                    <div className="border-border/70 px-2 sm:border-l">
-                      <p className="text-[11px] text-muted-foreground">在跑序列客户</p>
-                      <p className="mt-0.5 text-lg font-bold tabular-nums text-foreground">
-                        {overview.stats.enrolled} <span className="text-xs font-normal text-muted-foreground">位（活跃 {overview.stats.active}）</span>
-                      </p>
-                    </div>
-                    <div className="border-border/70 px-1 sm:border-l sm:px-2">
-                      <p className="text-[11px] text-muted-foreground">待人工介入</p>
-                      <p className={`mt-0.5 text-lg font-bold tabular-nums ${actionNeededCount > 0 ? 'text-amber-700 dark:text-amber-300' : 'text-foreground'}`}>
-                        {actionNeededCount} <span className="text-xs font-normal text-muted-foreground">位</span>
-                      </p>
-                    </div>
-                    <div className="border-border/70 px-2 sm:border-l">
-                      <p className="text-[11px] text-muted-foreground">符合条件可入列</p>
-                      <p className="mt-0.5 text-lg font-bold tabular-nums text-foreground">
-                        {overview.stats.eligible} <span className="text-xs font-normal text-muted-foreground">位{ruleStoppedCount > 0 ? ` · 规则停发 ${ruleStoppedCount}` : ''}</span>
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Connected Horizontal Cadence Journey Blueprint */}
-                  <div aria-label="开发任务流水线" className="mt-4">
-                    <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-foreground">时序触达节律轨道（0 / 3 / 7 天买方工作日窗口）</span>
-                      <span className="text-[11px] text-muted-foreground">点击任意节律站点可快速筛选下方执行队列 · 客户一旦回复自动熔断停发</span>
-                    </div>
-
-                    <div className="relative overflow-x-auto pb-1">
-                      {/* Continuous Architectural Track Line on Desktop */}
-                      <div className="pointer-events-none absolute left-10 right-10 top-7 hidden h-px bg-border xl:block" aria-hidden />
-                      <ol className="grid min-w-[680px] grid-cols-6 gap-2">
-                        {stations.map((st, idx) => {
-                          const nodeAccent = [
-                            { active: 'border-slate-500 bg-slate-600 text-white', idle: 'border-slate-300/90 bg-card text-slate-700 dark:border-slate-600 dark:text-slate-200', tag: 'border-slate-200 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-800/60 dark:text-slate-300' },
-                            { active: 'border-indigo-500 bg-indigo-600 text-white', idle: 'border-indigo-300/80 bg-card text-indigo-700 dark:border-indigo-500/40 dark:text-indigo-300', tag: 'border-indigo-200/80 bg-indigo-50 text-indigo-700 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300' },
-                            { active: 'border-sky-500 bg-sky-600 text-white', idle: 'border-sky-300/80 bg-card text-sky-700 dark:border-sky-500/40 dark:text-sky-300', tag: 'border-sky-200/80 bg-sky-50 text-sky-700 dark:border-sky-500/30 dark:bg-sky-500/15 dark:text-sky-300' },
-                            { active: 'border-violet-500 bg-violet-600 text-white', idle: 'border-violet-300/80 bg-card text-violet-700 dark:border-violet-500/40 dark:text-violet-300', tag: 'border-violet-200/80 bg-violet-50 text-violet-700 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-300' },
-                            { active: 'border-amber-500 bg-amber-500 text-white', idle: 'border-amber-300/90 bg-card text-amber-700 dark:border-amber-500/40 dark:text-amber-300', tag: 'border-amber-200/80 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-300' },
-                            { active: 'border-emerald-500 bg-emerald-600 text-white', idle: 'border-emerald-300/80 bg-card text-emerald-700 dark:border-emerald-500/40 dark:text-emerald-300', tag: 'border-emerald-200/80 bg-emerald-50 text-emerald-700 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300' },
-                          ][idx] ?? { active: 'border-foreground bg-foreground text-background', idle: 'border-border bg-card text-foreground', tag: 'border-border bg-surface text-muted-foreground' };
-                          return (
-                            <li key={st.label} className="relative">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setQueueFilter(st.filter);
-                                  queueCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-                                }}
-                                className={`group flex w-full flex-col items-center rounded-xl px-2 py-2 text-center transition-colors hover:bg-surface/80 ${
-                                  st.urgent ? 'bg-amber-50/70 dark:bg-amber-950/20' : ''
-                                }`}
-                              >
-                                <div className="relative z-10 flex items-center justify-center">
-                                  <span
-                                    className={`flex h-10 w-10 items-center justify-center rounded-full border-2 font-mono text-sm font-bold tabular-nums transition-transform group-hover:scale-105 ${
-                                      st.urgent
-                                        ? 'border-amber-500 bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
-                                        : st.count > 0
-                                          ? `${nodeAccent.active} shadow-xs`
-                                          : nodeAccent.idle
-                                    }`}
-                                  >
-                                    {st.count}
-                                  </span>
-                                  <span className={`absolute -top-1.5 -right-3 rounded border px-1 py-0 font-mono text-[9px] font-semibold ${nodeAccent.tag}`}>
-                                    {st.timing}
-                                  </span>
-                                </div>
-                                <span className="mt-2 text-xs font-semibold text-foreground">{st.label}</span>
-                                <span className="mt-0.5 line-clamp-1 text-[10.5px] text-muted-foreground">{st.sub}</span>
-                                {idx < stations.length - 1 ? (
-                                  <span className="pointer-events-none absolute -right-2 top-5 hidden text-xs text-muted-foreground/50 xl:inline" aria-hidden>
-                                    →
-                                  </span>
-                                ) : null}
-                              </button>
-                            </li>
-                          );
-                        })}
-                      </ol>
-                    </div>
-                  </div>
+                  <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setLastAutoFixResult(null)}>收起</Button>
                 </div>
-              );
-            })()}
-          </section>
+              ) : null}
 
-          <div className="grid gap-4 xl:grid-cols-[296px_minmax(0,1fr)] xl:items-stretch">
-            <Card className="order-2 xl:order-1">
-              <CardHeader className="pb-2">
-                <CardTitle className="flex items-center gap-2 text-sm">
-                  <Settings2 className="h-4 w-4 text-muted-foreground" aria-hidden />
-                  发送设置
-                </CardTitle>
-                <CardDescription className="text-xs leading-5">保存后自动生效；修改不会重置队列。</CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4">
-                {isAdmin ? (
-                  <div className="space-y-1.5 border-b pb-3">
-                    <Label htmlFor="auto-owner">执行账号</Label>
-                    <Select value={ownerId} onValueChange={(value) => { ownerTouchedRef.current = true; setOwnerId(value); }} disabled={busy || owners.length === 0}>
-                      <SelectTrigger id="auto-owner"><SelectValue placeholder="选择业务员" /></SelectTrigger>
-                      <SelectContent>
-                        {owners.map((owner) => (
-                          <SelectItem key={owner.id} value={owner.id}>
-                            {owner.displayName || owner.username}{owner.role === 'admin' ? '（管理员）' : ''}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                    <p className="text-[11px] leading-5 text-muted-foreground">使用该业务员自己的已验证邮箱发送，20 封/天按邮箱独立计算。</p>
-                  </div>
-                ) : null}
-                {form ? (
-                  <>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="auto-rollout">发送模式</Label>
-                      <Select value={form.rolloutMode} onValueChange={(value: OutreachAutomationConfig['rolloutMode']) => patch({ rolloutMode: value })}>
-                        <SelectTrigger id="auto-rollout"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="shadow">模拟校验</SelectItem>
-                          <SelectItem value="pilot">小流量试发</SelectItem>
-                          <SelectItem value="active">按设置发送</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <p className="text-xs text-muted-foreground">模拟只记录校验结果。试发每天每个邮箱最多 5 封，且遵守下方额度。</p>
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1.5">
-                        <Label htmlFor="auto-daily-limit">每天最多</Label>
-                        <Input id="auto-daily-limit" type="number" min={1} max={20} value={form.dailyLimit} onChange={(e) => patch({ dailyLimit: Number(e.target.value) })} />
-                        <p className="text-[11px] text-muted-foreground">封 / 邮箱，最多 20 封</p>
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="auto-domain-limit">每域名</Label>
-                        <Input id="auto-domain-limit" type="number" min={1} max={10} value={form.perDomainLimit} onChange={(e) => patch({ perDomainLimit: Number(e.target.value) })} />
-                        <p className="text-[11px] text-muted-foreground">封 / 24 小时</p>
-                      </div>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label>发送时段</Label>
-                      <div className="flex items-center gap-2">
-                        <Input type="time" aria-label="发送开始时间" value={form.windowStart} onChange={(e) => patch({ windowStart: e.target.value })} />
-                        <span className="text-xs text-muted-foreground">至</span>
-                        <Input type="time" aria-label="发送结束时间" value={form.windowEnd} onChange={(e) => patch({ windowEnd: e.target.value })} />
-                      </div>
-                      <p className="text-[11px] text-muted-foreground">仅工作日发送；时区见下方。</p>
-                    </div>
-                    <div className="space-y-1.5">
-                      <Label htmlFor="auto-timezone">默认发送时区</Label>
-                      <Select value={form.timezone} onValueChange={(value) => patch({ timezone: value })}>
-                        <SelectTrigger id="auto-timezone"><SelectValue /></SelectTrigger>
-                        <SelectContent>
-                          {TIMEZONES.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
-                        </SelectContent>
-                      </Select>
-                    </div>
-                    <div className="flex items-start justify-between gap-2 rounded-md border border-border/70 bg-muted/20 p-2.5">
-                      <div className="min-w-0">
-                        <Label htmlFor="auto-buyer-tz" className="cursor-pointer text-xs font-medium">按买家当地时间发送</Label>
-                        <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">按收件人国家/时区与当地工作日（含夏令时）排程；缺少时区时回退上方默认时区。</p>
-                      </div>
-                      <Switch
-                        id="auto-buyer-tz"
-                        checked={Boolean(form.useBuyerTimezone)}
-                        onCheckedChange={(checked) => patch({ useBuyerTimezone: checked })}
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="space-y-1.5">
-                        <Label htmlFor="auto-min-pacing">最小错峰（秒）</Label>
-                        <Input
-                          id="auto-min-pacing"
-                          type="number"
-                          min={30}
-                          max={3600}
-                          value={form.minPacingSeconds ?? 90}
-                          onChange={(e) => patch({ minPacingSeconds: Number(e.target.value) })}
-                        />
-                      </div>
-                      <div className="space-y-1.5">
-                        <Label htmlFor="auto-max-pacing">最大错峰（秒）</Label>
-                        <Input
-                          id="auto-max-pacing"
-                          type="number"
-                          min={60}
-                          max={3600}
-                          value={form.maxPacingSeconds ?? 240}
-                          onChange={(e) => patch({ maxPacingSeconds: Number(e.target.value) })}
-                        />
-                      </div>
-                    </div>
-                    <Button type="button" className="w-full" disabled={!dirty || busy} onClick={() => void save()}>
-                      {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <CheckCircle2 className="h-4 w-4" aria-hidden />}
-                      保存设置
-                    </Button>
-                  </>
-                ) : null}
-                <div className="border-t pt-3">
-                  <p className="text-xs font-medium">节奏</p>
-                  <p className="mt-1 text-xs leading-5 text-muted-foreground">第 1 封发出后第 3 天发第 2 封，第 7 天发第 3 封；第 3 封后 14 天无回复自动停止。</p>
+              {deliveryCancelledCount > 0 || deliveryFailedCount > 0 ? (
+                <div className="flex flex-wrap items-center gap-4 rounded-xl border border-border/70 bg-card px-3.5 py-1.5 text-xs text-muted-foreground">
+                  {deliveryCancelledCount > 0 ? <span>已取消未发送 <strong className="text-foreground">{deliveryCancelledCount}</strong> 位</span> : null}
+                  {deliveryFailedCount > 0 ? <span>邮件未发出 <strong className="text-destructive">{deliveryFailedCount}</strong> 位</span> : null}
                 </div>
-              </CardContent>
-            </Card>
+              ) : null}
+            </div>
+          ) : null}
 
-            <Card ref={queueCardRef} className="order-1 flex min-w-0 flex-col xl:order-2">
+          {/* Full-Width Outreach Execution Queue (No Left Settings Sidebar Clutter!) */}
+          <Card ref={queueCardRef} className="flex min-w-0 flex-col">
               <CardHeader className="flex-col items-start justify-between gap-3 pb-2 sm:flex-row sm:items-center">
                 <div>
                   <CardTitle className="flex items-center gap-2 text-sm">
@@ -1868,47 +1496,213 @@ export function OutreachAutomationPage(): React.JSX.Element {
                 })()}
               </CardContent>
             </Card>
-          </div>
 
-          {isAdmin ? <ApprovedProofBlocksCard key={`proofs-${activeProjectId}`} onSaved={() => void load(true)} /> : null}
-          <OutreachResultsPanel key={`${activeProjectId}-${ownerId}`} endpoint={scoped('/outreach-automation/results')} isAdmin={isAdmin} />
-          {isAdmin ? (
-            <details className="group rounded-lg border bg-card">
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-medium text-muted-foreground hover:text-foreground">
-                <span>高级管理：写信版本切换与文案效果实验（仅管理员）</span>
-                <span className="text-[11px] group-open:hidden">展开</span>
-                <span className="hidden text-[11px] group-open:inline">收起</span>
-              </summary>
-              <div className="space-y-4 border-t p-4">
-                <WritingReleaseCard key={`release-${activeProjectId}`} />
-                <OutreachExperimentsCard key={`exp-${activeProjectId}`} />
-              </div>
-            </details>
-          ) : null}
-
-          {overview.recent.length ? (
-            <Card>
-              <CardHeader className="pb-2">
-                <CardTitle className="flex items-center gap-2 text-sm">
-                  <Send className="h-4 w-4 text-muted-foreground" aria-hidden />
-                  最近自动发送
-                </CardTitle>
-                <CardDescription className="text-xs">只统计通过自动开发发出的邮件。</CardDescription>
-              </CardHeader>
-              <CardContent className="p-0">
-                <ul className="divide-y">
-                  {overview.recent.map((row) => (
-                    <li key={row.letterId} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm">
-                      <span className="min-w-0 truncate font-medium">{row.customerName}</span>
-                      <span className="text-xs text-muted-foreground">第 {row.step || '—'} 封 · {formatRelative(row.sentAt)}</span>
-                    </li>
-                  ))}
-                </ul>
-              </CardContent>
-            </Card>
-          ) : null}
+          <details className="group rounded-xl border bg-card">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-xs font-medium text-muted-foreground hover:text-foreground">
+              <span>效果统计与高级管理{isAdmin ? '（含能力卖点库、写信版本与效果实验）' : '（回复率、近期发送记录）'}</span>
+              <span className="text-[11px] group-open:hidden">展开</span>
+              <span className="hidden text-[11px] group-open:inline">收起</span>
+            </summary>
+            <div className="space-y-4 border-t p-4">
+              <OutreachResultsPanel key={`${activeProjectId}-${ownerId}`} endpoint={scoped('/outreach-automation/results')} isAdmin={isAdmin} />
+              {overview.recent.length ? (
+                <Card>
+                  <CardHeader className="pb-2">
+                    <CardTitle className="flex items-center gap-2 text-sm">
+                      <Send className="h-4 w-4 text-muted-foreground" aria-hidden />
+                      最近自动发送
+                    </CardTitle>
+                    <CardDescription className="text-xs">只统计通过自动开发发出的邮件。</CardDescription>
+                  </CardHeader>
+                  <CardContent className="p-0">
+                    <ul className="divide-y">
+                      {overview.recent.map((row) => (
+                        <li key={row.letterId} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-sm">
+                          <span className="min-w-0 truncate font-medium">{row.customerName}</span>
+                          <span className="text-xs text-muted-foreground">第 {row.step || '—'} 封 · {formatRelative(row.sentAt)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </CardContent>
+                </Card>
+              ) : null}
+              {isAdmin ? (
+                <>
+                  <ApprovedProofBlocksCard key={`proofs-${activeProjectId}`} onSaved={() => void load(true)} />
+                  <WritingReleaseCard key={`release-${activeProjectId}`} />
+                  <OutreachExperimentsCard key={`exp-${activeProjectId}`} />
+                </>
+              ) : null}
+            </div>
+          </details>
         </>
       ) : null}
+
+      {/* Settings Drawer Dialog (Moved Out of Main Grid to Keep Queue Full-Width) */}
+      <Dialog open={settingsOpen} onOpenChange={setSettingsOpen}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base">
+              <Settings2 className="h-4 w-4 text-muted-foreground" aria-hidden />
+              发送与自动领客设置
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              保存后自动生效；修改参数不会重置已有队列。
+            </DialogDescription>
+          </DialogHeader>
+          <DialogBody className="space-y-4">
+            {isAdmin ? (
+              <div className="space-y-1.5 border-b pb-3">
+                <Label htmlFor="auto-owner">执行账号</Label>
+                <Select value={ownerId} onValueChange={(value) => { ownerTouchedRef.current = true; setOwnerId(value); }} disabled={busy || owners.length === 0}>
+                  <SelectTrigger id="auto-owner"><SelectValue placeholder="选择业务员" /></SelectTrigger>
+                  <SelectContent>
+                    {owners.map((owner) => (
+                      <SelectItem key={owner.id} value={owner.id}>
+                        {owner.displayName || owner.username}{owner.role === 'admin' ? '（管理员）' : ''}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <p className="text-[11px] leading-5 text-muted-foreground">使用该业务员自己的已验证邮箱发送，20 封/天按邮箱独立计算。</p>
+              </div>
+            ) : null}
+
+            {form ? (
+              <>
+                <div className="rounded-xl border border-sky-200/80 bg-sky-50/50 p-3 space-y-2.5 dark:border-sky-500/25 dark:bg-sky-500/10">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <Label htmlFor="auto-pull-prospects" className="cursor-pointer text-xs font-semibold">自动从线索池领客入队</Label>
+                      <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">
+                        队列低于每日配额时，Scout 自动从线索池抓取达标高分线索转为客户并启动第 1 封。
+                      </p>
+                    </div>
+                    <Switch
+                      id="auto-pull-prospects"
+                      checked={form.autoPullFromProspects !== false}
+                      onCheckedChange={(checked) => patch({ autoPullFromProspects: checked })}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between gap-3">
+                    <Label htmlFor="auto-pull-min-score" className="text-xs text-muted-foreground">自动领客最低线索分</Label>
+                    <Input
+                      id="auto-pull-min-score"
+                      type="number"
+                      min={0}
+                      max={100}
+                      className="h-8 w-24 text-xs"
+                      value={form.autoPullMinScore ?? 60}
+                      onChange={(e) => patch({ autoPullMinScore: Number(e.target.value) })}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="auto-rollout">发送模式</Label>
+                  <Select value={form.rolloutMode} onValueChange={(value: OutreachAutomationConfig['rolloutMode']) => patch({ rolloutMode: value })}>
+                    <SelectTrigger id="auto-rollout"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="shadow">模拟校验</SelectItem>
+                      <SelectItem value="pilot">小流量试发</SelectItem>
+                      <SelectItem value="active">按设置发送</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p className="text-xs text-muted-foreground">模拟只记录校验结果。试发每天每个邮箱最多 5 封，且遵守下方额度。</p>
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="auto-daily-limit">每天最多</Label>
+                    <Input id="auto-daily-limit" type="number" min={1} max={20} value={form.dailyLimit} onChange={(e) => patch({ dailyLimit: Number(e.target.value) })} />
+                    <p className="text-[11px] text-muted-foreground">封 / 邮箱，最多 20 封</p>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="auto-domain-limit">每域名</Label>
+                    <Input id="auto-domain-limit" type="number" min={1} max={10} value={form.perDomainLimit} onChange={(e) => patch({ perDomainLimit: Number(e.target.value) })} />
+                    <p className="text-[11px] text-muted-foreground">封 / 24 小时</p>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>发送时段</Label>
+                  <div className="flex items-center gap-2">
+                    <Input type="time" aria-label="发送开始时间" value={form.windowStart} onChange={(e) => patch({ windowStart: e.target.value })} />
+                    <span className="text-xs text-muted-foreground">至</span>
+                    <Input type="time" aria-label="发送结束时间" value={form.windowEnd} onChange={(e) => patch({ windowEnd: e.target.value })} />
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">仅工作日发送；时区见下方。</p>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label htmlFor="auto-timezone">默认发送时区</Label>
+                  <Select value={form.timezone} onValueChange={(value) => patch({ timezone: value })}>
+                    <SelectTrigger id="auto-timezone"><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      {TIMEZONES.map(([value, label]) => <SelectItem key={value} value={value}>{label}</SelectItem>)}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="flex items-start justify-between gap-2 rounded-md border border-border/70 bg-muted/20 p-2.5">
+                  <div className="min-w-0">
+                    <Label htmlFor="auto-buyer-tz" className="cursor-pointer text-xs font-medium">按买家当地时间发送</Label>
+                    <p className="mt-0.5 text-[11px] leading-4 text-muted-foreground">按收件人国家/时区与当地工作日（含夏令时）排程；缺少时区时回退上方默认时区。</p>
+                  </div>
+                  <Switch
+                    id="auto-buyer-tz"
+                    checked={Boolean(form.useBuyerTimezone)}
+                    onCheckedChange={(checked) => patch({ useBuyerTimezone: checked })}
+                  />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="auto-min-pacing">最小错峰（秒）</Label>
+                    <Input
+                      id="auto-min-pacing"
+                      type="number"
+                      min={30}
+                      max={3600}
+                      value={form.minPacingSeconds ?? 90}
+                      onChange={(e) => patch({ minPacingSeconds: Number(e.target.value) })}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="auto-max-pacing">最大错峰（秒）</Label>
+                    <Input
+                      id="auto-max-pacing"
+                      type="number"
+                      min={60}
+                      max={3600}
+                      value={form.maxPacingSeconds ?? 240}
+                      onChange={(e) => patch({ maxPacingSeconds: Number(e.target.value) })}
+                    />
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-end gap-2 border-t pt-3">
+                  <Button type="button" variant="outline" size="sm" onClick={() => setSettingsOpen(false)}>
+                    关闭
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={!dirty || busy}
+                    onClick={async () => {
+                      await save();
+                      setSettingsOpen(false);
+                    }}
+                  >
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden /> : <CheckCircle2 className="h-4 w-4" aria-hidden />}
+                    保存设置
+                  </Button>
+                </div>
+              </>
+            ) : null}
+          </DialogBody>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={diagOpen} onOpenChange={setDiagOpen}>
         <DialogContent className="max-w-2xl">
