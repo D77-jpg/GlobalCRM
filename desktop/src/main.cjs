@@ -74,6 +74,7 @@ function isSafeHttpUrl(raw) {
 let mainWindow = null;
 const socialViews = new Map();
 let activeSocialPlatform = null;
+let bypassBeforeUnload = false;
 let translatorSettings = {
   auto: true,
   scope: 'both',
@@ -84,6 +85,53 @@ let translatorSettings = {
 
 const pendingTranslates = new Map();
 const pendingInjects = new Map();
+
+function clearPendingBridgeCalls() {
+  for (const done of pendingTranslates.values()) {
+    try {
+      done({ translated: null });
+    } catch {
+      // Ignore
+    }
+  }
+  pendingTranslates.clear();
+  for (const done of pendingInjects.values()) {
+    try {
+      done({ ok: false, reason: '页面已刷新或关闭' });
+    } catch {
+      // Ignore
+    }
+  }
+  pendingInjects.clear();
+}
+
+function destroyAllSocialViews() {
+  hideAllSocialViews();
+  clearPendingBridgeCalls();
+  for (const view of socialViews.values()) {
+    try {
+      if (view.webContents && !view.webContents.isDestroyed()) {
+        view.webContents.close({ waitForBeforeUnload: false });
+      }
+    } catch {
+      // Ignore
+    }
+  }
+  socialViews.clear();
+}
+
+function reloadCurrentPage(crmUrl) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  hideAllSocialViews();
+  clearPendingBridgeCalls();
+  const wc = mainWindow.webContents;
+  const currentUrl = wc.getURL() || '';
+  if (!currentUrl.startsWith('http://') && !currentUrl.startsWith('https://')) {
+    void mainWindow.loadURL(crmUrl);
+    return;
+  }
+  wc.reloadIgnoringCache();
+}
 
 function ensureSocialView(platform) {
   if (!SOCIAL_CONFIG[platform]) return null;
@@ -107,6 +155,11 @@ function ensureSocialView(platform) {
 
   const wc = view.webContents;
   wc.setUserAgent(ua);
+
+  // Never let an embedded social page's beforeunload trap window reload or app close
+  wc.on('will-prevent-unload', (event) => {
+    event.preventDefault();
+  });
 
   // External links open in the OS browser instead of hijacking the embedded view
   wc.setWindowOpenHandler(({ url }) => {
@@ -215,7 +268,7 @@ function buildAppMenu(crmUrl) {
         {
           label: '刷新当前页面',
           accelerator: 'CmdOrCtrl+R',
-          click: () => mainWindow?.webContents.reload(),
+          click: () => reloadCurrentPage(crmUrl),
         },
         {
           label: '切换 CRM 服务器地址…',
@@ -232,7 +285,15 @@ function buildAppMenu(crmUrl) {
           },
         },
         { type: 'separator' },
-        { role: 'quit', label: '退出桌面端' },
+        {
+          label: '退出桌面端',
+          accelerator: 'Alt+F4',
+          click: () => {
+            bypassBeforeUnload = true;
+            destroyAllSocialViews();
+            app.quit();
+          },
+        },
       ],
     },
     {
@@ -293,9 +354,41 @@ function createMainWindow() {
     saveConfig({ width, height });
   });
 
+  mainWindow.on('close', () => {
+    hideAllSocialViews();
+  });
+
   mainWindow.on('closed', () => {
-    socialViews.clear();
+    destroyAllSocialViews();
     mainWindow = null;
+  });
+
+  // Electron silently blocks reload & window close when a page has a beforeunload handler
+  // unless will-prevent-unload is handled explicitly.
+  mainWindow.webContents.on('will-prevent-unload', (event) => {
+    if (bypassBeforeUnload || !mainWindow || mainWindow.isDestroyed()) {
+      event.preventDefault();
+      return;
+    }
+    const choice = dialog.showMessageBoxSync(mainWindow, {
+      type: 'question',
+      buttons: ['继续刷新 / 关闭', '留在此页'],
+      defaultId: 0,
+      cancelId: 1,
+      title: '有未保存的编辑',
+      message: '当前页面还有尚未保存的记录，确定要继续刷新或关闭窗口吗？',
+    });
+    if (choice === 0) {
+      event.preventDefault();
+    }
+  });
+
+  // Support F5 refresh naturally on Windows
+  mainWindow.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'F5') {
+      event.preventDefault();
+      reloadCurrentPage(crmUrl);
+    }
   });
 
   // External links from CRM open safely in OS browser
@@ -471,7 +564,12 @@ if (!gotLock) {
     }
   });
   app.whenReady().then(createMainWindow);
+  app.on('before-quit', () => {
+    bypassBeforeUnload = true;
+    destroyAllSocialViews();
+  });
   app.on('window-all-closed', () => {
+    destroyAllSocialViews();
     if (process.platform !== 'darwin') app.quit();
   });
 }
