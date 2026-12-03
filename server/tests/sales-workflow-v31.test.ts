@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import env from '../src/config/env';
 import { isPredominantlyChinese, splitTextIntoParagraphs } from '../src/services/agent/translation.service';
 import { renderEditorialSpecHtml } from '../src/services/attachment-spec-book.service';
+import { appendUnsubscribeFooter, unsubscribeHeaders } from '../src/services/mail-compliance.service';
 import { computeCustomerUnitPrice } from '../src/services/supplier-pricing.service';
 
 test('translation splitter preserves paragraphs and detects Chinese text', () => {
@@ -115,4 +117,46 @@ test('supplier pricing dual-mode calculator computes cost markup and gross margi
     rounding: 'cent',
   });
   assert.ok(Number.isFinite(extremeMargin.customerUnitPrice) && extremeMargin.customerUnitPrice > 0);
+});
+
+test('standalone local deployments emit RFC 2369 mailto unsubscribe headers and idempotent footer', () => {
+  const original = { PUBLIC_BASE_URL: env.PUBLIC_BASE_URL, TRACKING_BASE_URL: env.TRACKING_BASE_URL };
+  env.PUBLIC_BASE_URL = 'http://127.0.0.1:15173';
+  env.TRACKING_BASE_URL = '';
+  try {
+    const projectId = '507f1f77bcf86cd799439011';
+    // Missing both HTTPS and sender mailto still yields empty headers so strict safety block holds
+    assert.deepEqual(unsubscribeHeaders(projectId, 'buyer@example.test'), {});
+
+    // Verified sender address produces RFC 2369 mailto header without RFC 8058 One-Click POST
+    const headers = unsubscribeHeaders(projectId, 'buyer@example.test', 'Genesis Sales <sales@fictional-sender.test>');
+    assert.equal(headers['List-Unsubscribe'], '<mailto:sales@fictional-sender.test?subject=Unsubscribe>');
+    assert.equal(headers['List-Unsubscribe-Post'], undefined);
+
+    // Header injection attempt is rejected safely
+    assert.deepEqual(unsubscribeHeaders(projectId, 'buyer@example.test', 'bad\r\nBcc:evil@example.test'), {});
+
+    // Footer includes reply-to-opt-out wording and is strictly idempotent
+    const first = appendUnsubscribeFooter(
+      '<p>Hello buyer</p>',
+      'Hello buyer',
+      projectId,
+      'buyer@example.test',
+      true,
+      'Genesis Sales <sales@fictional-sender.test>',
+    );
+    assert.match(first.html, /mailto:sales@fictional-sender\.test\?subject=Unsubscribe/);
+    assert.match(first.text, /Reply with "Unsubscribe" to stop future outreach\./);
+    const second = appendUnsubscribeFooter(
+      first.html,
+      first.text,
+      projectId,
+      'buyer@example.test',
+      true,
+      'Genesis Sales <sales@fictional-sender.test>',
+    );
+    assert.deepEqual(second, first);
+  } finally {
+    Object.assign(env, original);
+  }
 });

@@ -138,6 +138,15 @@ export interface SalesWorkDetail {
     grade?: string;
     whatsapp?: string;
     linkedin?: string;
+    instagram?: string;
+    facebook?: string;
+    address?: string;
+    leadSource?: string;
+    priority?: string;
+    nextFollowUpAt?: string | null;
+    productCategory?: string;
+    productModel?: string;
+    sampleStatus?: string;
     interestedProducts: string;
     expectedQuantity?: string;
     targetPrice?: string;

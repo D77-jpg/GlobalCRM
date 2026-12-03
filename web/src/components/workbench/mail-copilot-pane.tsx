@@ -42,6 +42,7 @@ export interface MailCopilotPaneProps {
   threadText?: string;
   sourceMailId?: string;
   onApplyReply?: (draft: { subject: string; content: string; zh?: string }) => void;
+  onDirectSend?: (draft: { subject: string; content: string; zh?: string; saveAsDraft?: boolean }) => Promise<void>;
   onClose?: () => void;
 }
 
@@ -101,6 +102,7 @@ function CopilotEditor({
   threadText = '',
   sourceMailId,
   onApplyReply,
+  onDirectSend,
   onClose,
 }: MailCopilotPaneProps): React.JSX.Element {
   const workspace = useWorkspacePage();
@@ -125,6 +127,7 @@ function CopilotEditor({
 
   const [rewriting, setRewriting] = React.useState(false);
   const [applying, setApplying] = React.useState(false);
+  const [directAction, setDirectAction] = React.useState<'send' | 'draft' | null>(null);
   const [learning, setLearning] = React.useState(false);
   const [viewMode, setViewMode] = React.useState<'edit' | 'preview'>('edit');
 
@@ -359,34 +362,39 @@ function CopilotEditor({
     }
   };
 
+  const runSilentGuardCheck = async (): Promise<boolean> => {
+    let scoreToCheck = liveScore;
+    if (!scoreToCheck) {
+      const res = await apiPost<{ checks: GuardCheckItem[]; score: ReplyScoreResult }>('/workbench/guardrails/check', {
+        customerId,
+        subject: editedSubject,
+        body: editedBody,
+        scenario,
+        inboundAttachments: attachments.length ? attachments : undefined,
+        inboundText: effectiveInbound.slice(0, 30000),
+        threadText: threadText.slice(-30000),
+        contactName: contactName?.slice(0, 180),
+        channel: activeChannel,
+        threadSubject: effectiveSubject.slice(0, 450),
+      });
+      scoreToCheck = res.score;
+      setLiveScore(res.score);
+    }
+    const fatal = (scoreToCheck?.checks ?? []).filter((c) => c.severity === 'bad');
+    if (fatal.length > 0) {
+      toast.error('发送前发现需修正的关键红线', {
+        description: fatal.map((f) => f.message).join('；'),
+      });
+      return false;
+    }
+    return true;
+  };
+
   const handleApplyWithSilentGuard = async () => {
     if (!onApplyReply || !editedBody.trim()) return;
     setApplying(true);
     try {
-      let scoreToCheck = liveScore;
-      if (!scoreToCheck) {
-        const res = await apiPost<{ checks: GuardCheckItem[]; score: ReplyScoreResult }>('/workbench/guardrails/check', {
-          customerId,
-          subject: editedSubject,
-          body: editedBody,
-          scenario,
-          inboundAttachments: attachments.length ? attachments : undefined,
-          inboundText: effectiveInbound.slice(0, 30000),
-          threadText: threadText.slice(-30000),
-          contactName: contactName?.slice(0, 180),
-          channel: activeChannel,
-          threadSubject: effectiveSubject.slice(0, 450),
-        });
-        scoreToCheck = res.score;
-        setLiveScore(res.score);
-      }
-      const fatal = (scoreToCheck?.checks ?? []).filter((c) => c.severity === 'bad');
-      if (fatal.length > 0) {
-        toast.error('发送前发现需修正的关键红线', {
-          description: fatal.map((f) => f.message).join('；'),
-        });
-        return;
-      }
+      if (!(await runSilentGuardCheck())) return;
       onApplyReply({
         subject: editedSubject,
         content: editedBody,
@@ -396,6 +404,24 @@ function CopilotEditor({
       toast.error(toErrorMessage(e, '核验失败，请稍后重试'));
     } finally {
       setApplying(false);
+    }
+  };
+
+  const handleDirectSendWithGuard = async (saveAsDraft: boolean) => {
+    if (!onDirectSend || !editedBody.trim()) return;
+    setDirectAction(saveAsDraft ? 'draft' : 'send');
+    try {
+      if (!saveAsDraft && !(await runSilentGuardCheck())) return;
+      await onDirectSend({
+        subject: editedSubject,
+        content: editedBody,
+        zh: zhTranslation?.body || undefined,
+        saveAsDraft,
+      });
+    } catch (e) {
+      toast.error(toErrorMessage(e, saveAsDraft ? '保存草稿失败' : '发送回复失败'));
+    } finally {
+      setDirectAction(null);
     }
   };
 
@@ -490,7 +516,7 @@ function CopilotEditor({
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col overflow-hidden bg-card">
       {/* Compact Header Toolbar */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface/60 px-4 py-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface/60 px-3.5 py-2">
         <div className="flex flex-wrap items-center gap-2">
           <div className="flex items-center gap-1.5">
             <Sparkles className="h-4 w-4 text-primary" aria-hidden />
@@ -937,25 +963,62 @@ function CopilotEditor({
 
       {/* Bottom Action Bar */}
       {result ? (
-        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface/60 px-4 py-3">
+        <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border bg-surface/60 px-3.5 py-2.5">
           <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" onClick={() => void copyBody()}>
-            <Copy className="h-3.5 w-3.5" />复制英文正文
+            <Copy className="h-3.5 w-3.5" />复制英文
           </Button>
           <Button size="sm" variant="outline" className="h-8 gap-1.5 text-xs" loading={learning} onClick={() => void runLearnFromEdit()}>
-            <BookOpen className="h-3.5 w-3.5" />从修改提炼经验
+            <BookOpen className="h-3.5 w-3.5" />提炼经验
           </Button>
-          {onApplyReply ? (
-            <Button
-              size="sm"
-              className="ml-auto h-8 gap-1.5 px-4 text-xs"
-              loading={applying}
-              disabled={!editedBody.trim() || fatalRedlines.length > 0}
-              title={fatalRedlines.length > 0 ? '请先修正上方提示的红线项' : undefined}
-              onClick={() => void handleApplyWithSilentGuard()}
-            >
-              <Send className="h-3.5 w-3.5" />{applyLabel}
-            </Button>
-          ) : null}
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            {onDirectSend && onApplyReply ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-8 gap-1 text-xs text-muted-foreground hover:text-foreground"
+                loading={applying}
+                disabled={!editedBody.trim() || directAction !== null}
+                onClick={() => void handleApplyWithSilentGuard()}
+              >
+                加附件 / 抄送
+              </Button>
+            ) : null}
+            {onDirectSend ? (
+              <>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 gap-1.5 text-xs"
+                  loading={directAction === 'draft'}
+                  disabled={!editedBody.trim() || directAction !== null}
+                  onClick={() => void handleDirectSendWithGuard(true)}
+                >
+                  存草稿
+                </Button>
+                <Button
+                  size="sm"
+                  className="h-8 gap-1.5 px-4 text-xs"
+                  loading={directAction === 'send'}
+                  disabled={!editedBody.trim() || fatalRedlines.length > 0 || directAction !== null}
+                  title={fatalRedlines.length > 0 ? '请先修正上方提示的红线项' : undefined}
+                  onClick={() => void handleDirectSendWithGuard(false)}
+                >
+                  <Send className="h-3.5 w-3.5" />发送回复
+                </Button>
+              </>
+            ) : onApplyReply ? (
+              <Button
+                size="sm"
+                className="h-8 gap-1.5 px-4 text-xs"
+                loading={applying}
+                disabled={!editedBody.trim() || fatalRedlines.length > 0}
+                title={fatalRedlines.length > 0 ? '请先修正上方提示的红线项' : undefined}
+                onClick={() => void handleApplyWithSilentGuard()}
+              >
+                <Send className="h-3.5 w-3.5" />{applyLabel}
+              </Button>
+            ) : null}
+          </div>
         </div>
       ) : null}
     </div>

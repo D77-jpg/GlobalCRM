@@ -56,35 +56,75 @@ export function parseUnsubscribeToken(token: string): UnsubscribeTarget | null {
   }
 }
 
+function extractMailtoAddress(raw?: string): string | null {
+  if (!raw) return null;
+  const cleaned = raw.replace(/[\r\n]/g, ' ').trim();
+  const angleMatch = cleaned.match(/<([^<>\s]+@[^<>\s]+)>/);
+  const candidate = (angleMatch ? angleMatch[1] : cleaned).trim().toLowerCase();
+  if (!candidate || !/^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/.test(candidate)) return null;
+  return candidate;
+}
+
 export function unsubscribeUrlFor(projectId: string, email: string): string | null {
   const origin = publicMailOrigin(env.PUBLIC_BASE_URL) ?? publicMailOrigin(env.TRACKING_BASE_URL);
   return origin ? `${origin}/api/unsubscribe/${createUnsubscribeToken(projectId, email)}` : null;
 }
 
-export function unsubscribeHeaders(projectId: string, email: string): Record<string, string> {
+export function unsubscribeHeaders(projectId: string, email: string, fallbackMailto?: string): Record<string, string> {
   const url = unsubscribeUrlFor(projectId, email);
-  if (!url) return {};
-  return {
-    'List-Unsubscribe': `<${url}>`,
-    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
-  };
+  if (url) {
+    return {
+      'List-Unsubscribe': `<${url}>`,
+      'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    };
+  }
+  const mailto = extractMailtoAddress(fallbackMailto);
+  if (mailto) {
+    // RFC 2369 mailto unsubscribe for standalone / LAN deployments without a public HTTPS origin.
+    // Inbound sync automatically detects "Unsubscribe" replies and suppresses future outreach.
+    return {
+      'List-Unsubscribe': `<mailto:${mailto}?subject=Unsubscribe>`,
+    };
+  }
+  return {};
 }
 
 /** Append a visible, non-tracked opt-out footer to every outbound marketing mail. */
-export function appendUnsubscribeFooter(html: string, text: string, projectId: string, email: string, includeHtml = true): { html: string; text: string } {
+export function appendUnsubscribeFooter(
+  html: string,
+  text: string,
+  projectId: string,
+  email: string,
+  includeHtml = true,
+  fallbackMailto?: string,
+): { html: string; text: string } {
   if (!projectId || !email) return { html, text };
   // Scheduled letters can contain a generated footer from the previous deployment.
   // Drop that footer before using the current mail origin.
   html = html.replace(/<div data-compliance="unsubscribe"[^>]*>[\s\S]*?<\/div>/gi, '');
-  text = text.replace(/\n\nYou are receiving this business email because we believe it is relevant to your work\.\nUnsubscribe: [^\n]+\s*$/, '');
+  text = text.replace(
+    /\n\nYou are receiving this business email because we believe it is relevant to your work\.\n(?:Unsubscribe: [^\n]+|Reply with "Unsubscribe" to stop future outreach\.)\s*$/,
+    '',
+  );
   const url = unsubscribeUrlFor(projectId, email);
-  if (!url) return { html, text };
-  const escapedUrl = url.replace(/&/g, '&amp;');
+  if (url) {
+    const escapedUrl = url.replace(/&/g, '&amp;');
+    const footerHtml = `<div data-compliance="unsubscribe" style="margin-top:20px;padding-top:10px;border-top:1px solid #e5e7eb;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#6b7280">`
+      + `<p style="margin:0">${FOOTER_INTRO} `
+      + `<a href="${escapedUrl}" rel="unsubscribe" data-no-track style="color:#4b5563;text-decoration:underline">Unsubscribe</a> to stop future outreach.</p>`
+      + `</div>`;
+    const footerText = `\n\n${FOOTER_INTRO}\nUnsubscribe: ${url}`;
+    if (!includeHtml) return { html, text: `${text}${footerText}` };
+    return { html: `${html}${footerHtml}`, text: `${text}${footerText}` };
+  }
+  const mailto = extractMailtoAddress(fallbackMailto);
+  if (!mailto) return { html, text };
+  const escapedMailto = `mailto:${mailto}?subject=Unsubscribe`.replace(/&/g, '&amp;');
   const footerHtml = `<div data-compliance="unsubscribe" style="margin-top:20px;padding-top:10px;border-top:1px solid #e5e7eb;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#6b7280">`
-    + `<p style="margin:0">${FOOTER_INTRO} `
-    + `<a href="${escapedUrl}" rel="unsubscribe" data-no-track style="color:#4b5563;text-decoration:underline">Unsubscribe</a> to stop future outreach.</p>`
+    + `<p style="margin:0">${FOOTER_INTRO} Reply with "Unsubscribe" or `
+    + `<a href="${escapedMailto}" rel="unsubscribe" data-no-track style="color:#4b5563;text-decoration:underline">click here</a> to stop future outreach.</p>`
     + `</div>`;
-  const footerText = `\n\n${FOOTER_INTRO}\nUnsubscribe: ${url}`;
+  const footerText = `\n\n${FOOTER_INTRO}\nReply with "Unsubscribe" to stop future outreach.`;
   if (!includeHtml) return { html, text: `${text}${footerText}` };
   return { html: `${html}${footerHtml}`, text: `${text}${footerText}` };
 }

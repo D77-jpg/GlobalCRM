@@ -19,18 +19,28 @@ import { FollowUpList } from '@/components/customers/follow-up-list';
 import { CustomerTimeline } from '@/components/customers/customer-timeline';
 import { useFollowUpStore } from '@/store/followup.store';
 import { cn } from '@/lib/utils';
-import type { FollowUp } from '@/types';
+import type { Customer, FollowUp } from '@/types';
 
 export interface CustomerActivityProps {
   customerId: string;
+  customer?: Customer | null;
   /** 跟进新增 / 删除后，客户主档的 nextFollowUpAt 可能变化，通知详情页刷新档案 */
   onCustomerChanged?: () => void;
   /** 从时间线打开对应开发信的详情 */
   onViewLetter?: (letterId: string) => void;
+  /** 可选：需要加附件/定时/模板占位符时切到完整发件窗 */
+  onOpenAdvancedLetter?: () => void;
   className?: string;
 }
 
-export function CustomerActivity({ customerId, onCustomerChanged, onViewLetter, className }: CustomerActivityProps): React.JSX.Element {
+export function CustomerActivity({
+  customerId,
+  customer,
+  onCustomerChanged,
+  onViewLetter,
+  onOpenAdvancedLetter,
+  className,
+}: CustomerActivityProps): React.JSX.Element {
   const followUps = useFollowUpStore((state) => state.followUps);
   const timeline = useFollowUpStore((state) => state.timeline);
   const loadingFollowUps = useFollowUpStore((state) => state.loadingFollowUps);
@@ -145,8 +155,10 @@ export function CustomerActivity({ customerId, onCustomerChanged, onViewLetter, 
         open={dialogOpen}
         onOpenChange={handleDialogOpenChange}
         customerId={customerId}
+        customer={customer}
         followUp={editTarget}
         onSaved={handleCreated}
+        onOpenAdvancedLetter={onOpenAdvancedLetter}
       />
     </>
   );

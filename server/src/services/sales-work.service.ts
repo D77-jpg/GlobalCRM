@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Types, type ClientSession } from 'mongoose';
 import { Customer, DevelopmentLetter, AgentCustomerAnalysis, FollowUp, Product, Project, Quotation } from '../models';
+import { createFollowUp } from './followup.service';
 import { SalesWorkTask, type ISalesWorkTask, type SalesWorkTaskDocument, type SalesWorkEvent } from '../models/SalesWorkTask';
 import { OutreachAutomationConfig, OutreachAutomationDay, OutreachAutomationEnrollment } from '../models/OutreachAutomation';
 import { lockOutreachDay, outreachDayLimit, refreshOutreachDayReview } from './outreach-daily-roster';
@@ -991,7 +992,7 @@ export async function getSalesWork(id: string, actor: AuthUser) {
       .lean(),
     FollowUp.find({ projectId: task.projectId, customerId: task.customerId })
       .sort({ followUpAt: -1, createdAt: -1 })
-      .limit(5)
+      .limit(8)
       .select('_id method result content followUpAt nextFollowUpAt')
       .lean(),
     Quotation.find({ projectId: task.projectId, customerId: task.customerId })
@@ -1122,6 +1123,15 @@ export async function getSalesWork(id: string, actor: AuthUser) {
       grade: customer.grade ?? '',
       whatsapp: customer.whatsapp ?? '',
       linkedin: customer.linkedin ?? '',
+      instagram: customer.instagram ?? '',
+      facebook: customer.facebook ?? '',
+      address: customer.address ?? '',
+      leadSource: customer.leadSource ?? '',
+      priority: customer.priority ?? 'medium',
+      nextFollowUpAt: customer.nextFollowUpAt ?? null,
+      productCategory: customer.productCategory ?? '',
+      productModel: customer.productModel ?? '',
+      sampleStatus: customer.sampleStatus ?? 'none',
       interestedProducts: customer.interestedProducts ?? '',
       expectedQuantity: customer.expectedQuantity ?? '',
       targetPrice: customer.targetPrice ?? '',
@@ -1251,6 +1261,33 @@ export async function updateSalesWork(id: string, input: UpdateSalesWork, actor:
       requestHash,
     });
     await task.save({ session });
+    // Archive completed / deferred daily work outcomes into the customer's official FollowUp & Timeline
+    // so salespeople can always find daily work notes from Customer Detail without losing history.
+    // Draft saves (`action === 'save'`) intentionally stay local to SalesWorkTask to avoid noisy partial logs.
+    if ((input.action === 'complete' || input.action === 'defer') && note.trim()) {
+      const followUpMethod = task.checks.includes('signals') ? 'chat' : 'other';
+      const followUpResult = input.action === 'complete' ? 'other' : 'no_reply';
+      const prefix = input.action === 'complete' ? '【今日开发】' : '【今日开发 · 延后】';
+      const nextHint = nextAction.trim() ? `\n下一步：${nextAction.trim()}${nextDay ? `（计划 ${nextDay}）` : ''}` : '';
+      const followUpContent = `${prefix}${note.trim()}${nextHint}`.slice(0, 5000);
+      const nextFollowUpAt = nextDay ? new Date(`${nextDay}T09:00:00Z`) : undefined;
+      await createFollowUp(
+        String(task.customerId),
+        {
+          method: followUpMethod,
+          result: followUpResult,
+          content: followUpContent,
+          followUpAt: new Date(),
+          ...(nextFollowUpAt ? { nextFollowUpAt } : {}),
+        },
+        actor.id,
+        String(task.projectId),
+        {
+          agentActionKey: `sales-work:${String(task._id)}:${input.action}:${input.expectedVersion}`,
+          session,
+        },
+      );
+    }
     if (input.action === 'complete' && nextDay) {
       await SalesWorkTask.create(
         [
@@ -1323,6 +1360,21 @@ export async function runSalesWorkSynergyAction(
       });
       await task.save();
     }
+
+    await createFollowUp(
+      String(task.customerId),
+      {
+        method: 'other',
+        result: 'no_need',
+        content: `【今日开发 · 不对口】${reason}`.slice(0, 5000),
+        followUpAt: now,
+      },
+      actor.id,
+      String(task.projectId),
+      {
+        agentActionKey: `sales-work-disqualify:${String(task._id)}:${task.version}`,
+      },
+    ).catch(() => undefined);
 
     return {
       action: 'disqualify' as const,

@@ -234,6 +234,7 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
           String(job.projectId),
           job.recipientEmail,
           /<[a-z][\s\S]*>/i.test(html),
+          job.senderAddress,
         );
       const deliverySubject = job.outreachStep && job.outreachStep > 1
         ? (stripReplySubjectPrefix(job.subject) || job.subject)
@@ -271,7 +272,7 @@ export async function processMailJob(id?: string, deliver: (payload: SendMailPay
         html: inlined.html, text: withUnsubscribe.text, messageId: job.messageId,
         inReplyTo: job.inReplyTo, references: job.references,
         ...(deliveryAttachments.length ? { attachments: deliveryAttachments } : {}),
-        ...(isInboundReply ? {} : { requireUnsubscribe: true, headers: unsubscribeHeaders(String(job.projectId), job.recipientEmail) }) });
+        ...(isInboundReply ? {} : { requireUnsubscribe: true, headers: unsubscribeHeaders(String(job.projectId), job.recipientEmail, job.senderAddress) }) });
     } catch (error) {
       result = error instanceof Error && error.name === 'ApiError'
         ? { accepted: false, channel: job.channel, error: error.message, durationMs: 0 }

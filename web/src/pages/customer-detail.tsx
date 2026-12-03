@@ -82,6 +82,7 @@ import { Input } from '@/components/ui/input';
 import { Skeleton } from '@/components/ui/separator';
 import { EditableInfoRow } from '@/components/customers/editable-info-row';
 import { CustomerActivity } from '@/components/customers/customer-activity';
+import { FollowUpDialog, type FollowUpActionTab } from '@/components/customers/follow-up-dialog';
 import { CustomerHandoffDialog } from '@/components/customers/customer-handoff-dialog';
 import { CustomerAttachments } from '@/components/customers/customer-attachments';
 import { CustomerQuotations } from '@/components/customers/customer-quotations';
@@ -309,6 +310,8 @@ export function CustomerDetailPage(): React.JSX.Element {
   /* ---------------------------- 弹窗状态 ---------------------------- */
 
   const [sendOpen, setSendOpen] = React.useState(false);
+  const [actionDrawerOpen, setActionDrawerOpen] = React.useState(false);
+  const [actionDrawerTab, setActionDrawerTab] = React.useState<FollowUpActionTab>('email');
   const [sequenceOpen, setSequenceOpen] = React.useState(false);
   const [cleanupOpen, setCleanupOpen] = React.useState(false);
   const [handoffOpen, setHandoffOpen] = React.useState(false);
@@ -713,6 +716,10 @@ export function CustomerDetailPage(): React.JSX.Element {
                   <Sparkles className="h-4 w-4" aria-hidden />
                   快捷生成首封
                 </DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => { setResendTarget(null); setSendOpen(true); }}>
+                  <Send className="h-4 w-4" aria-hidden />
+                  高级模板发信（占位符 / 定时 / 附件）
+                </DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => setSequenceOpen(true)} disabled={quickGenerating}>
                   <Layers className="h-4 w-4" aria-hidden />
                   补齐三封草稿
@@ -732,12 +739,12 @@ export function CustomerDetailPage(): React.JSX.Element {
               type="button"
               size="sm"
               onClick={() => {
-                setResendTarget(null);
-                setSendOpen(true);
+                setActionDrawerTab('email');
+                setActionDrawerOpen(true);
               }}
             >
               <Send className="h-3.5 w-3.5" aria-hidden />
-              发送开发信
+              跟进 / 发邮件
             </Button>
           </div>
         </div>
@@ -1057,7 +1064,14 @@ export function CustomerDetailPage(): React.JSX.Element {
 
             {/* Customer Activity & Follow-up Timeline */}
             <div className="flex flex-1 flex-col">
-              <CustomerActivity className="flex-1" customerId={customer.id} onCustomerChanged={() => void reloadCustomer()} onViewLetter={openLetterById} />
+              <CustomerActivity
+                className="flex-1"
+                customerId={customer.id}
+                customer={customer}
+                onCustomerChanged={() => { void reloadCustomer(); void reloadLetters(); }}
+                onViewLetter={openLetterById}
+                onOpenAdvancedLetter={() => { setResendTarget(null); setSendOpen(true); }}
+              />
             </div>
 
             {/* Compact Recent Letters Preview */}
@@ -1176,9 +1190,9 @@ export function CustomerDetailPage(): React.JSX.Element {
                         variant="outline"
                         size="sm"
                         className="h-9 justify-start text-xs"
-                        onClick={() => { setResendTarget(null); setSendOpen(true); }}
+                        onClick={() => { setActionDrawerTab('email'); setActionDrawerOpen(true); }}
                       >
-                        <Mail className="h-3.5 w-3.5" aria-hidden />撰写开发信
+                        <Mail className="h-3.5 w-3.5" aria-hidden />AI 发邮件 / 跟进
                       </Button>
                       <Button
                         type="button"
@@ -1723,7 +1737,13 @@ export function CustomerDetailPage(): React.JSX.Element {
       {/* ---------------------------- 跟进记录 / 客户动态 ---------------------------- */}
       {detailTab === 'files' ? (
         <>
-          <CustomerActivity customerId={customer.id} onCustomerChanged={() => void reloadCustomer()} onViewLetter={openLetterById} />
+          <CustomerActivity
+            customerId={customer.id}
+            customer={customer}
+            onCustomerChanged={() => { void reloadCustomer(); void reloadLetters(); }}
+            onViewLetter={openLetterById}
+            onOpenAdvancedLetter={() => { setResendTarget(null); setSendOpen(true); }}
+          />
           <CustomerAttachments customerId={customer.id} />
         </>
       ) : null}
@@ -1842,6 +1862,15 @@ export function CustomerDetailPage(): React.JSX.Element {
         onCompleted={refreshAll}
       />
 
+      <FollowUpDialog
+        open={actionDrawerOpen}
+        onOpenChange={setActionDrawerOpen}
+        customerId={customer.id}
+        customer={customer}
+        initialTab={actionDrawerTab}
+        onSaved={() => { void reloadCustomer(); void reloadLetters(); }}
+        onOpenAdvancedLetter={() => { setResendTarget(null); setSendOpen(true); }}
+      />
       <SendLetterDialog
         open={sendOpen}
         onOpenChange={(open) => {

@@ -3,14 +3,14 @@ import { useWorkspacePage } from '@/components/workspace/workspace-context';
 import { Link, useSearchParams } from 'react-router-dom';
 import {
   ArrowDownLeft,
+  ArrowLeft,
   ArrowUpRight,
   BellRing,
   Clock,
+  Languages,
   Loader2,
   Mail,
   MailSearch,
-  Maximize2,
-  Minimize2,
   Paperclip,
   RefreshCw,
   Send,
@@ -37,7 +37,6 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { PageHeader } from '@/components/common/page-header';
 import { MailFolders } from '@/components/workbench/mail-folders';
 import { EmptyState, ErrorState } from '@/components/common/empty-state';
 import { SendLetterDialog } from '@/components/letters/send-letter-dialog';
@@ -188,29 +187,7 @@ export function MailPage(): React.JSX.Element {
   const [customers, setCustomers] = React.useState<Customer[]>([]);
   const [selectedCustomer, setSelectedCustomer] = React.useState<Customer | null>(null);
   const [copilotOpen, setCopilotOpen] = React.useState(false);
-  const [focusMode, setFocusMode] = React.useState(false);
-  const [splitTopPct, setSplitTopPct] = React.useState(44);
-  const splitContainerRef = React.useRef<HTMLDivElement | null>(null);
-  const draggingSplitRef = React.useRef(false);
-
-  const startSplitDrag = React.useCallback((event: React.MouseEvent<HTMLDivElement>) => {
-    event.preventDefault();
-    draggingSplitRef.current = true;
-    const onMove = (e: MouseEvent) => {
-      if (!draggingSplitRef.current || !splitContainerRef.current) return;
-      const rect = splitContainerRef.current.getBoundingClientRect();
-      if (rect.height <= 0) return;
-      const nextPct = Math.round(((e.clientY - rect.top) / rect.height) * 100);
-      setSplitTopPct(Math.max(22, Math.min(72, nextPct)));
-    };
-    const onUp = () => {
-      draggingSplitRef.current = false;
-      window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
-    };
-    window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
-  }, []);
+  const [refViewLang, setRefViewLang] = React.useState<'zh' | 'orig'>('zh');
   const [quickPasteOpen, setQuickPasteOpen] = React.useState(false);
   const [replySeed, setReplySeed] = React.useState<{ subject: string; content: string } | null>(null);
   const [translations, setTranslations] = React.useState<Record<string, MailTranslationResult>>({});
@@ -404,75 +381,87 @@ export function MailPage(): React.JSX.Element {
 
   const syncOk = status?.enabled && status.verificationStatus === 'verified';
   const totalPages = Math.max(1, Math.ceil(total / 25));
+  const canReplyCurrent = Boolean(
+    detail?.customer && !readOnly && detail.mail.direction === 'inbound' && (!detail.mail.mailboxUserId || detail.mail.mailboxUserId === currentUserId),
+  );
+  const activeMailTranslation = detail ? translations[detail.mail.id] : undefined;
+  const activeMailTranslating = detail ? Boolean(translatingIds[detail.mail.id]) : false;
 
-  return <div className="workspace-page">
-    <PageHeader title="邮件中心" description="客户往来、左右实时双语对照与 AI 回复工作台"
-      actions={<>
-        <Button variant="outline" size="sm" onClick={() => setQuickPasteOpen(true)}>
-          <Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden />多渠道询盘快贴
-        </Button>
-        <Button variant="outline" size="sm" onClick={() => setFocusMode((v) => !v)}>
-          {focusMode ? <Minimize2 className="mr-1.5 h-3.5 w-3.5" aria-hidden /> : <Maximize2 className="mr-1.5 h-3.5 w-3.5" aria-hidden />}
-          {focusMode ? '显示收件箱' : '专注模式'}
-        </Button>
-        {detail ? (
-          <Button
-            variant={copilotOpen ? 'default' : 'secondary'}
-            size="sm"
-            onClick={() => {
-              setCopilotOpen((prev) => {
-                const next = !prev;
-                if (next) setFocusMode(true);
-                return next;
-              });
-            }}
+  const handleDirectCopilotSend = React.useCallback(async (draft: { subject: string; content: string; saveAsDraft?: boolean }) => {
+    if (!detail?.customer) return;
+    await apiPost(`/customers/${detail.customer.id}/letters`, {
+      subject: draft.subject.trim() || `Re: ${stripReplySubjectPrefix(detail.mail.subject || '')}`,
+      content: draftTextToHtml(draft.content),
+      recipientEmail: detail.mail.from,
+      replyToId: detail.mail.id,
+      mailKind: 'inbound_reply',
+      saveAsDraft: Boolean(draft.saveAsDraft),
+    });
+    toast.success(draft.saveAsDraft ? '回复草稿已保存到「草稿」' : '回复邮件已提交发送');
+    setCopilotOpen(false);
+    void refresh();
+    void loadDetail();
+  }, [detail, refresh, loadDetail]);
+
+  return <div className="workspace-page space-y-2.5">
+    {/* Ultra-Compact 46px Single-Row Mail Toolbar (replaces 3 stacked headers to maximize reading area) */}
+    <div className="panel flex min-h-[46px] flex-wrap items-center justify-between gap-2 px-3 py-1.5" aria-label="邮件中心工具栏">
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
+        <MailFolders active={folder} total={total} onNavigate={() => { setPage(1); setCopilotOpen(false); }} />
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {status ? (
+          <span
+            title={syncOk
+              ? `${status.source === 'personal' ? '个人' : '项目统一'}收件同步${status.mailboxAddress ? `：${status.mailboxAddress}` : ''}${status.lastSyncAt ? ` · 最近收信 ${formatDateTime(status.lastSyncAt)}` : ''}`
+              : status.enabled ? '收件邮箱还没验证通过' : '收件邮箱未开通'}
+            className="hidden items-center gap-1.5 rounded-full border border-border/80 bg-surface/70 px-2.5 py-1 text-[11px] text-muted-foreground xl:inline-flex"
           >
-            <Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden />
-            {copilotOpen ? '收起 AI 回复区' : 'AI 起草回复'}
-          </Button>
+            <span className={cn('h-1.5 w-1.5 rounded-full', syncOk ? 'bg-status-developed' : 'bg-amberx')} aria-hidden />
+            <span>{status.channel === 'mock' ? '模拟发件' : '邮箱直发'}</span>
+            {status.mailboxAddress ? <span className="max-w-[140px] truncate text-foreground/80">· {status.mailboxAddress}</span> : null}
+          </span>
         ) : null}
+        {status && syncOk && status.configured ? (
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void action(() => apiPost('/mail/sync'))}>
+            <RefreshCw className={cn('mr-1 h-3.5 w-3.5', (loading || busy) && 'animate-spin')} aria-hidden />同步
+          </Button>
+        ) : (
+          <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={loading} onClick={() => void refresh()}>
+            <RefreshCw className={cn('mr-1 h-3.5 w-3.5', loading && 'animate-spin')} aria-hidden />刷新
+          </Button>
+        )}
+        <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={() => setQuickPasteOpen(true)}>
+          <Sparkles className="mr-1 h-3.5 w-3.5" aria-hidden />多渠道快贴
+        </Button>
         {admin ? (
-          <Button variant="outline" size="sm" disabled={mailPlanBusy} onClick={() => void openMailPlan()}>
-            <UserPlus className="mr-1.5 h-3.5 w-3.5" aria-hidden />从邮件建客户
+          <Button variant="outline" size="sm" className="h-7 px-2.5 text-xs" disabled={mailPlanBusy} onClick={() => void openMailPlan()}>
+            <UserPlus className="mr-1 h-3.5 w-3.5" aria-hidden />建客户
           </Button>
         ) : null}
-        <Button variant="outline" size="sm" disabled={loading} onClick={() => void refresh()}>
-          <RefreshCw className={cn('mr-1.5 h-3.5 w-3.5', loading && 'animate-spin')} aria-hidden />刷新
+        <Button size="sm" className="h-7 px-2.5 text-xs" aria-pressed={compose} onClick={() => { setCompose(!compose); setSelectedCustomer(null); }}>
+          <Mail className="mr-1 h-3.5 w-3.5" aria-hidden />写邮件
         </Button>
-        <Button size="sm" aria-pressed={compose} onClick={() => { setCompose(!compose); setSelectedCustomer(null); }}>
-          <Mail className="mr-1.5 h-3.5 w-3.5" aria-hidden />写邮件
-        </Button>
-      </>} />
-
-    <div className="flex flex-wrap items-center justify-between gap-2" aria-label="邮件文件夹">
-      <MailFolders active={folder} total={total} onNavigate={() => setPage(1)} />
-      <p className="hidden text-xs text-muted-foreground sm:block">每 15 秒自动同步</p>
+      </div>
     </div>
 
-    {status && <div className="panel flex flex-wrap items-center gap-x-4 gap-y-1.5 px-4 py-2.5 text-xs text-muted-foreground">
-      <span className="inline-flex items-center gap-2 font-medium text-foreground">
-        <span className={cn('h-2 w-2 rounded-full', syncOk ? 'bg-status-developed' : 'bg-amberx')} aria-hidden />
-        {syncOk
-          ? `${status.source === 'personal' ? '个人' : '项目统一'}收件同步${status.mailboxAddress ? `：${status.mailboxAddress}` : ''}`
-          : status.enabled ? '收件邮箱还没验证通过' : '收件邮箱未开通：开通后客户的来信会自动进来'}
-      </span>
-      {syncOk && status.lastSyncAt && <span className="inline-flex items-center gap-1"><Clock className="h-3.5 w-3.5" aria-hidden />最近收信 {formatDateTime(status.lastSyncAt)}</span>}
-      <span className="inline-flex items-center gap-1"><Send className="h-3.5 w-3.5" aria-hidden />发件方式：{status.channel === 'mock' ? '模拟发送' : '邮箱直发'}</span>
-      {status.lastError && <span className="inline-flex items-center gap-1 text-destructive"><BellRing className="h-3.5 w-3.5" aria-hidden />{admin ? status.lastError : '收件同步出错了，请联系管理员看一下'}</span>}
-      {status.skipped > 0 && <span>超大邮件已跳过：{status.skipped}</span>}
-      <Button variant="outline" size="sm" className="ml-auto h-7 px-2.5 text-xs" disabled={busy || !syncOk || !status.configured} onClick={() => void action(() => apiPost('/mail/sync'))}>立即同步收件</Button>
-    </div>}
+    {status?.lastError ? (
+      <div role="alert" className="flex items-center gap-2 rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-xs text-destructive">
+        <BellRing className="h-3.5 w-3.5 shrink-0" aria-hidden />
+        <span className="truncate">{admin ? status.lastError : '收件同步出错了，请联系管理员看一下'}</span>
+      </div>
+    ) : null}
 
-    {error && <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-3 text-sm text-destructive">{error}</p>}
+    {error && <p role="alert" className="rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-2.5 text-sm text-destructive">{error}</p>}
     {compose && !selectedCustomer && customerPicker}
 
     <div data-mail-selected={Boolean(selectedId)} className={cn(
-      'mail-workspace panel grid min-h-[560px] overflow-hidden lg:h-[calc(100dvh-14.5rem)]',
-      focusMode
-        ? 'lg:grid-cols-1'
-        : 'lg:grid-cols-[17.5rem_minmax(0,1fr)] xl:grid-cols-[19rem_minmax(0,1fr)]',
+      'mail-workspace panel grid min-h-[600px] overflow-hidden lg:h-[calc(100dvh-7.5rem)]',
+      copilotOpen && detail
+        ? 'lg:grid-cols-[minmax(300px,36%)_minmax(0,1fr)]'
+        : 'lg:grid-cols-[16.5rem_minmax(0,1fr)] xl:grid-cols-[18rem_minmax(0,1fr)]',
     )}>
-      {!focusMode ? (
+      {!(copilotOpen && detail) ? (
       <section className="flex min-w-0 flex-col overflow-hidden border-b border-border lg:border-b-0 lg:border-r" aria-label={folderLabels[folder]} aria-busy={loading}>
         <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-2.5">
           <p className="flex items-center gap-2 text-[0.8125rem] font-semibold">{folderLabels[folder]}<span className="text-[11px] font-normal tabular-nums text-muted-foreground">{total}</span></p>
@@ -563,12 +552,153 @@ export function MailPage(): React.JSX.Element {
       </section>
       ) : null}
 
-      <div ref={splitContainerRef} className="flex min-h-0 min-w-0 flex-col overflow-hidden">
+      {/* VIEW ②: Left 36% Original Mail Reference (EN/ZH 1-click toggle) + Right 64% Full-Height Bilingual AI Reply Studio */}
+      {copilotOpen && detail ? (
+        <>
+          <section className="flex min-h-0 min-w-0 flex-col overflow-hidden border-b border-border bg-surface/35 lg:border-b-0 lg:border-r" aria-label="客户来信参考">
+            <header className="flex shrink-0 items-center justify-between gap-2 border-b border-border bg-card px-3 py-2">
+              <div className="flex min-w-0 items-center gap-2">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 shrink-0 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                  onClick={() => setCopilotOpen(false)}
+                >
+                  <ArrowLeft className="h-3.5 w-3.5" aria-hidden />返回列表
+                </Button>
+                <span className="truncate text-xs font-semibold text-foreground">来信参考</span>
+              </div>
+              <div className="inline-flex shrink-0 items-center rounded-lg border border-border bg-surface p-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRefViewLang('zh');
+                    if (!activeMailTranslation && !activeMailTranslating) {
+                      void requestTranslateMail(detail.mail, true);
+                    }
+                  }}
+                  className={cn(
+                    'inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors',
+                    refViewLang === 'zh' ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  <Languages className="h-3 w-3" aria-hidden />看中文
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRefViewLang('orig')}
+                  className={cn(
+                    'rounded-md px-2 py-0.5 font-medium transition-colors',
+                    refViewLang === 'orig' ? 'bg-foreground text-background' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  看原文
+                </button>
+              </div>
+            </header>
+
+            <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3.5 text-xs">
+              <div className="rounded-lg border border-border/80 bg-card px-3 py-2.5">
+                <p className="font-semibold leading-snug text-foreground">
+                  {refViewLang === 'zh' && activeMailTranslation?.subject
+                    ? activeMailTranslation.subject
+                    : (detail.mail.subject || '（无主题）')}
+                </p>
+                {refViewLang === 'zh' && activeMailTranslation?.subject && detail.mail.subject ? (
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">{detail.mail.subject}</p>
+                ) : null}
+                <p className="mt-1.5 text-[11px] text-muted-foreground">
+                  {detail.mail.fromName || detail.mail.from} · {formatDateTime(detail.mail.sentAt)}
+                </p>
+                {detail.customer ? (
+                  <Link
+                    to={`/customers/${detail.customer.id}`}
+                    className="mt-1 inline-block text-[11px] font-medium text-primary hover:underline"
+                  >
+                    客户：{detail.customer.name}{detail.customer.company ? ` · ${detail.customer.company}` : ''} ›
+                  </Link>
+                ) : null}
+              </div>
+
+              <div className="rounded-xl border border-border/80 bg-card p-3.5 text-[13px] leading-6 text-foreground/95">
+                {refViewLang === 'zh' ? (
+                  activeMailTranslating && !activeMailTranslation ? (
+                    <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
+                      <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                      正在生成免 Token 中文参考译文…
+                    </div>
+                  ) : activeMailTranslation?.body ? (
+                    <div className="space-y-3">
+                      {(activeMailTranslation.paragraphs && activeMailTranslation.paragraphs.length > 0
+                        ? activeMailTranslation.paragraphs.map((p) => p.zh)
+                        : activeMailTranslation.body.split(/\n{2,}/)
+                      ).map((para, idx) => (
+                        <p key={idx} className="whitespace-pre-wrap break-words">{para}</p>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="space-y-3">
+                      <p className="whitespace-pre-wrap break-words">
+                        {(detail.mail.text?.trim() || stripMailHtmlToParagraphs(detail.mail.html)) || '（无正文内容）'}
+                      </p>
+                    </div>
+                  )
+                ) : (
+                  <div className="space-y-3">
+                    <p className="whitespace-pre-wrap break-words">
+                      {(detail.mail.text?.trim() || stripMailHtmlToParagraphs(detail.mail.html)) || '（无正文内容）'}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {detail.mail.attachments.length > 0 ? (
+                <div className="space-y-2">
+                  {detail.mail.direction === 'inbound' ? (
+                    <MailAttachmentSpecAction mailId={detail.mail.id} attachments={detail.mail.attachments} />
+                  ) : null}
+                  {detail.mail.attachments.map((a) => (
+                    <div key={a.id} className="flex items-center justify-between gap-2 rounded-lg border border-border/80 bg-card px-2.5 py-2 text-[11.5px]">
+                      <span className="flex min-w-0 items-center gap-1.5 truncate">
+                        <Paperclip className="h-3.5 w-3.5 shrink-0 text-muted-foreground" aria-hidden />
+                        <span className="truncate">{a.name}</span>
+                      </span>
+                      {!a.blocked ? (
+                        <Button variant="outline" size="sm" className="h-6 shrink-0 px-2 text-[11px]" disabled={busy} onClick={() => void action(() => downloadFile(`/mail/${detail.mail.id}/attachments/${a.id}`, a.name))}>
+                          下载
+                        </Button>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+          </section>
+
+          <section className="flex min-h-0 min-w-0 flex-col overflow-hidden bg-card" aria-label="AI 回复工作区">
+            <MailCopilotPane
+              mode="mail"
+              customerId={detail.customer?.id}
+              contactName={detail.customer?.name || detail.mail.fromName}
+              recipientEmail={detail.mail.from}
+              subject={detail.mail.subject ? (/^(?:re|fw|fwd|回复|答复)\s*[:：]/i.test(detail.mail.subject) ? `Re: ${stripReplySubjectPrefix(detail.mail.subject)}` : detail.mail.subject).slice(0, 450) : ''}
+              inboundText={(detail.mail.text?.trim() || stripMailHtml(detail.mail.html)).slice(0, 30000)}
+              threadText={(detail.thread.slice(-12).map((m) => `${m.direction === 'inbound' ? 'Buyer' : 'Us'}: ${(m.text?.trim() || stripMailHtml(m.html)).slice(0, 2200)}`).join('\n\n') || '').slice(-25000)}
+              sourceMailId={detail.mail.direction === 'inbound' ? detail.mail.id : undefined}
+              onClose={() => setCopilotOpen(false)}
+              onDirectSend={canReplyCurrent ? handleDirectCopilotSend : undefined}
+              onApplyReply={detail.customer ? (draft) => {
+                setReplySeed({ subject: draft.subject, content: draftTextToHtml(draft.content) });
+                openReply();
+              } : undefined}
+            />
+          </section>
+        </>
+      ) : (
+      /* VIEW ①: Full-Height Borderless Bilingual Mail Reader */
       <section
-        style={copilotOpen && detail ? { height: `${splitTopPct}%` } : undefined}
         className={cn(
-          'flex min-h-0 min-w-0 flex-col overflow-y-auto p-4 sm:p-6',
-          copilotOpen && detail ? 'shrink-0' : 'flex-1',
+          'flex min-h-0 min-w-0 flex-col overflow-y-auto p-4 sm:px-6 sm:py-4',
           !detail && 'justify-center',
         )}
         aria-label="邮件会话详情"
@@ -592,43 +722,68 @@ export function MailPage(): React.JSX.Element {
           ) : detailError
             ? <ErrorState title="无法读取这封邮件" description={detailError} onRetry={() => void loadDetail()} retrying={detailLoading} />
             : <EmptyState icon={<MailSearch className="h-6 w-6" aria-hidden />} title={detailLoading ? '正在加载邮件详情…' : '选择一封邮件'} description="在左侧点开任意一封邮件，这里会显示完整正文、附件和往来会话。" />
-          : <div className="space-y-4">
-            <div className="space-y-2">
-              <h2 className="break-words text-[1.0625rem] font-semibold leading-snug tracking-[-0.01em]">{detail.mail.subject || '（无主题）'}</h2>
+          : <div className="space-y-3">
+            {/* Compact Single-Block Mail Header with Top-Right Direct Actions (No Stacked Strips) */}
+            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/60 pb-3">
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <h2 className="break-words text-base font-semibold leading-snug tracking-[-0.01em]">{detail.mail.subject || '（无主题）'}</h2>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className={cn('chip', detail.mail.direction === 'inbound' ? 'chip-mint' : 'chip-violet')}>
+                    {detail.mail.direction === 'inbound' ? <><ArrowDownLeft className="h-3 w-3" aria-hidden />收到</> : <><ArrowUpRight className="h-3 w-3" aria-hidden />发出</>}
+                  </span>
+                  <StatusChip status={detail.mail.status} needsReview={detail.mail.needsReview} />
+                  <span className="chip chip-muted"><Clock className="h-3 w-3" aria-hidden />{formatDateTime(detail.mail.sentAt)}</span>
+                  {detail.customer
+                    ? <Link className="chip chip-muted hover:text-primary" to={`/customers/${detail.customer.id}`}>客户：{detail.customer.name}{detail.customer.company ? ` · ${detail.customer.company}` : ''}</Link>
+                    : <span className="chip chip-amber">未关联客户</span>}
+                </div>
+              </div>
+
               <div className="flex flex-wrap items-center gap-1.5">
-                <span className={cn('chip', detail.mail.direction === 'inbound' ? 'chip-mint' : 'chip-violet')}>
-                  {detail.mail.direction === 'inbound' ? <><ArrowDownLeft className="h-3 w-3" aria-hidden />收到</> : <><ArrowUpRight className="h-3 w-3" aria-hidden />发出</>}
-                </span>
-                <StatusChip status={detail.mail.status} needsReview={detail.mail.needsReview} />
-                <span className="chip chip-muted"><Clock className="h-3 w-3" aria-hidden />{formatDateTime(detail.mail.sentAt)}</span>
-                {detail.customer
-                  ? <Link className="chip chip-muted hover:text-primary" to={`/customers/${detail.customer.id}`}>客户：{detail.customer.name}{detail.customer.company ? ` · ${detail.customer.company}` : ''}</Link>
-                  : <span className="chip chip-amber">未关联客户</span>}
+                {detail.mail.direction === 'inbound' && !readOnly ? (
+                  <Button
+                    size="sm"
+                    className="h-8 gap-1.5 px-3 text-xs"
+                    onClick={() => {
+                      setRefViewLang('zh');
+                      setCopilotOpen(true);
+                    }}
+                  >
+                    <Sparkles className="h-3.5 w-3.5" aria-hidden />AI 起草回复
+                  </Button>
+                ) : null}
+                {canReplyCurrent ? (
+                  <>
+                    <Button variant="outline" size="sm" className="h-8 gap-1.5 px-2.5 text-xs" onClick={() => openReply()}>
+                      <Send className="h-3.5 w-3.5" aria-hidden />写回复
+                    </Button>
+                    {replyCopies.length > 0 && <Button variant="outline" size="sm" className="h-8 px-2.5 text-xs" onClick={() => openReply(true)}>{t('mail.replyAll')}</Button>}
+                  </>
+                ) : detail.mail.direction === 'inbound' && detail.mail.mailboxUserId && !ownsMailbox ? (
+                  <Badge variant="warning">请由邮箱所属业务员回复</Badge>
+                ) : null}
+                {detail.mail.direction === 'inbound' && (
+                  <Button variant="ghost" size="sm" className="h-8 px-2 text-xs" disabled={busy} onClick={() => void action(() => apiPost(`/mail/${detail.mail.id}/read`, { read: !detail.mail.read }), detail.mail.read ? '已标记为未读' : '已标记为已读')}>
+                    {detail.mail.read ? '标未读' : '标已读'}
+                  </Button>
+                )}
+                {!readOnly && detail.mail.direction === 'inbound' && <InboundSpecifications key={detail.mail.id} kind="mail" id={detail.mail.id} />}
+                {unlinkedInbound && ownsMailbox && !readOnly && (
+                  <Button size="sm" className="h-8 text-xs" disabled={busy} onClick={() => setClaim({ id: detail.mail.id, sender: detail.mail.from })}>
+                    <UserPlus className="mr-1 h-3.5 w-3.5" aria-hidden />{t('mail.claimCustomer')}
+                  </Button>
+                )}
+                <Button variant="ghost" size="sm" className="h-8 px-2 text-xs text-muted-foreground" onClick={() => setAgentOpen(true)}>
+                  <MailSearch className="mr-1 h-3.5 w-3.5" aria-hidden />会话助理
+                </Button>
+                {detail.mail.status && ['scheduled', 'queued', 'retrying'].includes(detail.mail.status) && <Button variant="outline" size="sm" className="h-8 text-xs" disabled={busy} onClick={() => setCancelConfirmOpen(true)}>取消发送</Button>}
+                {detail.customer && ((detail.mail.status === 'failed' && !detail.mail.needsReview) || detail.mail.status === 'cancelled') && <Button size="sm" className="h-8 text-xs" disabled={busy} onClick={() => void action(async () => { setResend(await apiGet<DevelopmentLetter>(`/letters/${detail.mail.id}`)); })}>{detail.mail.status === 'cancelled' ? '重新编辑发送' : '编辑并重新发送'}</Button>}
+                {admin && detail.mail.needsReview && <><Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => setResolve('sent')}>确认已发出</Button><Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => setResolve('not_sent')}>确认未发出</Button></>}
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2 border-y border-border/50 py-3">
-              {detail.mail.direction === 'inbound' && <Button variant="outline" size="sm" disabled={busy} onClick={() => void action(() => apiPost(`/mail/${detail.mail.id}/read`, { read: !detail.mail.read }), detail.mail.read ? '已标记为未读' : '已标记为已读')}>{detail.mail.read ? '标记未读' : '标记已读'}</Button>}
-              {!readOnly && detail.mail.direction === 'inbound' && <InboundSpecifications key={detail.mail.id} kind="mail" id={detail.mail.id} />}
-              {detail.customer && !readOnly && detail.mail.direction === 'inbound' && (!detail.mail.mailboxUserId || detail.mail.mailboxUserId === currentUserId)
-                ? <>
-                  <Button size="sm" onClick={() => openReply()}><Mail className="mr-1.5 h-3.5 w-3.5" aria-hidden />回复客户</Button>
-                  {replyCopies.length > 0 && <Button variant="outline" size="sm" onClick={() => openReply(true)}>{t('mail.replyAll')}</Button>}
-                </>
-                : detail.mail.direction === 'inbound' && detail.mail.mailboxUserId && !ownsMailbox ? <Badge variant="warning">请由邮箱所属业务员回复</Badge> : null}
-              {unlinkedInbound && ownsMailbox && !readOnly && (
-                <Button size="sm" disabled={busy} onClick={() => setClaim({ id: detail.mail.id, sender: detail.mail.from })}>
-                  <UserPlus className="mr-1.5 h-3.5 w-3.5" aria-hidden />{t('mail.claimCustomer')}
-                </Button>
-              )}
-              <Button variant="outline" size="sm" onClick={() => setAgentOpen(true)}><MailSearch className="mr-1.5 h-3.5 w-3.5" aria-hidden />邮件会话助理</Button>
-              {detail.mail.status && ['scheduled', 'queued', 'retrying'].includes(detail.mail.status) && <Button variant="outline" size="sm" disabled={busy} onClick={() => setCancelConfirmOpen(true)}>取消发送</Button>}
-              {detail.customer && ((detail.mail.status === 'failed' && !detail.mail.needsReview) || detail.mail.status === 'cancelled') && <Button size="sm" disabled={busy} onClick={() => void action(async () => { setResend(await apiGet<DevelopmentLetter>(`/letters/${detail.mail.id}`)); })}>{detail.mail.status === 'cancelled' ? '重新编辑发送' : '编辑并重新发送'}</Button>}
-              {admin && detail.mail.needsReview && <><Button variant="outline" size="sm" onClick={() => setResolve('sent')}>确认已发出</Button><Button variant="outline" size="sm" onClick={() => setResolve('not_sent')}>确认未发出</Button></>}
-            </div>
-
             {detail.mail.needsReview ? (
-              <div role="status" className="rounded-md border border-amber-300/80 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-900 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-200">
+              <div role="status" className="rounded-md border border-amber-300/80 bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-200">
                 <p className="font-semibold">请确认这封邮件是否已发出 · 确认前不会重发</p>
                 <p className="mt-0.5 text-muted-foreground">
                   {admin
@@ -641,7 +796,7 @@ export function MailPage(): React.JSX.Element {
             {canLink && customerPicker}
 
             {detail.thread.map(mail => (
-              <article key={mail.id} className="space-y-3 border-b border-border py-4 first:pt-0 last:border-0">
+              <article key={mail.id} className="space-y-3 border-b border-border py-3.5 first:pt-0 last:border-0">
                 <header className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2.5">
                     <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-muted text-[10px] font-semibold text-muted-foreground" aria-hidden>
@@ -706,68 +861,9 @@ export function MailPage(): React.JSX.Element {
                 </details>
               </article>
             ))}
-
-            {detail.customer && detail.mail.direction === 'inbound' && (!detail.mail.mailboxUserId || detail.mail.mailboxUserId === currentUserId) ? (
-              <div className="well flex flex-wrap items-center justify-between gap-3 p-3.5">
-                <div className="min-w-0">
-                  <p className="text-xs font-semibold text-foreground">快速回复 {detail.customer.name}</p>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">可打开宽屏 AI 回复工作台（左英右中对照 + 划词局部修改 + 发前预览），或直接撰写回复</p>
-                </div>
-                <div className="flex items-center gap-2">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setCopilotOpen(true);
-                      setFocusMode(true);
-                    }}
-                  >
-                    <Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden />AI 起草回复
-                  </Button>
-                  <Button size="sm" onClick={() => openReply()}>
-                    <Send className="mr-1.5 h-3.5 w-3.5" aria-hidden />撰写回复邮件
-                  </Button>
-                </div>
-              </div>
-            ) : null}
           </div>}
       </section>
-
-      {/* 页面内上下分屏：不弹窗、零遮挡，边看上方客户双语原文边改下方回复 */}
-      {copilotOpen && detail ? (
-        <>
-          <div
-            role="separator"
-            aria-orientation="horizontal"
-            aria-label="拖拽调整原文与 AI 回复区域高度"
-            onMouseDown={startSplitDrag}
-            className="group flex h-2.5 shrink-0 cursor-row-resize items-center justify-center border-y border-border bg-surface/90 transition-colors hover:bg-primary/15"
-          >
-            <div className="h-1 w-12 rounded-full bg-border transition-colors group-hover:bg-primary/60" />
-          </div>
-          <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card" aria-label="AI 回复工作区">
-            <MailCopilotPane
-              mode="mail"
-              customerId={detail.customer?.id}
-              contactName={detail.customer?.name || detail.mail.fromName}
-              recipientEmail={detail.mail.from}
-              subject={detail.mail.subject ? (/^(?:re|fw|fwd|回复|答复)\s*[:：]/i.test(detail.mail.subject) ? `Re: ${stripReplySubjectPrefix(detail.mail.subject)}` : detail.mail.subject).slice(0, 450) : ''}
-              inboundText={(detail.mail.text?.trim() || stripMailHtml(detail.mail.html)).slice(0, 30000)}
-              threadText={(detail.thread.slice(-12).map((m) => `${m.direction === 'inbound' ? 'Buyer' : 'Us'}: ${(m.text?.trim() || stripMailHtml(m.html)).slice(0, 2200)}`).join('\n\n') || '').slice(-25000)}
-              sourceMailId={detail.mail.direction === 'inbound' ? detail.mail.id : undefined}
-              onClose={() => {
-                setCopilotOpen(false);
-                setFocusMode(false);
-              }}
-              onApplyReply={detail.customer ? (draft) => {
-                setReplySeed({ subject: draft.subject, content: draftTextToHtml(draft.content) });
-                openReply();
-              } : undefined}
-            />
-          </section>
-        </>
-      ) : null}
-      </div>
+      )}
     </div>
     <SendLetterDialog
       open={reply}

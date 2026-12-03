@@ -22,9 +22,11 @@ import {
   Mail,
   NotebookPen,
   Package,
+  Pencil,
   Phone,
   PlayCircle,
   ReceiptText,
+  Save,
   Search,
   ShieldCheck,
   Sparkles,
@@ -33,6 +35,7 @@ import {
   UserCheck,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -477,6 +480,29 @@ export function DailyBattleCard({
   const [savingContact, setSavingContact] = React.useState(false);
   const [lookingUpContact, setLookingUpContact] = React.useState(false);
   const [disqualifying, setDisqualifying] = React.useState(false);
+  const [editingProfile, setEditingProfile] = React.useState(false);
+  const [savingProfile, setSavingProfile] = React.useState(false);
+  const [profileForm, setProfileForm] = React.useState({
+    name: '',
+    title: '',
+    company: '',
+    email: '',
+    phone: '',
+    whatsapp: '',
+    linkedin: '',
+    instagram: '',
+    website: '',
+    country: '',
+    industry: '',
+    grade: '',
+    address: '',
+    interestedProducts: '',
+    expectedQuantity: '',
+    moq: '',
+    targetPrice: '',
+    notes: '',
+    requirementNotes: '',
+  });
 
   React.useEffect(() => {
     setRightTab('toolkit');
@@ -486,11 +512,80 @@ export function DailyBattleCard({
     setScriptLang('en');
     setContactMode(info.customer.email && !info.customer.isGenericEmail ? 'secondary' : 'primary');
     setShowAltContacts(false);
+    setEditingProfile(false);
     setEnrichName('');
     setEnrichTitle('');
     setEnrichEmail('');
     setEnrichSocial('');
   }, [info.task.id, info.customer.mission, info.customer.email, info.customer.isGenericEmail]);
+
+  const openProfileEditor = () => {
+    setProfileForm({
+      name: info.customer.name ?? '',
+      title: info.customer.title ?? '',
+      company: info.customer.company ?? '',
+      email: info.customer.email ?? '',
+      phone: info.customer.phone ?? '',
+      whatsapp: info.customer.whatsapp ?? '',
+      linkedin: info.customer.linkedin ?? '',
+      instagram: info.customer.instagram ?? '',
+      website: info.customer.website ?? '',
+      country: info.customer.country ?? '',
+      industry: info.customer.industry ?? '',
+      grade: info.customer.grade ?? '',
+      address: info.customer.address ?? '',
+      interestedProducts: info.customer.interestedProducts ?? '',
+      expectedQuantity: info.customer.expectedQuantity ?? '',
+      moq: info.customer.moq ?? '',
+      targetPrice: info.customer.targetPrice ?? '',
+      notes: info.customer.notes ?? '',
+      requirementNotes: info.customer.requirementNotes ?? '',
+    });
+    setEditingProfile(true);
+  };
+
+  const handleSaveProfile = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!profileForm.name.trim()) {
+      toast.error('联系人姓名不能为空');
+      return;
+    }
+    setSavingProfile(true);
+    try {
+      await apiPut(
+        `/customers/${info.customer.id}`,
+        {
+          name: profileForm.name.trim(),
+          title: profileForm.title.trim(),
+          company: profileForm.company.trim(),
+          email: profileForm.email.trim() || undefined,
+          phone: profileForm.phone.trim(),
+          whatsapp: profileForm.whatsapp.trim(),
+          linkedin: profileForm.linkedin.trim(),
+          instagram: profileForm.instagram.trim(),
+          website: profileForm.website.trim(),
+          country: profileForm.country.trim(),
+          industry: profileForm.industry.trim(),
+          grade: profileForm.grade.trim(),
+          address: profileForm.address.trim(),
+          interestedProducts: profileForm.interestedProducts.trim(),
+          expectedQuantity: profileForm.expectedQuantity.trim(),
+          moq: profileForm.moq.trim(),
+          targetPrice: profileForm.targetPrice.trim(),
+          notes: profileForm.notes.trim(),
+          requirementNotes: profileForm.requirementNotes.trim(),
+        },
+        { headers: projectId ? { 'x-project-id': projectId } : undefined },
+      );
+      toast.success('客户档案已保存');
+      setEditingProfile(false);
+      await onCustomerUpdated?.();
+    } catch (err) {
+      toast.error(toErrorMessage(err));
+    } finally {
+      setSavingProfile(false);
+    }
+  };
 
   const customer = info.customer;
   const mission: SalesWorkCoopMission = customer.mission ?? 'bespoke';
@@ -562,7 +657,7 @@ export function DailyBattleCard({
       text: `${FOLLOW_UP_METHOD_LABEL[f.method as keyof typeof FOLLOW_UP_METHOD_LABEL] ?? f.method} · ${FOLLOW_UP_RESULT_LABEL[f.result as keyof typeof FOLLOW_UP_RESULT_LABEL] ?? f.result} — ${f.content}`,
       mock: false,
     }));
-    return [...letters, ...followUps].sort((a, b) => b.at - a.at).slice(0, 5);
+    return [...letters, ...followUps].sort((a, b) => b.at - a.at).slice(0, 8);
   }, [customer.recentLetters, customer.recentFollowUps, t]);
 
   const insertAiIntoNotes = () => {
@@ -953,7 +1048,7 @@ export function DailyBattleCard({
 
       {/* Main 2-Card Floating Action Workbench */}
       <div className="grid min-w-0 gap-4 p-3.5 sm:p-5 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)]">
-        {/* LEFT LUXURY WHITE CARD: Contact Channels, Commercial Specs & Dual Timeline */}
+        {/* LEFT LUXURY WHITE CARD: Complete Customer Dossier, Contact Channels, Commercial Specs & Dual Timeline */}
         <div className="daily-luxury-card flex min-w-0 flex-col gap-4 p-4 sm:p-5">
           {info.task.reviewRequired ? (
             <p role="status" className="rounded-lg border border-rose-500/25 bg-rose-500/5 px-3 py-2 text-xs leading-5 text-rose-800 dark:text-rose-200">
@@ -961,10 +1056,169 @@ export function DailyBattleCard({
             </p>
           ) : null}
 
-          {/* Multi-Channel Reachability Chips */}
+          {/* Complete Customer Profile Header + Inline Quick Edit */}
           <div>
-            <p className="mb-2 text-xs font-semibold text-foreground">{t('battleCard.reachTitle')}</p>
-            <div className="flex flex-wrap gap-1.5">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-foreground">客户完整档案 · {t('battleCard.reachTitle')}</p>
+              {!editingProfile ? (
+                <button
+                  type="button"
+                  onClick={openProfileEditor}
+                  className="inline-flex items-center gap-1 rounded-md border border-border bg-surface/70 px-2 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:border-foreground/40 hover:bg-card hover:text-foreground"
+                >
+                  <Pencil className="h-3 w-3" aria-hidden />
+                  就地编辑档案
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setEditingProfile(false)}
+                  className="inline-flex items-center gap-1 rounded-md border border-border px-2 py-0.5 text-[11px] text-muted-foreground hover:text-foreground"
+                >
+                  <X className="h-3 w-3" aria-hidden />
+                  取消
+                </button>
+              )}
+            </div>
+
+            {editingProfile ? (
+              <form onSubmit={(e) => void handleSaveProfile(e)} className="space-y-2.5 rounded-xl border border-border bg-surface/40 p-3 text-xs">
+                <div className="grid grid-cols-2 gap-2">
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">联系人姓名 *</label>
+                    <Input className="h-8 text-xs" value={profileForm.name} onChange={(e) => setProfileForm((p) => ({ ...p, name: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">职位</label>
+                    <Input className="h-8 text-xs" value={profileForm.title} onChange={(e) => setProfileForm((p) => ({ ...p, title: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">公司名称</label>
+                    <Input className="h-8 text-xs" value={profileForm.company} onChange={(e) => setProfileForm((p) => ({ ...p, company: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">邮箱</label>
+                    <Input className="h-8 text-xs" type="email" value={profileForm.email} onChange={(e) => setProfileForm((p) => ({ ...p, email: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">电话</label>
+                    <Input className="h-8 text-xs" value={profileForm.phone} onChange={(e) => setProfileForm((p) => ({ ...p, phone: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">WhatsApp</label>
+                    <Input className="h-8 text-xs" value={profileForm.whatsapp} onChange={(e) => setProfileForm((p) => ({ ...p, whatsapp: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">官网</label>
+                    <Input className="h-8 text-xs" value={profileForm.website} onChange={(e) => setProfileForm((p) => ({ ...p, website: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">LinkedIn</label>
+                    <Input className="h-8 text-xs" value={profileForm.linkedin} onChange={(e) => setProfileForm((p) => ({ ...p, linkedin: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">Instagram</label>
+                    <Input className="h-8 text-xs" value={profileForm.instagram} onChange={(e) => setProfileForm((p) => ({ ...p, instagram: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">国家 / 地区</label>
+                    <Input className="h-8 text-xs" value={profileForm.country} onChange={(e) => setProfileForm((p) => ({ ...p, country: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">所属行业</label>
+                    <Input className="h-8 text-xs" value={profileForm.industry} onChange={(e) => setProfileForm((p) => ({ ...p, industry: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">客户等级 (A/B/C)</label>
+                    <Input className="h-8 text-xs" value={profileForm.grade} onChange={(e) => setProfileForm((p) => ({ ...p, grade: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">意向品类 / 产品</label>
+                    <Input className="h-8 text-xs" value={profileForm.interestedProducts} onChange={(e) => setProfileForm((p) => ({ ...p, interestedProducts: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">预计采购量</label>
+                    <Input className="h-8 text-xs" value={profileForm.expectedQuantity} onChange={(e) => setProfileForm((p) => ({ ...p, expectedQuantity: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">关注起订量 (MOQ)</label>
+                    <Input className="h-8 text-xs" value={profileForm.moq} onChange={(e) => setProfileForm((p) => ({ ...p, moq: e.target.value }))} />
+                  </div>
+                  <div>
+                    <label className="mb-0.5 block text-[10.5px] text-muted-foreground">目标价</label>
+                    <Input className="h-8 text-xs" value={profileForm.targetPrice} onChange={(e) => setProfileForm((p) => ({ ...p, targetPrice: e.target.value }))} />
+                  </div>
+                </div>
+                <div>
+                  <label className="mb-0.5 block text-[10.5px] text-muted-foreground">公司地址</label>
+                  <Input className="h-8 text-xs" value={profileForm.address} onChange={(e) => setProfileForm((p) => ({ ...p, address: e.target.value }))} />
+                </div>
+                <div>
+                  <label className="mb-0.5 block text-[10.5px] text-muted-foreground">背景备注</label>
+                  <Textarea className="min-h-16 text-xs" value={profileForm.notes} onChange={(e) => setProfileForm((p) => ({ ...p, notes: e.target.value }))} />
+                </div>
+                <div>
+                  <label className="mb-0.5 block text-[10.5px] text-muted-foreground">采购需求补充</label>
+                  <Textarea className="min-h-14 text-xs" value={profileForm.requirementNotes} onChange={(e) => setProfileForm((p) => ({ ...p, requirementNotes: e.target.value }))} />
+                </div>
+                <div className="flex justify-end gap-2 pt-1">
+                  <Button type="button" variant="outline" size="sm" className="h-7 px-2.5 text-xs" onClick={() => setEditingProfile(false)}>
+                    取消
+                  </Button>
+                  <Button type="submit" size="sm" className="h-7 px-3 text-xs" loading={savingProfile}>
+                    <Save className="h-3 w-3" aria-hidden />
+                    保存档案
+                  </Button>
+                </div>
+              </form>
+            ) : (
+              <>
+                {/* Structured Basic Info Grid — no need to click "View Customer" and navigate back */}
+                <dl className="mb-2.5 grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-xl border border-border/75 bg-surface/35 px-3 py-2.5 text-[11.5px]">
+                  <div className="min-w-0">
+                    <dt className="text-[10px] text-muted-foreground">联系人 / 职位</dt>
+                    <dd className="truncate font-medium text-foreground">
+                      {customer.name || '未填写'}{customer.title ? ` · ${customer.title}` : ''}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[10px] text-muted-foreground">公司 / 行业</dt>
+                    <dd className="truncate font-medium text-foreground">
+                      {[customer.company, customer.industry].filter(Boolean).join(' · ') || '未填写'}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[10px] text-muted-foreground">等级 / 优先级</dt>
+                    <dd className="truncate font-medium text-foreground">
+                      {customer.grade ? `${customer.grade} 级` : '未分级'}
+                      {customer.priority ? ` · ${customer.priority === 'high' ? '高优先' : customer.priority === 'low' ? '低优先' : '中优先'}` : ''}
+                    </dd>
+                  </div>
+                  <div className="min-w-0">
+                    <dt className="text-[10px] text-muted-foreground">来源 / 最近联系</dt>
+                    <dd className="truncate font-medium text-foreground">
+                      {customer.leadSource || '常规导入'}
+                      {customer.lastContactAt ? ` · ${formatShortDateTime(customer.lastContactAt)}` : ''}
+                    </dd>
+                  </div>
+                  {customer.address ? (
+                    <div className="col-span-2 min-w-0">
+                      <dt className="text-[10px] text-muted-foreground">公司地址</dt>
+                      <dd className="break-words font-medium text-foreground">{customer.address}</dd>
+                    </div>
+                  ) : null}
+                  {customer.focusTags && customer.focusTags.length > 0 ? (
+                    <div className="col-span-2 flex flex-wrap gap-1 pt-0.5">
+                      {customer.focusTags.map((tag) => (
+                        <span key={tag} className="rounded-full border border-border/80 bg-card px-2 py-0.5 text-[10.5px] font-medium text-foreground/85">
+                          #{tag}
+                        </span>
+                      ))}
+                    </div>
+                  ) : null}
+                </dl>
+
+                <div className="flex flex-wrap gap-1.5">
               {customer.email ? (
                 <button
                   type="button"
@@ -1036,6 +1290,30 @@ export function DailyBattleCard({
                 </a>
               ) : null}
 
+              {customer.instagram ? (
+                <a
+                  href={safeExternalUrl(customer.instagram.startsWith('@') ? `https://instagram.com/${customer.instagram.slice(1)}` : customer.instagram) ?? '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface/60 px-2.5 py-1.5 text-xs text-foreground hover:border-foreground/40 hover:bg-card"
+                >
+                  <span>Instagram</span>
+                  <ExternalLink className="h-3 w-3 text-muted-foreground" aria-hidden />
+                </a>
+              ) : null}
+
+              {customer.facebook ? (
+                <a
+                  href={safeExternalUrl(customer.facebook) ?? '#'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface/60 px-2.5 py-1.5 text-xs text-foreground hover:border-foreground/40 hover:bg-card"
+                >
+                  <span>Facebook</span>
+                  <ExternalLink className="h-3 w-3 text-muted-foreground" aria-hidden />
+                </a>
+              ) : null}
+
               {customer.alternateContacts && customer.alternateContacts.length > 0 ? (
                 <button
                   type="button"
@@ -1067,6 +1345,15 @@ export function DailyBattleCard({
                 ))}
               </ul>
             ) : null}
+
+            {customer.notes?.trim() ? (
+              <div className="mt-2.5 rounded-lg border border-border/75 bg-surface/40 px-3 py-2 text-xs">
+                <p className="text-[10.5px] font-semibold text-muted-foreground">客户背景备注</p>
+                <p className="mt-0.5 whitespace-pre-wrap break-words leading-5 text-foreground/90">{customer.notes}</p>
+              </div>
+            ) : null}
+              </>
+            )}
           </div>
 
           {/* Procurement & Commercial Specs 2x2 Box with Delicate Line Icons */}
@@ -1122,6 +1409,21 @@ export function DailyBattleCard({
                 </div>
               </div>
             </div>
+            {customer.quotations && customer.quotations.length > 0 ? (
+              <ul className="mt-2 space-y-1">
+                {customer.quotations.slice(0, 3).map((q) => (
+                  <li key={q.id} className="flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-surface/35 px-2.5 py-1.5 text-[11.5px]">
+                    <span className="truncate font-medium text-foreground">
+                      <ReceiptText className="mr-1 inline h-3 w-3 text-amber-600" aria-hidden />
+                      {q.quotationNo}
+                    </span>
+                    <span className="shrink-0 tabular-nums text-muted-foreground">
+                      {q.currency} {Number(q.totalAmount ?? 0).toLocaleString()} · {q.status}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
 
           {/* Dual Activity Timeline */}
@@ -1825,6 +2127,9 @@ export function DailyBattleCard({
               placeholder={t('daily.notesHint')}
               onChange={(event) => onEdit({ note: event.target.value })}
             />
+            <p className="text-[11px] text-muted-foreground">
+              说明：「保存记录」用于暂存今日草稿；点击「完成，下一位」或快捷延后时，将<strong className="font-medium text-foreground">自动归档至该客户的「跟进记录」与「客户动态」</strong>，随时可查。
+            </p>
 
             <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_168px]">
               <div>
