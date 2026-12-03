@@ -1505,16 +1505,16 @@ export function OutreachAutomationPage(): React.JSX.Element {
 
                   return (
                     <>
-                      {/* Desktop & Wide Laptop Adaptive Table (md+) */}
-                      <div className="hidden overflow-x-auto md:block">
+                      {/* Desktop & Wide Laptop Adaptive Table (md+) — Single Outer Page Scroll, Zero Nested Scroll Trap */}
+                      <div className="hidden md:block [&_.workspace-table]:!max-h-none [&_.workspace-table]:!overflow-x-auto [&_.workspace-table]:!overflow-y-visible [&_.workspace-table]:!overscroll-auto">
                         <Table aria-label="自动开发队列" className="w-full table-fixed">
                           <TableHeader>
                             <TableRow className="bg-[#faf7f2]/80 hover:bg-[#faf7f2]/80 dark:bg-surface/35">
-                              <TableHead className="w-[22%] pl-4 text-xs font-semibold">客户</TableHead>
-                              <TableHead className="w-[13%] text-xs font-semibold">发送进度</TableHead>
+                              <TableHead className="w-[21%] pl-4 text-xs font-semibold">客户</TableHead>
+                              <TableHead className="w-[12%] text-xs font-semibold">发送进度</TableHead>
                               <TableHead className="w-[24%] text-xs font-semibold">当前状态</TableHead>
                               <TableHead className="w-[20%] text-xs font-semibold">下一动作</TableHead>
-                              <TableHead className="w-[21%] pr-4 text-right text-xs font-semibold">操作</TableHead>
+                              <TableHead className="w-[23%] pr-4 text-right text-xs font-semibold">操作</TableHead>
                             </TableRow>
                           </TableHeader>
                           <TableBody>
