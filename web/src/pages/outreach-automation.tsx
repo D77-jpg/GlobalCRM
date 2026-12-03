@@ -8,11 +8,14 @@ import {
   Clock3,
   Loader2,
   RefreshCw,
+  Search,
   Send,
   Settings2,
   ShieldCheck,
   Users,
+  X,
 } from 'lucide-react';
+import { DataPagination } from '@/components/common/data-pagination';
 import { LiveNeuralStage } from '@/components/outreach/live-neural-stage';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { SendLetterDialog, type FlaggedExcerptItem } from '@/components/letters/send-letter-dialog';
@@ -487,6 +490,13 @@ export function OutreachAutomationPage(): React.JSX.Element {
   const [pullingProspects, setPullingProspects] = React.useState(false);
   const [togglingAutoPull, setTogglingAutoPull] = React.useState(false);
   const [settingsOpen, setSettingsOpen] = React.useState(false);
+  const [queueSearch, setQueueSearch] = React.useState('');
+  const [queuePage, setQueuePage] = React.useState(1);
+  const [queuePageSize, setQueuePageSize] = React.useState(10);
+
+  React.useEffect(() => {
+    setQueuePage(1);
+  }, [queueFilter, queueSearch, activeProjectId, ownerId]);
 
   const loadTelemetry = React.useCallback(async () => {
     try {
@@ -1209,23 +1219,52 @@ export function OutreachAutomationPage(): React.JSX.Element {
             </div>
           ) : null}
 
-          {/* Full-Width Outreach Execution Queue (No Left Settings Sidebar Clutter!) */}
-          <Card ref={queueCardRef} className="flex min-w-0 flex-col">
-              <CardHeader className="flex-col items-start justify-between gap-3 pb-2 sm:flex-row sm:items-center">
-                <div>
-                  <CardTitle className="flex items-center gap-2 text-sm">
+          {/* Full-Width Adaptive Outreach Execution Queue with Search & Pagination */}
+          <Card ref={queueCardRef} className="flex min-w-0 flex-col overflow-hidden border-[#e6ddd0] shadow-xs dark:border-border">
+              <CardHeader className="flex-col items-stretch justify-between gap-3 border-b border-border/70 bg-[#fcfaf6]/85 px-4 py-3 dark:bg-surface/40 lg:flex-row lg:items-center">
+                <div className="min-w-0">
+                  <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
                     <Clock3 className="h-4 w-4 text-muted-foreground" aria-hidden />
                     自动开发队列
+                    <span className="rounded-full border border-border/80 bg-background px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
+                      共 {overview.queue.length} 位
+                    </span>
                   </CardTitle>
-                  <CardDescription className="text-xs leading-5">每 5 秒刷新；只显示当前账号负责的客户。</CardDescription>
+                  <CardDescription className="mt-0.5 text-xs leading-5">
+                    每 5 秒自动同步；只显示当前账号负责的客户。
+                  </CardDescription>
                 </div>
+
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="inline-flex rounded-md border p-0.5 text-xs">
+                  {/* Quick Queue Search */}
+                  <div className="relative min-w-[180px] flex-1 sm:w-52 sm:flex-none">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden />
+                    <Input
+                      value={queueSearch}
+                      onChange={(e) => setQueueSearch(e.target.value)}
+                      placeholder="搜索客户、公司或邮箱…"
+                      aria-label="搜索队列客户"
+                      className="h-8 bg-background pl-8 pr-7 text-xs"
+                    />
+                    {queueSearch ? (
+                      <button
+                        type="button"
+                        onClick={() => setQueueSearch('')}
+                        aria-label="清空搜索"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {/* Filter Tabs */}
+                  <div className="inline-flex rounded-lg border border-border/80 bg-background p-0.5 text-xs">
                     <Button
                       type="button"
                       size="sm"
                       variant={queueFilter === 'all' ? 'secondary' : 'ghost'}
-                      className="h-7 px-2 text-xs"
+                      className="h-7 px-2.5 text-xs"
                       onClick={() => setQueueFilter('all')}
                     >
                       全部（{overview.queue.length}）
@@ -1234,7 +1273,7 @@ export function OutreachAutomationPage(): React.JSX.Element {
                       type="button"
                       size="sm"
                       variant={queueFilter === 'action_needed' ? 'secondary' : 'ghost'}
-                      className="h-7 px-2 text-xs"
+                      className="h-7 px-2.5 text-xs"
                       onClick={() => setQueueFilter('action_needed')}
                     >
                       需要你处理（{overview.queue.filter(isActionNeededRow).length}）
@@ -1244,254 +1283,319 @@ export function OutreachAutomationPage(): React.JSX.Element {
                         type="button"
                         size="sm"
                         variant={queueFilter === 'paused' ? 'secondary' : 'ghost'}
-                        className="h-7 px-2 text-xs"
+                        className="h-7 px-2.5 text-xs"
                         onClick={() => setQueueFilter('paused')}
                       >
                         已暂停（{pausedRowCount}）
                       </Button>
                     ) : null}
                   </div>
-                  <Button type="button" variant="outline" size="sm" disabled={busy || !overview.config.enabled || overview.stats.eligible === 0} onClick={() => void enrollMore()}>
-                    <Users className="h-4 w-4" aria-hidden />
+
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    className="h-8 bg-background text-xs"
+                    disabled={busy || !overview.config.enabled || overview.stats.eligible === 0}
+                    onClick={() => void enrollMore()}
+                  >
+                    <Users className="h-3.5 w-3.5" aria-hidden />
                     加入符合条件客户
                   </Button>
                 </div>
               </CardHeader>
+
               <CardContent className="p-0">
                 {queueFilter === 'paused' && !readOnly && pausedRowCount > 0 ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-3 text-xs text-muted-foreground">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-surface/40 px-4 py-2.5 text-xs text-muted-foreground">
                     <p>{checkableRows.length > 0
-                      ? `${checkableRows.length} 位客户可由系统重新检查；人工暂停或原因不明的记录不会批量恢复。`
+                      ? `${checkableRows.length} 位客户可由系统检查并放行；人工暂停或原因不明的记录不会批量恢复。`
                       : '当前没有可批量继续的客户。可在列表查看每位客户的暂停原因。'}</p>
                     {checkableRows.length > 0 ? (
-                      <Button type="button" size="sm" variant="outline" disabled={busy || !overview.config.enabled || !activeProjectId || (isAdmin && !ownerId)} onClick={() => openCheckAndResume(checkableRows.map((row) => row.id))}>
+                      <Button type="button" size="sm" variant="outline" className="h-7 text-xs" disabled={busy || !overview.config.enabled || !activeProjectId || (isAdmin && !ownerId)} onClick={() => openCheckAndResume(checkableRows.map((row) => row.id))}>
                         {overview.config.enabled ? `检查并继续跟进（${Math.min(100, checkableRows.length)}）` : '请先开启自动开发'}
                       </Button>
                     ) : null}
                   </div>
                 ) : null}
                 {(overview.stats.continuationPendingCount ?? 0) > 0 ? (
-                  <p role="status" className="border-t px-4 py-3 text-xs text-muted-foreground">
+                  <p role="status" className="border-b px-4 py-2.5 text-xs text-muted-foreground">
                     还有 {overview.stats.continuationPendingCount} 位客户等待系统检查。后台会分批继续，无需重复点击。
                   </p>
                 ) : null}
                 {checkResult ? (
-                  <div role="status" className="space-y-1 border-t px-4 py-3 text-xs text-muted-foreground">
+                  <div role="status" className="space-y-1 border-b bg-surface/40 px-4 py-2.5 text-xs text-muted-foreground">
                     <p className="font-medium text-foreground">提交时：{checkResult.resumed} 位已安排发送，{checkResult.requeued} 位开始准备新稿，{checkResult.deferred ?? 0} 位等后台继续，{checkResult.skipped} 位未继续。</p>
                     {Object.entries(checkResult.reasons ?? {}).length > 0 ? (
                       <ul className="list-disc space-y-1 pl-4">{Object.entries(checkResult.reasons).map(([reason, count]) => <li key={reason}>{reason}：{count} 位</li>)}</ul>
                     ) : null}
                   </div>
                 ) : null}
+
                 {(() => {
-                  const visibleQueue = queueFilter === 'action_needed'
+                  const baseQueue = queueFilter === 'action_needed'
                     ? overview.queue.filter(isActionNeededRow)
                     : queueFilter === 'paused'
                       ? overview.queue.filter((r) => r.status === 'paused' && r.draftStage !== 'delivery_cancelled')
                       : overview.queue;
+
+                  const kw = queueSearch.trim().toLowerCase();
+                  const visibleQueue = kw
+                    ? baseQueue.filter((r) =>
+                        `${r.customerName} ${r.company || ''} ${r.email || ''} ${r.lastError || ''}`.toLowerCase().includes(kw),
+                      )
+                    : baseQueue;
+
                   if (visibleQueue.length === 0) {
                     return (
-                      <div className="px-4 py-10 text-center">
+                      <div className="px-4 py-12 text-center">
                         <Bot className="mx-auto h-7 w-7 text-muted-foreground/60" aria-hidden />
                         <p className="mt-2 text-sm font-medium">
-                          {queueFilter === 'action_needed'
-                            ? '当前没有需要你处理的邮件'
-                            : queueFilter === 'paused'
-                              ? '当前没有暂停跟进的客户'
-                              : '还没有自动开发客户'}
+                          {kw
+                            ? `未找到匹配「${queueSearch.trim()}」的客户`
+                            : queueFilter === 'action_needed'
+                              ? '当前没有需要你处理的邮件'
+                              : queueFilter === 'paused'
+                                ? '当前没有暂停跟进的客户'
+                                : '还没有自动开发客户'}
                         </p>
                         <p className="mx-auto mt-1 max-w-md text-xs leading-5 text-muted-foreground">
-                          {queueFilter === 'action_needed'
-                            ? '全部可发送邮件都在按计划等待发送，无需人工介入。'
-                            : queueFilter === 'paused'
-                              ? '没有处于暂停状态的客户。'
-                              : canStart ? '点击右上角「开始自动开发」，系统会从符合条件的客户开始准备并发送下一封。' : '先配置并验证个人发件邮箱，再开始自动开发。'}
+                          {kw
+                            ? '试试更换关键词，或清空搜索查看全部队列。'
+                            : queueFilter === 'action_needed'
+                              ? '全部可发送邮件都在按计划等待发送，无需人工介入。'
+                              : queueFilter === 'paused'
+                                ? '没有处于暂停状态的客户。'
+                                : canStart ? '点击上方「启动活系统」或「立即补位」，系统会自动从线索池领客并按买方工作日发送。' : '先配置并验证个人发件邮箱，再开启自动开发。'}
                         </p>
                       </div>
                     );
                   }
+
+                  const totalQueue = visibleQueue.length;
+                  const totalPages = Math.max(1, Math.ceil(totalQueue / queuePageSize));
+                  const safePage = Math.min(queuePage, totalPages);
+                  const pagedQueue = visibleQueue.slice((safePage - 1) * queuePageSize, safePage * queuePageSize);
+
+                  const renderStatusDetail = (row: OutreachAutomationQueueRow, status: ReturnType<typeof phaseBadge>) => {
+                    const isUncertain = row.draftStage === 'delivery_uncertain';
+                    const isCancelled = row.draftStage === 'delivery_cancelled';
+                    const sendGate = row.sendGateDetail;
+                    if (isUncertain) {
+                      return <p className="mt-1 text-[11px] leading-4 text-destructive">发送期间中断，无法确认客户是否收到；确认前不会重发。</p>;
+                    }
+                    if (row.draftStage === 'task_failed' && row.taskError) {
+                      return <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-destructive">{row.taskError}</p>;
+                    }
+                    if (row.draftStage === 'delivery_failed') {
+                      return <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-destructive">第 {row.nextStep} 封未发出：{row.deliveryError || row.lastError || '发送被拒或邮箱异常'}</p>;
+                    }
+                    if (isCancelled) {
+                      return <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-muted-foreground">{row.cancelledReason || '已取消，确认未发送'}</p>;
+                    }
+                    if (row.draftStage === 'waiting_delivery') {
+                      return <p className="mt-1 text-[11px] leading-4 text-sky-700 dark:text-sky-300">已提交发送队列，正在等待发出</p>;
+                    }
+                    if (row.draftStage === 'waiting_model' && row.taskStepLabel) {
+                      return <p className="mt-1 text-[11px] leading-4 text-amber-700 dark:text-amber-300">当前进度：{row.taskStepLabel}</p>;
+                    }
+                    if (sendGate) {
+                      return <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-destructive">{sendGate.detail}</p>;
+                    }
+                    if (row.draftStage === 'draft_audit_failed' && (row.draftAuditDetail || row.draftAuditReason)) {
+                      return <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-destructive">{row.draftAuditDetail?.summary || row.draftAuditReason}</p>;
+                    }
+                    if (row.status === 'paused') {
+                      return <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-muted-foreground">{pauseSummary(row)}</p>;
+                    }
+                    if (status.detail) {
+                      return <p className={`mt-1 line-clamp-2 text-[11px] leading-4 ${status.variant === 'warning' ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground'}`}>{status.detail}</p>;
+                    }
+                    if (row.nextSendLocalLabel && ['waiting', 'ready', 'due'].includes(row.phase)) {
+                      return <p className="mt-1 text-[11px] leading-4 text-muted-foreground">{row.nextSendLocalLabel}</p>;
+                    }
+                    if (row.lastError) {
+                      return <p className={`mt-1 line-clamp-2 text-[11px] leading-4 ${row.phase === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>{row.lastError}</p>;
+                    }
+                    return null;
+                  };
+
+                  const renderRowActions = (row: OutreachAutomationQueueRow) => {
+                    const verificationBlocked = row.status === 'blocked' && Boolean(row.lastError && /核验|依据审核|依据已变化|模拟校验|缺少依据|partial|unverif/i.test(row.lastError));
+                    const complianceBlocked = Boolean(row.isRuleStopped) || (row.status === 'blocked' && !verificationBlocked);
+                    const isUncertain = row.draftStage === 'delivery_uncertain';
+                    const isCancelled = row.draftStage === 'delivery_cancelled';
+                    const isNeedsEdit = row.draftStage === 'draft_audit_failed' || row.draftStage === 'send_gate_blocked';
+                    const canCheckPausedRow = checkableRowIds.has(row.id);
+                    const controllable = !readOnly && !complianceBlocked && !isUncertain && !isCancelled
+                      && (row.status === 'active' || (row.status === 'paused' && row.pauseOrigin !== 'system') || row.status === 'failed' || verificationBlocked);
+                    const sendGate = row.sendGateDetail;
+                    const canRegenerate = row.status !== 'completed'
+                      && !complianceBlocked
+                      && !isUncertain
+                      && row.draftStage !== 'waiting_model'
+                      && (isCancelled || row.draftStage === 'task_failed' || row.draftStage === 'delivery_failed' || sendGate?.code === 'missing_supplier_evidence' || row.draftStage === 'draft_audit_failed');
+                    const canQuickApprove = !readOnly && !complianceBlocked && !isUncertain && Boolean(row.draftId) && (isNeedsEdit || verificationBlocked);
+
+                    return (
+                      <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                        {isUncertain ? (
+                          <Button type="button" variant="outline" size="sm" className="h-7 px-2.5 text-xs" asChild>
+                            <Link to={row.failedLetterId ? `/mail?folder=sent&direction=outbound&id=${encodeURIComponent(row.failedLetterId)}` : '/mail?folder=sent'}>
+                              {isAdmin && row.failedLetterId ? '核对并确认' : '查看待确认'}
+                            </Link>
+                          </Button>
+                        ) : null}
+                        {isNeedsEdit && row.draftId ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            className="h-7 px-2.5 text-xs"
+                            disabled={busy || editDraftLoadingId === row.id}
+                            onClick={() => void openDraftForEdit(row)}
+                          >
+                            {editDraftLoadingId === row.id ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : null}
+                            查看修改
+                          </Button>
+                        ) : null}
+                        {canQuickApprove ? (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="h-7 border-emerald-300/80 bg-emerald-50/70 px-2.5 text-xs text-emerald-800 hover:bg-emerald-100 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-200"
+                            disabled={busy}
+                            onClick={() => void fixSendGate(row.id, 'approve_resume')}
+                          >
+                            直接放行
+                          </Button>
+                        ) : null}
+                        {sendGate?.canStripOffer ? (
+                          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void fixSendGate(row.id, 'strip_offer')}>
+                            去提议
+                          </Button>
+                        ) : null}
+                        {sendGate?.canSplitParagraphs ? (
+                          <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void fixSendGate(row.id, 'split_paragraphs')}>
+                            拆段
+                          </Button>
+                        ) : null}
+                        {canRegenerate ? (
+                          <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void regenerateRow(row)}>
+                            {isCancelled ? '重排' : '重生成'}
+                          </Button>
+                        ) : null}
+                        {canCheckPausedRow && !readOnly ? (
+                          <Button type="button" variant="outline" size="sm" className="h-7 px-2 text-xs" disabled={busy || !overview.config.enabled || !activeProjectId || (isAdmin && !ownerId)} onClick={() => openCheckAndResume([row.id])}>
+                            检查继续
+                          </Button>
+                        ) : null}
+                        {controllable ? (
+                          <Button type="button" variant={row.status === 'paused' ? 'outline' : 'ghost'} size="sm" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void controlRow(row)}>
+                            {row.status === 'active' ? '暂停' : '继续'}
+                          </Button>
+                        ) : null}
+                        <Button type="button" variant="ghost" size="sm" className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground" disabled={busy} onClick={() => void loadDiagnostics(row.id)}>
+                          详情
+                        </Button>
+                      </div>
+                    );
+                  };
+
                   return (
-                  <div className="workspace-table">
-                    <Table aria-label="自动开发队列">
-                      <TableHeader>
-                        <TableRow>
-                          <TableHead>客户</TableHead>
-                          <TableHead>进度</TableHead>
-                          <TableHead>状态</TableHead>
-                          <TableHead>下一动作</TableHead>
-                          <TableHead className="text-right">操作</TableHead>
-                        </TableRow>
-                      </TableHeader>
-                      <TableBody>
-                        {visibleQueue.map((row) => {
-                          const status = phaseBadge(row, overview.windowOpen);
-                          const verificationBlocked = row.status === 'blocked' && Boolean(row.lastError && /核验|依据审核|依据已变化|模拟校验|缺少依据|partial|unverif/i.test(row.lastError));
-                          const complianceBlocked = Boolean(row.isRuleStopped) || (row.status === 'blocked' && !verificationBlocked);
-                          const isUncertain = row.draftStage === 'delivery_uncertain';
-                          const isCancelled = row.draftStage === 'delivery_cancelled';
-                          const isNeedsEdit = row.draftStage === 'draft_audit_failed' || row.draftStage === 'send_gate_blocked';
-                          const canCheckPausedRow = checkableRowIds.has(row.id);
-                          const controllable = !readOnly && !complianceBlocked && !isUncertain && !isCancelled
-                            && (row.status === 'active' || (row.status === 'paused' && row.pauseOrigin !== 'system') || row.status === 'failed' || verificationBlocked);
-                          const sendGate = row.sendGateDetail;
-                          const canRegenerate = row.status !== 'completed'
-                            && !complianceBlocked
-                            && !isUncertain
-                            && row.draftStage !== 'waiting_model'
-                            && (isCancelled || row.draftStage === 'task_failed' || row.draftStage === 'delivery_failed' || sendGate?.code === 'missing_supplier_evidence' || row.draftStage === 'draft_audit_failed');
-                          return (
-                            <TableRow key={row.id}>
-                              <TableCell>
-                                <Link to={`/customers/${row.customerId}`} className="block max-w-[15rem] truncate text-sm font-medium hover:text-primary hover:underline">
-                                  {row.customerName}
-                                </Link>
-                                <p className="mt-0.5 truncate text-xs text-muted-foreground">{row.company || row.email || '—'}</p>
-                              </TableCell>
-                              <TableCell className="min-w-[9.5rem] whitespace-nowrap">
-                                <StepProgress row={row} />
-                              </TableCell>
-                              <TableCell>
-                                <div className="flex flex-wrap items-center gap-1">
-                                  <Badge variant={status.variant}>{status.label}</Badge>
-                                </div>
-                                {isUncertain ? (
-                                  <p className="mt-1 max-w-[18rem] text-[11px] leading-4 text-destructive">
-                                    发送期间中断，无法确认客户是否已收到；确认前不会重发。
-                                  </p>
-                                ) : row.draftStage === 'task_failed' && row.taskError ? (
-                                  <p className="mt-1 max-w-[18rem] text-[11px] leading-4 text-destructive">
-                                    {row.taskError}
-                                  </p>
-                                ) : row.draftStage === 'delivery_failed' ? (
-                                  <p className="mt-1 max-w-[18rem] text-[11px] leading-4 text-destructive">
-                                    第 {row.nextStep} 封邮件未发出：{row.deliveryError || row.lastError || '发送被拒或邮箱异常'}
-                                  </p>
-                                ) : isCancelled ? (
-                                  <p className="mt-1 max-w-[18rem] text-[11px] leading-4 text-muted-foreground">
-                                    {row.cancelledReason || '已取消，确认未发送'}
-                                  </p>
-                                ) : row.draftStage === 'waiting_delivery' ? (
-                                  <p className="mt-1 max-w-[16rem] text-[11px] leading-4 text-sky-700 dark:text-sky-300">
-                                    已提交发送队列，正在等待发出
-                                  </p>
-                                ) : row.draftStage === 'waiting_model' && row.taskStepLabel ? (
-                                  <p className="mt-1 max-w-[15rem] text-[11px] leading-4 text-amber-700 dark:text-amber-300">
-                                    当前进度：{row.taskStepLabel}
-                                  </p>
-                                ) : sendGate ? (
-                                  <p className="mt-1 max-w-[20rem] text-[11px] leading-4 text-destructive">
-                                    {sendGate.detail}
-                                  </p>
-                                ) : row.draftStage === 'draft_audit_failed' && (row.draftAuditDetail || row.draftAuditReason) ? (
-                                  <div className="mt-1 max-w-[20rem] space-y-1 text-[11px] leading-4">
-                                    <p className="text-destructive">
-                                      {row.draftAuditDetail?.summary || row.draftAuditReason}
-                                    </p>
-                                  </div>
-                                ) : row.status === 'paused' ? (
-                                  <p className="mt-1 max-w-[18rem] text-[11px] leading-4 text-muted-foreground">
-                                    {pauseSummary(row)}
-                                  </p>
-                                ) : status.detail ? (
-                                  <p className={`mt-1 max-w-[14rem] text-[11px] leading-4 ${status.variant === 'warning' ? 'text-amber-700 dark:text-amber-300' : 'text-muted-foreground'}`}>
-                                    {status.detail}
-                                  </p>
-                                ) : row.nextSendLocalLabel && ['waiting', 'ready', 'due'].includes(row.phase) ? (
-                                  <p className="mt-1 max-w-[18rem] text-[11px] leading-4 text-muted-foreground">
-                                    {row.nextSendLocalLabel}
-                                  </p>
-                                ) : row.lastError ? (
-                                  <p className={`mt-1 max-w-[14rem] text-[11px] leading-4 ${row.phase === 'failed' ? 'text-destructive' : 'text-muted-foreground'}`}>
-                                    {row.lastError}
-                                  </p>
-                                ) : null}
-                              </TableCell>
-                              <TableCell className="min-w-[14rem] text-xs text-muted-foreground">
-                                <p>{nextActionLabel(row, overview.windowOpen, formatWindow(overview.config))}</p>
-                              </TableCell>
-                              <TableCell className="text-right">
-                                <div className="inline-flex flex-wrap items-center justify-end gap-1">
-                                  {isUncertain ? (
-                                    <Button type="button" variant="outline" size="sm" className="h-8 px-2.5 text-xs" asChild>
-                                      <Link to={row.failedLetterId ? `/mail?folder=sent&direction=outbound&id=${encodeURIComponent(row.failedLetterId)}` : '/mail?folder=sent'}>
-                                         {isAdmin && row.failedLetterId ? '核对并确认' : '查看待确认邮件'}
-                                       </Link>
-                                    </Button>
-                                  ) : null}
-                                  {isNeedsEdit && row.draftId ? (
-                                    <Button
-                                      type="button"
-                                      variant="outline"
-                                      size="sm"
-                                      className="h-8 px-2.5 text-xs"
-                                      disabled={busy || editDraftLoadingId === row.id}
-                                      onClick={() => void openDraftForEdit(row)}
-                                    >
-                                      {editDraftLoadingId === row.id ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : null}
-                                      查看并修改
-                                    </Button>
-                                  ) : null}
-                                  {sendGate?.canStripOffer ? (
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="sm"
-                                      className="h-8 px-2 text-xs"
-                                      disabled={busy}
-                                      onClick={() => void fixSendGate(row.id, 'strip_offer')}
-                                    >
-                                      删除提议后再检查
-                                    </Button>
-                                  ) : null}
-                                  {sendGate?.canSplitParagraphs ? (
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="sm"
-                                      className="h-8 px-2 text-xs"
-                                      disabled={busy}
-                                      onClick={() => void fixSendGate(row.id, 'split_paragraphs')}
-                                    >
-                                      拆段后再检查
-                                    </Button>
-                                  ) : null}
-                                  {sendGate?.code === 'missing_supplier_evidence' && isAdmin ? (
-                                    <Button
-                                      type="button"
-                                      variant="ghost"
-                                      size="sm"
-                                      className="h-8 px-2 text-xs"
-                                      onClick={() => document.getElementById('approved-proof-blocks')?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-                                    >
-                                      去补充卖点库
-                                    </Button>
-                                  ) : null}
-                                  {canRegenerate ? (
-                                    <Button type="button" variant="outline" size="sm" className="h-8 px-2 text-xs" disabled={busy} onClick={() => void regenerateRow(row)}>
-                                      {isCancelled ? '重新安排' : '重新生成'}
-                                    </Button>
-                                  ) : null}
-                                  {canCheckPausedRow && !readOnly ? (
-                                    <Button type="button" variant="outline" size="sm" className="h-8 px-2 text-xs" disabled={busy || !overview.config.enabled || !activeProjectId || (isAdmin && !ownerId)} onClick={() => openCheckAndResume([row.id])}>
-                                      检查并继续
-                                    </Button>
-                                  ) : null}
-                                  {controllable ? (
-                                    <Button type="button" variant={row.status === 'paused' ? 'outline' : 'ghost'} size="sm" className="h-8 px-2 text-xs" disabled={busy} onClick={() => void controlRow(row)}>
-                                      {row.status === 'active' ? '暂停跟进' : '继续跟进'}
-                                    </Button>
-                                  ) : null}
-                                  <Button type="button" variant="ghost" size="sm" className="h-8 px-2 text-xs" disabled={busy} onClick={() => void loadDiagnostics(row.id)}>
-                                    查看详情
-                                  </Button>
-                                </div>
-                              </TableCell>
+                    <>
+                      {/* Desktop & Wide Laptop Adaptive Table (md+) */}
+                      <div className="hidden overflow-x-auto md:block">
+                        <Table aria-label="自动开发队列" className="w-full table-fixed">
+                          <TableHeader>
+                            <TableRow className="bg-[#faf7f2]/80 hover:bg-[#faf7f2]/80 dark:bg-surface/35">
+                              <TableHead className="w-[22%] pl-4 text-xs font-semibold">客户</TableHead>
+                              <TableHead className="w-[13%] text-xs font-semibold">发送进度</TableHead>
+                              <TableHead className="w-[24%] text-xs font-semibold">当前状态</TableHead>
+                              <TableHead className="w-[20%] text-xs font-semibold">下一动作</TableHead>
+                              <TableHead className="w-[21%] pr-4 text-right text-xs font-semibold">操作</TableHead>
                             </TableRow>
+                          </TableHeader>
+                          <TableBody>
+                            {pagedQueue.map((row) => {
+                              const status = phaseBadge(row, overview.windowOpen);
+                              return (
+                                <TableRow key={row.id} className="transition-colors hover:bg-[#faf7f2]/55 dark:hover:bg-surface/30">
+                                  <TableCell className="pl-4 align-top">
+                                    <Link to={`/customers/${row.customerId}`} className="block truncate text-sm font-semibold text-foreground hover:text-primary hover:underline">
+                                      {row.customerName}
+                                    </Link>
+                                    <p className="mt-0.5 truncate text-xs text-muted-foreground" title={row.company || row.email || ''}>
+                                      {row.company || row.email || '—'}
+                                    </p>
+                                  </TableCell>
+                                  <TableCell className="whitespace-nowrap align-top">
+                                    <StepProgress row={row} />
+                                  </TableCell>
+                                  <TableCell className="align-top">
+                                    <Badge variant={status.variant}>{status.label}</Badge>
+                                    {renderStatusDetail(row, status)}
+                                  </TableCell>
+                                  <TableCell className="align-top text-xs leading-5 text-muted-foreground">
+                                    <p className="line-clamp-2">{nextActionLabel(row, overview.windowOpen, formatWindow(overview.config))}</p>
+                                  </TableCell>
+                                  <TableCell className="pr-4 text-right align-top">
+                                    {renderRowActions(row)}
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })}
+                          </TableBody>
+                        </Table>
+                      </div>
+
+                      {/* Narrow / Split-Screen Adaptive Cards (< md) */}
+                      <ul className="divide-y divide-border/80 md:hidden">
+                        {pagedQueue.map((row) => {
+                          const status = phaseBadge(row, overview.windowOpen);
+                          return (
+                            <li key={row.id} className="space-y-2.5 p-3.5">
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="min-w-0">
+                                  <Link to={`/customers/${row.customerId}`} className="block truncate text-sm font-semibold hover:text-primary hover:underline">
+                                    {row.customerName}
+                                  </Link>
+                                  <p className="truncate text-xs text-muted-foreground">{row.company || row.email || '—'}</p>
+                                </div>
+                                <Badge variant={status.variant} className="shrink-0">{status.label}</Badge>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <StepProgress row={row} />
+                                <span className="text-[11px] text-muted-foreground">
+                                  {nextActionLabel(row, overview.windowOpen, formatWindow(overview.config))}
+                                </span>
+                              </div>
+                              {renderStatusDetail(row, status)}
+                              <div className="flex justify-end border-t border-border/60 pt-2">
+                                {renderRowActions(row)}
+                              </div>
+                            </li>
                           );
                         })}
-                      </TableBody>
-                    </Table>
-                  </div>
+                      </ul>
+
+                      {/* Full Pagination Bar */}
+                      <DataPagination
+                        page={safePage}
+                        limit={queuePageSize}
+                        total={totalQueue}
+                        totalPages={totalPages}
+                        onPageChange={(nextPage) => {
+                          setQueuePage(nextPage);
+                          queueCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        }}
+                        onLimitChange={(nextLimit) => {
+                          setQueuePageSize(nextLimit);
+                          setQueuePage(1);
+                        }}
+                      />
+                    </>
                   );
                 })()}
               </CardContent>
