@@ -25,10 +25,11 @@ export function KnowledgePage() {
   const canManage = useAuthStore(selectCanManageProjects);
   const project = useProjectStore((s) => s.activeProject);
   const [params, setParams] = useSearchParams();
-  const [stats, setStats] = React.useState<{ docs: number; policies: number; products: number }>({
+  const [stats, setStats] = React.useState<{ docs: number; policies: number; products: number; supplierPrices: number }>({
     docs: 0,
     policies: 0,
     products: 0,
+    supplierPrices: 0,
   });
 
   React.useEffect(() => {
@@ -37,7 +38,8 @@ export function KnowledgePage() {
       apiGet<{ items?: unknown[]; total?: number } | unknown[]>('/agent/knowledge'),
       apiGet<ProjectPolicyDto[]>('/workbench/policies'),
       apiGet<Paginated<Product>>('/products', { params: { limit: 1 } }),
-    ]).then(([kRes, polRes, prodRes]) => {
+      apiGet<{ total?: number }>('/knowledge/supplier-pricing'),
+    ]).then(([kRes, polRes, prodRes, spRes]) => {
       if (!active) return;
       const docs =
         kRes.status === 'fulfilled'
@@ -51,7 +53,8 @@ export function KnowledgePage() {
           : 0;
       const policies = polRes.status === 'fulfilled' && Array.isArray(polRes.value) ? polRes.value.length : 0;
       const products = prodRes.status === 'fulfilled' ? prodRes.value.total ?? 0 : 0;
-      setStats({ docs, policies, products });
+      const supplierPrices = spRes.status === 'fulfilled' ? spRes.value.total ?? 0 : 0;
+      setStats({ docs, policies, products, supplierPrices });
     });
     return () => {
       active = false;
@@ -151,11 +154,20 @@ export function KnowledgePage() {
           </button>
           <button
             type="button"
+            onClick={() => tab('pricing')}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-surface/65 px-2.5 py-1 text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
+          >
+            <Layers className="h-3.5 w-3.5 text-foreground" aria-hidden />
+            <span>供应商底价</span>
+            <strong className="font-mono font-semibold tabular-nums text-foreground">{stats.supplierPrices}</strong>
+          </button>
+          <button
+            type="button"
             onClick={() => tab('qa')}
             className="inline-flex items-center gap-1.5 rounded-lg border border-border/80 bg-surface/65 px-2.5 py-1 text-muted-foreground transition-colors hover:border-foreground/25 hover:text-foreground"
           >
             <Layers className="h-3.5 w-3.5 text-foreground" aria-hidden />
-            <span>关联 SKU</span>
+            <span>标准 SKU</span>
             <strong className="font-mono font-semibold tabular-nums text-foreground">{stats.products}</strong>
           </button>
           <span className="hidden items-center gap-1 rounded-lg border border-border/70 bg-surface/40 px-2.5 py-1 text-[11px] text-muted-foreground 2xl:inline-flex">
@@ -167,7 +179,10 @@ export function KnowledgePage() {
 
       <div className={full ? 'min-w-0' : 'panel min-w-0 overflow-hidden xl:flex xl:h-[calc(100dvh-12.5rem)] xl:min-h-[600px] xl:flex-col'}>
         {active === 'pricing' ? (
-          <SupplierPricingPanel key={`price:${key}`} />
+          <SupplierPricingPanel
+            key={`price:${key}`}
+            contextHint="此处与左侧「产品价格 → 供应商底价与加价报价」同源同步（一处录入、两边实时更新），并已自动接入「AI 检索问答」供内部查价核对；底价严格仅限内部可见，绝不透给外部客户。"
+          />
         ) : active === 'qa' ? (
           <KnowledgeQaPanel key={`qa:${key}`} admin={admin} />
         ) : active === 'policies' ? (

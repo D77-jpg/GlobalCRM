@@ -7,8 +7,9 @@ import {
   type SupplierCurrency,
   type SupplierPriceEntryDocument,
 } from '../models/SupplierPriceEntry';
+import { Product, type ProductPriceTier, type ProductSpec } from '../models/Product';
 import type { AuthUser } from '../types/express';
-import { isReadOnly, requireProjectId } from '../utils/access';
+import { isAdmin, isReadOnly, requireProjectId } from '../utils/access';
 import { ApiError } from '../utils/ApiError';
 import { resolveAgentProvider } from './agent/ai-settings.service';
 import { parserConfig, runParser } from './knowledge/parser-process';
@@ -463,4 +464,121 @@ export async function deleteSupplierPrice(id: string, actor: AuthUser): Promise<
   const projectId = requireProjectId(actor);
   const res = await SupplierPriceEntry.deleteOne({ _id: id, projectId });
   if (!res.deletedCount) throw ApiError.notFound('供应商底价记录不存在');
+}
+
+/**
+ * Promotes an accumulated internal supplier cost record into the standard SKU
+ * product catalog using the salesperson's chosen markup/margin rule.
+ * Supplier identity is never written into customer-facing SKU fields.
+ */
+export async function promoteSupplierPriceToSku(
+  id: string,
+  options: {
+    sku?: string;
+    mode: MarkupMode;
+    percent: number;
+    targetCurrency: SupplierCurrency;
+    exchangeRate: number;
+    rounding?: RoundingRule;
+  },
+  actor: AuthUser,
+): Promise<{ productId: string; sku: string; name: string; tierCount: number }> {
+  if (!isAdmin(actor)) {
+    throw ApiError.forbidden('仅管理员或项目管理员可将底价沉淀为标准产品 SKU');
+  }
+  if (!Types.ObjectId.isValid(id)) throw ApiError.badRequest('记录 ID 格式不正确');
+  const projectId = requireProjectId(actor);
+  const entry = await SupplierPriceEntry.findOne({ _id: id, projectId });
+  if (!entry) throw ApiError.notFound('供应商底价记录不存在');
+  if (!entry.tiers || entry.tiers.length === 0) {
+    throw ApiError.badRequest('该底价记录缺少阶梯单价，无法转为标准 SKU');
+  }
+
+  const sortedTiers = [...entry.tiers].sort((a, b) => a.moq - b.moq);
+  // Deduplicate identical MOQs keeping the lowest cost
+  const uniqueTiers: ISupplierPriceTier[] = [];
+  for (const t of sortedTiers) {
+    const prev = uniqueTiers[uniqueTiers.length - 1];
+    if (prev && prev.moq === t.moq) {
+      if (t.unitPrice < prev.unitPrice) uniqueTiers[uniqueTiers.length - 1] = t;
+    } else {
+      uniqueTiers.push(t);
+    }
+  }
+
+  const priceTiers: ProductPriceTier[] = uniqueTiers.map((tier, idx) => {
+    const nextTier = uniqueTiers[idx + 1];
+    const calc = computeCustomerUnitPrice({
+      costUnitPrice: tier.unitPrice,
+      sourceCurrency: entry.currency,
+      targetCurrency: options.targetCurrency,
+      exchangeRate: options.exchangeRate,
+      mode: options.mode,
+      percent: options.percent,
+      rounding: options.rounding ?? 'cent',
+    });
+    return {
+      minQuantity: Math.max(1, Math.round(tier.moq)),
+      ...(nextTier && nextTier.moq > tier.moq ? { maxQuantity: Math.round(nextTier.moq) - 1 } : {}),
+      unitPrice: Math.max(0.01, calc.customerUnitPrice),
+      currency: options.targetCurrency,
+      moq: `${tier.moq} ${tier.unit || 'pcs'}`,
+      leadTime: entry.leadTimeDays || undefined,
+    };
+  });
+
+  const specs: ProductSpec[] = [];
+  if (entry.size?.trim()) {
+    specs.push({ code: 'SIZE', name: '尺寸规格', value: entry.size.trim() });
+  }
+  if (entry.materialAndCraft?.trim()) {
+    specs.push({ code: 'MATERIAL', name: '材质与工艺', value: entry.materialAndCraft.trim() });
+  }
+
+  const baseSku = (options.sku?.trim() || entry.skuOrModel?.trim() || `SP-${String(entry._id).slice(-6)}`)
+    .toUpperCase()
+    .replace(/[^A-Z0-9_-]+/g, '-')
+    .slice(0, 60);
+
+  let finalSku = baseSku || `SP-${String(entry._id).slice(-6).toUpperCase()}`;
+  const conflict = await Product.findOne({ projectId, sku: finalSku }).select('_id').lean();
+  if (conflict) {
+    finalSku = `${finalSku.slice(0, 52)}-${Date.now().toString(36).slice(-4).toUpperCase()}`;
+  }
+
+  const firstCalc = computeCustomerUnitPrice({
+    costUnitPrice: uniqueTiers[0].unitPrice,
+    sourceCurrency: entry.currency,
+    targetCurrency: options.targetCurrency,
+    exchangeRate: options.exchangeRate,
+    mode: options.mode,
+    percent: options.percent,
+    rounding: options.rounding ?? 'cent',
+  });
+
+  const created = await Product.create({
+    projectId,
+    sku: finalSku,
+    name: entry.productName,
+    category: entry.category || undefined,
+    description: [entry.size, entry.materialAndCraft].filter(Boolean).join(' · ') || undefined,
+    status: 'active',
+    specs,
+    priceTiers,
+    moq: `${uniqueTiers[0].moq} ${uniqueTiers[0].unit || 'pcs'}`,
+    leadTime: entry.leadTimeDays || undefined,
+    unitCost: uniqueTiers[0].unitPrice,
+    unitCostCurrency: entry.currency,
+    targetMarginPct: Math.min(95, Math.max(0, Math.round(firstCalc.actualMarginPct))),
+    notes: entry.notes || undefined,
+    source: 'supplier_pricing_promotion',
+    createdBy: new Types.ObjectId(actor.id),
+  });
+
+  return {
+    productId: String(created._id),
+    sku: created.sku,
+    name: created.name,
+    tierCount: created.priceTiers.length,
+  };
 }

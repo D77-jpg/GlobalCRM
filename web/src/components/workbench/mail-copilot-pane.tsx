@@ -42,6 +42,7 @@ export interface MailCopilotPaneProps {
   threadText?: string;
   sourceMailId?: string;
   onApplyReply?: (draft: { subject: string; content: string; zh?: string }) => void;
+  onClose?: () => void;
 }
 
 const TONE_OPTIONS = [
@@ -100,6 +101,7 @@ function CopilotEditor({
   threadText = '',
   sourceMailId,
   onApplyReply,
+  onClose,
 }: MailCopilotPaneProps): React.JSX.Element {
   const workspace = useWorkspacePage();
   const focused = !workspace || (workspace.focused && workspace.visible);
@@ -515,10 +517,17 @@ function CopilotEditor({
             ))}
           </div>
         </div>
-        <Button size="sm" className="h-8 gap-1.5 text-xs" loading={loading} onClick={() => void generateDrafts()}>
-          <Sparkles className="h-3.5 w-3.5" aria-hidden />
-          {result ? '重新起草' : 'AI 生成回复草稿'}
-        </Button>
+        <div className="flex items-center gap-1.5">
+          <Button size="sm" className="h-8 gap-1.5 text-xs" loading={loading} onClick={() => void generateDrafts()}>
+            <Sparkles className="h-3.5 w-3.5" aria-hidden />
+            {result ? '重新起草' : 'AI 生成回复草稿'}
+          </Button>
+          {onClose ? (
+            <Button size="sm" variant="ghost" className="h-8 gap-1 px-2 text-xs text-muted-foreground" onClick={onClose}>
+              <X className="h-3.5 w-3.5" aria-hidden />收起
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       {/* Main Scrollable Body */}
@@ -754,7 +763,7 @@ function CopilotEditor({
                       setEditedBody(e.target.value);
                       scheduleBilingualRefresh(editedSubject, e.target.value);
                     }}
-                    className="min-h-[360px] flex-1 resize-y rounded-none border-0 bg-transparent px-3.5 py-3 text-[13.5px] leading-7 shadow-none focus-visible:ring-0"
+                    className="min-h-[240px] flex-1 resize-y rounded-none border-0 bg-transparent px-3.5 py-3 text-[13.5px] leading-7 shadow-none focus-visible:ring-0"
                   />
 
                   {/* Selection-Based Targeted AI Rewrite Bar */}
@@ -846,7 +855,7 @@ function CopilotEditor({
                     </div>
                   ) : null}
 
-                  <div className="min-h-[360px] flex-1 space-y-3 overflow-y-auto px-4 py-3.5 text-[13.5px] leading-7 text-foreground/90">
+                  <div className="min-h-[240px] flex-1 space-y-3 overflow-y-auto px-4 py-3.5 text-[13.5px] leading-7 text-foreground/90">
                     {translating && zhParagraphs.length === 0 ? (
                       <div className="flex items-center gap-2 py-8 text-xs text-muted-foreground">
                         <Loader2 className="h-4 w-4 animate-spin text-primary" />

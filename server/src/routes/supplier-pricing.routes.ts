@@ -10,6 +10,7 @@ import {
   deleteSupplierPrice,
   listSupplierPrices,
   parseSupplierQuoteWithAi,
+  promoteSupplierPriceToSku,
   updateSupplierPrice,
 } from '../services/supplier-pricing.service';
 
@@ -92,6 +93,20 @@ router.put('/:id', validate({
   body: entryInputSchema.partial().extend({ archived: z.boolean().optional() }),
 }), asyncHandler(async (req, res) => {
   sendSuccess(res, await updateSupplierPrice(req.params.id, req.body, req.user!));
+}));
+
+router.post('/:id/promote-sku', validate({
+  params: idParams,
+  body: z.object({
+    sku: z.string().trim().max(60).optional(),
+    mode: z.enum(['markup', 'margin']).default('markup'),
+    percent: z.number().min(0).max(500).default(30),
+    targetCurrency: currencyEnum.default('USD'),
+    exchangeRate: z.number().positive().default(7.2),
+    rounding: z.enum(['cent', '0.05', '0.1', 'int']).default('cent'),
+  }),
+}), asyncHandler(async (req, res) => {
+  sendSuccess(res, await promoteSupplierPriceToSku(req.params.id, req.body, req.user!), 201);
 }));
 
 router.delete('/:id', validate({ params: idParams }), asyncHandler(async (req, res) => {

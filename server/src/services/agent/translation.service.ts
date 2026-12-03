@@ -74,53 +74,54 @@ function lruSet<T>(map: Map<string, CacheEntry<T>>, maxSize: number, key: string
   map.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
 }
 
-/** Splits an email or draft into clean readable paragraphs (max ~420 chars each for MT compatibility). */
+const BULLET_LINE_RE = /^(?:[-•*–—]\s+|\d+[.)]\s+)/;
+
+/** Splits an email or draft into natural logical paragraphs, keeping bullet lists intact. */
 export function splitTextIntoParagraphs(raw: string): string[] {
   const normalized = String(raw || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
   if (!normalized) return [];
 
-  const blocks = normalized
+  // First split by blank lines into natural blocks
+  const rawBlocks = normalized
     .split(/\n{2,}/)
     .map((b) => b.trim())
     .filter(Boolean);
 
   const result: string[] = [];
-  for (const block of blocks) {
-    if (block.length <= 420) {
+  for (const block of rawBlocks) {
+    const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (lines.length <= 1) {
       result.push(block);
       continue;
     }
-    // Split long block by single lines first
-    const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
-    let buf = '';
-    for (const line of lines) {
-      if (line.length > 420) {
-        if (buf) {
-          result.push(buf);
-          buf = '';
-        }
-        // Sub-split long single line by sentence boundaries
-        const sentences = line.match(/[^.!?。！？\n]+[.!?。！？]*\s*/g) ?? [line];
-        let sBuf = '';
-        for (const s of sentences) {
-          if (sBuf && sBuf.length + s.length > 420) {
-            result.push(sBuf.trim());
-            sBuf = s;
-          } else {
-            sBuf += s;
-          }
-        }
-        if (sBuf.trim()) result.push(sBuf.trim());
-        continue;
+
+    // Separate bullet groups from prose lines cleanly without breaking a bullet list in half
+    let proseBuf: string[] = [];
+    let bulletBuf: string[] = [];
+    const flushProse = () => {
+      if (proseBuf.length > 0) {
+        result.push(proseBuf.join('\n'));
+        proseBuf = [];
       }
-      if (buf && buf.length + 1 + line.length > 420) {
-        result.push(buf);
-        buf = line;
+    };
+    const flushBullets = () => {
+      if (bulletBuf.length > 0) {
+        result.push(bulletBuf.join('\n'));
+        bulletBuf = [];
+      }
+    };
+
+    for (const line of lines) {
+      if (BULLET_LINE_RE.test(line)) {
+        flushProse();
+        bulletBuf.push(line);
       } else {
-        buf = buf ? `${buf}\n${line}` : line;
+        flushBullets();
+        proseBuf.push(line);
       }
     }
-    if (buf) result.push(buf);
+    flushProse();
+    flushBullets();
   }
   return result;
 }
@@ -176,6 +177,36 @@ async function translateSegmentGoogleGtx(text: string, targetLang: string, sourc
   }
 }
 
+function chunkForMyMemory(text: string, maxLen = 420): string[] {
+  if (text.length <= maxLen) return [text];
+  const lines = text.split('\n');
+  const out: string[] = [];
+  let buf = '';
+  for (const line of lines) {
+    if (line.length > maxLen) {
+      if (buf) { out.push(buf); buf = ''; }
+      const sentences = line.match(/[^.!?。！？\n]+[.!?。！？]*\s*/g) ?? [line];
+      let sBuf = '';
+      for (const s of sentences) {
+        if (sBuf && sBuf.length + s.length > maxLen) {
+          out.push(sBuf.trim());
+          sBuf = s;
+        } else {
+          sBuf += s;
+        }
+      }
+      if (sBuf.trim()) out.push(sBuf.trim());
+    } else if (buf && buf.length + 1 + line.length > maxLen) {
+      out.push(buf);
+      buf = line;
+    } else {
+      buf = buf ? `${buf}\n${line}` : line;
+    }
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+
 async function translateSegmentMyMemory(text: string, targetLang: string, sourceLang?: string): Promise<string | null> {
   const tl = MT_LANG_MAP[targetLang]?.mymemory ?? 'zh-CN';
   let sl = sourceLang && MT_LANG_MAP[sourceLang]?.mymemory ? MT_LANG_MAP[sourceLang].mymemory : '';
@@ -183,8 +214,8 @@ async function translateSegmentMyMemory(text: string, targetLang: string, source
     sl = isPredominantlyChinese(text) ? 'zh-CN' : 'en';
   }
   if (sl === tl) return text;
-  // MyMemory GET supports up to 500 bytes/chars safely; split internally if needed
-  const chunks = text.length <= 450 ? [text] : splitTextIntoParagraphs(text);
+  // MyMemory GET supports up to 500 bytes/chars safely; sub-chunk internally while preserving line structure
+  const chunks = chunkForMyMemory(text, 420);
   const out: string[] = [];
   for (const chunk of chunks) {
     try {

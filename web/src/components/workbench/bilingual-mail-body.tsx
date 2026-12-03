@@ -1,5 +1,5 @@
 import * as React from 'react';
-import { Columns2, FileText, Image as ImageIcon, Languages, Loader2 } from 'lucide-react';
+import { Columns2, FileText, Image as ImageIcon, Loader2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 
@@ -15,11 +15,33 @@ export interface MailTranslationResult {
   provider?: 'cache' | 'free' | 'index' | 'ai';
 }
 
+const BRAND_LOGO_URL_RE = /(?:https?:\/\/[^"'\s)]+)?(\/api\/brand\/(?:genesis|ironhue)-logo\.png)/gi;
+const BULLET_LINE_RE = /^(?:[-•*–—]\s+|\d+[.)]\s+)/;
+const SIGNATURE_LINE_RE = /(?:^|\b)(?:sales manager|genesis bags|genesis \(xiamen\)|ironhue|velaturo|whatsapp\s*\+|gold supplier on alibaba|where packaging begins|iso\s*9001|bsci certified|www\.[a-z0-9.-]+\.[a-z]{2,})/i;
+
 export function isMostlyChinese(text: string): boolean {
   const cleaned = (text || '').replace(/[\s\d.,!?;:'"()\-_/@#%&*+=$€£¥[\]{}<>|\\~`]/g, '');
   if (!cleaned) return true;
   const cjk = (cleaned.match(/[\u4e00-\u9fff]/g) ?? []).length;
   return cjk / cleaned.length >= 0.45;
+}
+
+export function normalizeBrandLogoUrls(html: string): string {
+  if (!html) return html;
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  return html.replace(BRAND_LOGO_URL_RE, (_full, relPath: string) => `${origin}${relPath}`);
+}
+
+function extractBrandLogoInfo(html?: string): { src: string; alt: string } | null {
+  if (!html) return null;
+  const match = /<img\b[^>]*src\s*=\s*["']([^"']*\/api\/brand\/(?:genesis|ironhue)-logo\.png)["'][^>]*>/i.exec(html);
+  if (!match) return null;
+  const rawSrc = match[1];
+  const rel = /(\/api\/brand\/(?:genesis|ironhue)-logo\.png)/i.exec(rawSrc)?.[1];
+  if (!rel) return null;
+  const origin = typeof window !== 'undefined' ? window.location.origin : '';
+  const altMatch = /alt\s*=\s*["']([^"']*)["']/i.exec(match[0]);
+  return { src: `${origin}${rel}`, alt: altMatch?.[1] || 'Brand Logo' };
 }
 
 export function stripMailHtmlToParagraphs(html?: string): string {
@@ -45,17 +67,18 @@ export function stripMailHtmlToParagraphs(html?: string): string {
 }
 
 function mailSrcdoc(html: string): string {
+  const normalizedHtml = normalizeBrandLogoUrls(html);
   const csp = "default-src 'none'; script-src 'none'; img-src http: https: data: cid:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
   const style = [
     'html,body{margin:0;padding:0;background:#fff;color:#1c1917}',
-    'body{padding:20px 22px;font:14.5px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}',
+    'body{padding:20px 24px;font:14.5px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}',
     'img{max-width:100%;height:auto;border-radius:4px}',
     'table{max-width:100%;border-collapse:collapse}',
     'pre{white-space:pre-wrap}',
     'a{color:#7c2d12;font-weight:500;text-decoration:underline}',
     'blockquote{margin:10px 0;padding:4px 12px;border-left:3px solid #e7e1d7;color:#57534e}',
   ].join('');
-  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>${style}</style>${html}`;
+  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>${style}</style>${normalizedHtml}`;
 }
 
 export function AutoHeightMailFrame({
@@ -83,7 +106,7 @@ export function AutoHeightMailFrame({
         setHeight(Math.min(4800, Math.max(200, measured + 28)));
       }
     } catch {
-      // Fallback height if browser restricts measurement
+      // Fallback height
     }
   }, []);
 
@@ -126,6 +149,90 @@ function fallbackParagraphPairs(plainText: string, translation: MailTranslationR
   return [{ src: plainText, zh: translation.body }];
 }
 
+/**
+ * Separates trailing company signature lines (e.g. Sales Manager / Genesis Bags / WhatsApp / Logo)
+ * so the signature renders cleanly ONCE at the bottom with the intact brand logo instead of being
+ * awkwardly machine-translated into fragmented rows.
+ */
+function splitBodyAndSignature(pairs: BilingualParagraph[]): {
+  bodyPairs: BilingualParagraph[];
+  signatureLines: string[];
+} {
+  if (pairs.length < 2) return { bodyPairs: pairs, signatureLines: [] };
+
+  let sigStart = -1;
+  for (let i = Math.max(1, pairs.length - 4); i < pairs.length; i += 1) {
+    if (SIGNATURE_LINE_RE.test(pairs[i].src)) {
+      sigStart = i;
+      break;
+    }
+  }
+  if (sigStart < 0) return { bodyPairs: pairs, signatureLines: [] };
+
+  // Also check if the last line of the preceding paragraph is the sender's name/signoff
+  const bodyPairs = pairs.slice(0, sigStart);
+  const signatureLines = pairs
+    .slice(sigStart)
+    .flatMap((p) => p.src.split('\n').map((l) => l.trim()).filter(Boolean));
+
+  if (bodyPairs.length > 0) {
+    const prev = bodyPairs[bodyPairs.length - 1];
+    const srcLines = prev.src.split('\n').map((l) => l.trim()).filter(Boolean);
+    const zhLines = prev.zh.split('\n').map((l) => l.trim()).filter(Boolean);
+    if (srcLines.length >= 2) {
+      const lastLine = srcLines[srcLines.length - 1];
+      if (lastLine.length <= 36 && !/[.!?。！？]$/.test(lastLine)) {
+        signatureLines.unshift(lastLine);
+        bodyPairs[bodyPairs.length - 1] = {
+          src: srcLines.slice(0, -1).join('\n'),
+          zh: zhLines.length === srcLines.length ? zhLines.slice(0, -1).join('\n') : prev.zh,
+        };
+      }
+    }
+  }
+
+  return { bodyPairs, signatureLines };
+}
+
+function FormattedParagraphText({ text, isZh = false }: { text: string; isZh?: boolean }): React.JSX.Element {
+  const lines = text.split('\n').map((l) => l.trim()).filter(Boolean);
+  const isBulletBlock = lines.length > 0 && lines.every((l) => BULLET_LINE_RE.test(l));
+
+  if (isBulletBlock) {
+    return (
+      <ul className="space-y-1.5 pl-1">
+        {lines.map((line, idx) => (
+          <li key={idx} className="flex items-start gap-2.5">
+            <span className={cn('mt-[10px] h-1.5 w-1.5 shrink-0 rounded-full', isZh ? 'bg-primary/60' : 'bg-foreground/45')} />
+            <span className="flex-1">{line.replace(BULLET_LINE_RE, '')}</span>
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  // Mixed block: render prose lines and inline bullets cleanly
+  const hasAnyBullet = lines.some((l) => BULLET_LINE_RE.test(l));
+  if (!hasAnyBullet) {
+    return <p className="whitespace-pre-wrap break-words">{text}</p>;
+  }
+
+  return (
+    <div className="space-y-1.5">
+      {lines.map((line, idx) =>
+        BULLET_LINE_RE.test(line) ? (
+          <div key={idx} className="flex items-start gap-2.5 pl-1">
+            <span className={cn('mt-[10px] h-1.5 w-1.5 shrink-0 rounded-full', isZh ? 'bg-primary/60' : 'bg-foreground/45')} />
+            <span className="flex-1">{line.replace(BULLET_LINE_RE, '')}</span>
+          </div>
+        ) : (
+          <p key={idx} className="whitespace-pre-wrap break-words">{line}</p>
+        ),
+      )}
+    </div>
+  );
+}
+
 export function BilingualMailBody({
   subject,
   html,
@@ -152,24 +259,18 @@ export function BilingualMailBody({
     () => (text && text.trim()) || stripMailHtmlToParagraphs(html),
     [text, html],
   );
-  const hasInlineImages = Boolean(html && /<img\b/i.test(html));
+  const brandLogo = React.useMemo(() => extractBrandLogoInfo(html), [html]);
+  const hasExtraImages = Boolean(html && /<img\b/i.test(html.replace(/<img\b[^>]*\/api\/brand\/[^>]*>/gi, '')));
   const chineseOnly = React.useMemo(() => isMostlyChinese(plainText), [plainText]);
 
-  const pairs = React.useMemo(
+  const rawPairs = React.useMemo(
     () => (translation ? fallbackParagraphPairs(plainText, translation) : []),
     [plainText, translation],
   );
-
-  const providerHint =
-    translation?.provider === 'free'
-      ? '免 Token 翻译'
-      : translation?.provider === 'cache'
-        ? '已缓存 · 0 消耗'
-        : translation?.provider === 'index'
-          ? '独立翻译引擎'
-          : translation?.provider === 'ai'
-            ? 'AI 精译'
-            : null;
+  const { bodyPairs, signatureLines } = React.useMemo(
+    () => splitBodyAndSignature(rawPairs),
+    [rawPairs],
+  );
 
   if (!bilingualActive || chineseOnly) {
     return (
@@ -185,7 +286,7 @@ export function BilingualMailBody({
         {html ? (
           <AutoHeightMailFrame html={html} title={`邮件正文：${subject}`} />
         ) : (
-          <div className="rounded-xl border border-border bg-background/80 px-5 py-4 text-[14.5px] leading-7 whitespace-pre-wrap break-words text-foreground">
+          <div className="rounded-xl border border-border bg-card px-6 py-5 text-[14.5px] leading-7 whitespace-pre-wrap break-words text-foreground">
             {plainText || '（无正文）'}
           </div>
         )}
@@ -195,23 +296,30 @@ export function BilingualMailBody({
 
   return (
     <div className="space-y-3">
-      {/* Side-by-side Bilingual Editorial Frame */}
-      <div className="overflow-hidden rounded-xl border border-border bg-card shadow-xs">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-surface/80 px-4 py-2 text-xs">
-          <div className="flex items-center gap-2">
-            <Languages className="h-3.5 w-3.5 text-primary" aria-hidden />
-            <span className="font-semibold text-foreground">左右实时中英对照</span>
+      {/* Plan A: Clean Magazine-Style Borderless Dual-Column Letter Sheet */}
+      <div className="overflow-hidden rounded-2xl border border-border/80 bg-card shadow-xs">
+        {/* Single Minimal Top Bar */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/60 bg-surface/40 px-5 py-2 text-xs">
+          <div className="flex min-w-0 items-center gap-3">
+            <span className="text-[11px] font-semibold tracking-wider text-muted-foreground uppercase">
+              原文 · English
+            </span>
+            <span className="text-border">|</span>
+            <span className="text-[11px] font-semibold text-primary">
+              中文实时对照
+            </span>
             {translating ? (
               <span className="inline-flex items-center gap-1 text-[11px] text-muted-foreground">
-                <Loader2 className="h-3 w-3 animate-spin" aria-hidden />正在翻译…
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden />翻译中…
               </span>
-            ) : providerHint ? (
-              <span className="rounded-full border border-border/80 bg-background px-2 py-0.5 text-[10px] text-muted-foreground">
-                {providerHint}
+            ) : translation?.provider === 'free' || translation?.provider === 'cache' ? (
+              <span className="text-[10.5px] text-muted-foreground/80">
+                {translation.provider === 'cache' ? '已缓存' : '免 Token'}
               </span>
             ) : null}
           </div>
-          <div className="flex items-center gap-1.5">
+
+          <div className="flex items-center gap-1">
             {html ? (
               <Button
                 variant="ghost"
@@ -220,7 +328,7 @@ export function BilingualMailBody({
                 onClick={() => setShowOriginalHtml((v) => !v)}
               >
                 <ImageIcon className="h-3.5 w-3.5" aria-hidden />
-                {showOriginalHtml ? '收起原排版' : hasInlineImages ? '查看原邮件含图排版' : '查看原邮件排版'}
+                {showOriginalHtml ? '收起原 HTML' : hasExtraImages ? '查看原邮件附图' : '原 HTML 排版'}
               </Button>
             ) : null}
             <Button
@@ -235,33 +343,23 @@ export function BilingualMailBody({
           </div>
         </div>
 
-        {/* Sticky Column Labels */}
-        <div className="hidden grid-cols-2 border-b border-border/80 bg-muted/30 text-[11px] font-semibold tracking-wide text-muted-foreground lg:grid">
-          <div className="px-4 py-1.5">ORIGINAL · 客户原文</div>
-          <div className="border-l border-border/80 px-4 py-1.5">中文对照</div>
-        </div>
-
-        {/* Optional translated subject strip */}
+        {/* Clean Translated Subject Line (if non-Chinese) */}
         {translation?.subject && subject && !isMostlyChinese(subject) ? (
-          <div className="grid grid-cols-1 border-b border-border/70 bg-primary/[0.03] text-[13px] lg:grid-cols-2">
-            <div className="px-4 py-2.5 font-semibold text-foreground">
-              <span className="mr-1.5 text-[10px] font-medium uppercase text-muted-foreground">Subject</span>
-              {subject}
-            </div>
-            <div className="border-t border-border/60 px-4 py-2.5 font-semibold text-primary lg:border-l lg:border-t-0">
-              <span className="mr-1.5 text-[10px] font-medium text-muted-foreground">主题</span>
+          <div className="grid grid-cols-1 border-b border-border/50 bg-surface/20 px-2 py-2.5 text-[13.5px] lg:grid-cols-2">
+            <div className="px-4 font-semibold text-foreground">{subject}</div>
+            <div className="px-4 font-medium text-primary lg:border-l lg:border-border/50">
               {translation.subject}
             </div>
           </div>
         ) : null}
 
-        {/* Paragraph-aligned rows */}
+        {/* Airy Borderless Dual-Column Letter Body */}
         {translationError ? (
-          <div className="grid grid-cols-1 lg:grid-cols-2">
-            <div className="whitespace-pre-wrap break-words px-4 py-4 text-[14px] leading-7 text-foreground">
+          <div className="grid grid-cols-1 px-2 py-5 lg:grid-cols-2">
+            <div className="whitespace-pre-wrap break-words px-5 text-[14.5px] leading-[1.8] text-foreground">
               {plainText || '（无正文）'}
             </div>
-            <div className="flex flex-col items-start justify-center gap-2 border-t border-border/70 bg-muted/20 px-4 py-4 text-xs text-muted-foreground lg:border-l lg:border-t-0">
+            <div className="flex flex-col items-start justify-center gap-2 border-t border-border/50 px-5 pt-4 text-xs text-muted-foreground lg:border-l lg:border-t-0 lg:pt-0">
               <p>暂时未能获取中文对照：{translationError}</p>
               {onRetryTranslate ? (
                 <Button variant="outline" size="sm" className="h-7 text-xs" onClick={onRetryTranslate}>
@@ -270,36 +368,60 @@ export function BilingualMailBody({
               ) : null}
             </div>
           </div>
-        ) : translating && pairs.length === 0 ? (
-          <div className="grid grid-cols-1 lg:grid-cols-2">
-            <div className="whitespace-pre-wrap break-words px-4 py-4 text-[14px] leading-7 text-foreground">
+        ) : translating && bodyPairs.length === 0 ? (
+          <div className="grid grid-cols-1 px-2 py-5 lg:grid-cols-2">
+            <div className="whitespace-pre-wrap break-words px-5 text-[14.5px] leading-[1.8] text-foreground">
               {plainText || '（无正文）'}
             </div>
-            <div className="flex items-center gap-2 border-t border-border/70 bg-muted/15 px-4 py-4 text-xs text-muted-foreground lg:border-l lg:border-t-0">
+            <div className="flex items-center gap-2 border-t border-border/50 px-5 pt-4 text-xs text-muted-foreground lg:border-l lg:border-t-0 lg:pt-0">
               <Loader2 className="h-4 w-4 animate-spin text-primary" aria-hidden />
-              <span>正在逐段生成中文对照…</span>
+              <span>正在生成中文对照…</span>
             </div>
           </div>
         ) : (
-          <div className="divide-y divide-border/50">
-            {pairs.map((pair, idx) => (
+          <div className="py-4">
+            {bodyPairs.map((pair, idx) => (
               <div
                 key={idx}
-                className="grid grid-cols-1 transition-colors hover:bg-primary/[0.035] lg:grid-cols-2"
+                className="group grid grid-cols-1 px-2 transition-colors hover:bg-primary/[0.03] lg:grid-cols-2"
               >
-                <div className="whitespace-pre-wrap break-words px-4 py-3 text-[14px] leading-7 text-foreground">
-                  {pair.src}
+                <div className="px-5 py-2 text-[14.5px] leading-[1.82] text-foreground">
+                  <FormattedParagraphText text={pair.src} />
                 </div>
-                <div className="whitespace-pre-wrap break-words border-t border-dashed border-border/60 bg-surface/35 px-4 py-3 text-[14px] leading-7 text-foreground/90 lg:border-l lg:border-t-0 lg:border-solid">
-                  {pair.zh}
+                <div className="px-5 py-2 text-[14.5px] leading-[1.82] text-foreground/85 lg:border-l lg:border-border/45">
+                  <FormattedParagraphText text={pair.zh} isZh />
                 </div>
               </div>
             ))}
+
+            {/* Intact Brand Signature Footer (no fragmented robotic translation, real Logo preserved!) */}
+            {signatureLines.length > 0 || brandLogo ? (
+              <div className="mx-6 mt-4 border-t border-border/60 pt-4">
+                <div className="flex flex-wrap items-center gap-4">
+                  {brandLogo ? (
+                    <img
+                      src={brandLogo.src}
+                      alt={brandLogo.alt}
+                      className="h-9 w-auto max-w-[160px] object-contain"
+                    />
+                  ) : null}
+                  {signatureLines.length > 0 ? (
+                    <div className="space-y-0.5 text-[12.5px] leading-5 text-muted-foreground">
+                      {signatureLines.map((line, idx) => (
+                        <p key={idx} className={idx === 0 ? 'font-semibold text-foreground' : undefined}>
+                          {line}
+                        </p>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
           </div>
         )}
       </div>
 
-      {/* Expandable full-height original HTML view when images/tables exist */}
+      {/* Optional Expandable Original HTML View */}
       {showOriginalHtml && html ? (
         <div className="space-y-1.5">
           <p className="text-[11px] font-medium text-muted-foreground">原邮件 HTML 图文排版</p>

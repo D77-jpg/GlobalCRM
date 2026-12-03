@@ -1,5 +1,6 @@
 import * as React from 'react';
 import {
+  ArrowUpRight,
   Calculator,
   Copy,
   FileSpreadsheet,
@@ -21,7 +22,7 @@ import { Badge } from '@/components/ui/badge';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Dialog, DialogBody, DialogContent, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
-import { useAuthStore, selectIsReadOnly } from '@/store/auth.store';
+import { useAuthStore, selectIsAdmin, selectIsReadOnly } from '@/store/auth.store';
 
 export type SupplierCurrency = 'CNY' | 'USD' | 'EUR' | 'GBP';
 export type MarkupMode = 'markup' | 'margin';
@@ -160,8 +161,16 @@ function readFileAsBase64(file: File): Promise<string> {
   });
 }
 
-export function SupplierPricingPanel(): React.JSX.Element {
+export function SupplierPricingPanel({
+  onPromotedToSku,
+  contextHint,
+}: {
+  onPromotedToSku?: (sku: string) => void;
+  contextHint?: string;
+} = {}): React.JSX.Element {
   const readOnly = useAuthStore(selectIsReadOnly);
+  const isAdmin = useAuthStore(selectIsAdmin);
+  const [promotingId, setPromotingId] = React.useState<string | null>(null);
 
   // List & filters
   const [items, setItems] = React.useState<SupplierPriceEntry[]>([]);
@@ -432,6 +441,31 @@ export function SupplierPricingPanel(): React.JSX.Element {
     }
   };
 
+  const handlePromoteToSku = async (entry: SupplierPriceEntry) => {
+    if (!isAdmin || promotingId) return;
+    setPromotingId(entry.id);
+    try {
+      const res = await apiPost<{ productId: string; sku: string; name: string; tierCount: number }>(
+        `/knowledge/supplier-pricing/${entry.id}/promote-sku`,
+        {
+          mode,
+          percent,
+          targetCurrency,
+          exchangeRate,
+          rounding,
+        },
+      );
+      toast.success(`已转为标准产品 SKU：${res.sku}`, {
+        description: `已按当前 ${mode === 'markup' ? `+${percent}% 成本加成` : `${percent}% 目标毛利`} 生成 ${res.tierCount} 档 ${targetCurrency} 客户阶梯价（未泄露供应商名）`,
+      });
+      onPromotedToSku?.(res.sku);
+    } catch (e) {
+      toast.error('转为标准 SKU 失败', { description: toErrorMessage(e) });
+    } finally {
+      setPromotingId(null);
+    }
+  };
+
   const exampleCalc = React.useMemo(
     () =>
       calculateCustomerPrice({
@@ -453,6 +487,11 @@ export function SupplierPricingPanel(): React.JSX.Element {
 
   return (
     <div className="space-y-4">
+      {contextHint ? (
+        <div className="rounded-xl border border-primary/20 bg-primary/[0.035] px-4 py-2.5 text-xs text-foreground/85">
+          {contextHint}
+        </div>
+      ) : null}
       {/* Live Dual-Mode Customer Pricing Calculator Card */}
       <div className="rounded-xl border border-border bg-card p-4 shadow-xs">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -752,6 +791,19 @@ export function SupplierPricingPanel(): React.JSX.Element {
                           >
                             <Copy className="h-3.5 w-3.5" />
                           </Button>
+                          {isAdmin ? (
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="h-7 px-1.5 text-[11px] text-primary hover:text-primary"
+                              title="按当前加价比例沉淀为标准产品 SKU"
+                              disabled={promotingId === entry.id}
+                              onClick={() => void handlePromoteToSku(entry)}
+                            >
+                              <ArrowUpRight className="mr-0.5 h-3.5 w-3.5" />
+                              转 SKU
+                            </Button>
+                          ) : null}
                           {!readOnly ? (
                             <>
                               <Button

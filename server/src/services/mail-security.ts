@@ -32,10 +32,12 @@ function stripUnexpectedImages(html: string, allowInlineRaster: boolean): string
   return html.replace(/<img\b[^>]*>/gi, (tag) => {
     const src = /src\s*=\s*"([^"]*)"/i.exec(tag)?.[1] ?? /src\s*=\s*'([^']*)'/i.exec(tag)?.[1] ?? '';
     // 前端编辑器里用同源相对路径（/api/brand/...）方便预览，发送前统一换成公网绝对地址；
-    // 仅人工回复可附带受限的本地光栅图片。
+    // 历史邮件若带有旧域名/旧端口的同路径品牌 logo，也一并归一化到当前站点地址，避免迁移后裂图。
     for (const [relative, absolute] of allowed) {
       if (src === absolute) return tag;
-      if (src === relative) return tag.replace(/src\s*=\s*("[^"]*"|'[^']*')/i, `src="${absolute}"`);
+      if (src === relative || src.endsWith(relative)) {
+        return tag.replace(/src\s*=\s*("[^"]*"|'[^']*')/i, `src="${absolute}"`);
+      }
     }
     const embedded = allowInlineRaster ? inlineRaster(src) : undefined;
     if (!embedded || inlineBytes + embedded.bytes.length > 96 * 1024) return '';

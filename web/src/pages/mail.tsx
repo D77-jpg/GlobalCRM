@@ -189,6 +189,28 @@ export function MailPage(): React.JSX.Element {
   const [selectedCustomer, setSelectedCustomer] = React.useState<Customer | null>(null);
   const [copilotOpen, setCopilotOpen] = React.useState(false);
   const [focusMode, setFocusMode] = React.useState(false);
+  const [splitTopPct, setSplitTopPct] = React.useState(44);
+  const splitContainerRef = React.useRef<HTMLDivElement | null>(null);
+  const draggingSplitRef = React.useRef(false);
+
+  const startSplitDrag = React.useCallback((event: React.MouseEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    draggingSplitRef.current = true;
+    const onMove = (e: MouseEvent) => {
+      if (!draggingSplitRef.current || !splitContainerRef.current) return;
+      const rect = splitContainerRef.current.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const nextPct = Math.round(((e.clientY - rect.top) / rect.height) * 100);
+      setSplitTopPct(Math.max(22, Math.min(72, nextPct)));
+    };
+    const onUp = () => {
+      draggingSplitRef.current = false;
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+  }, []);
   const [quickPasteOpen, setQuickPasteOpen] = React.useState(false);
   const [replySeed, setReplySeed] = React.useState<{ subject: string; content: string } | null>(null);
   const [translations, setTranslations] = React.useState<Record<string, MailTranslationResult>>({});
@@ -391,11 +413,22 @@ export function MailPage(): React.JSX.Element {
         </Button>
         <Button variant="outline" size="sm" onClick={() => setFocusMode((v) => !v)}>
           {focusMode ? <Minimize2 className="mr-1.5 h-3.5 w-3.5" aria-hidden /> : <Maximize2 className="mr-1.5 h-3.5 w-3.5" aria-hidden />}
-          {focusMode ? '退出专注' : '专注模式'}
+          {focusMode ? '显示收件箱' : '专注模式'}
         </Button>
         {detail ? (
-          <Button variant="secondary" size="sm" onClick={() => setCopilotOpen(true)}>
-            <Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden />AI 起草回复
+          <Button
+            variant={copilotOpen ? 'default' : 'secondary'}
+            size="sm"
+            onClick={() => {
+              setCopilotOpen((prev) => {
+                const next = !prev;
+                if (next) setFocusMode(true);
+                return next;
+              });
+            }}
+          >
+            <Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden />
+            {copilotOpen ? '收起 AI 回复区' : 'AI 起草回复'}
           </Button>
         ) : null}
         {admin ? (
@@ -530,7 +563,16 @@ export function MailPage(): React.JSX.Element {
       </section>
       ) : null}
 
-      <section className={cn('flex min-w-0 flex-col overflow-y-auto p-4 sm:p-6', !detail && 'justify-center')} aria-label="邮件会话详情">
+      <div ref={splitContainerRef} className="flex min-h-0 min-w-0 flex-col overflow-hidden">
+      <section
+        style={copilotOpen && detail ? { height: `${splitTopPct}%` } : undefined}
+        className={cn(
+          'flex min-h-0 min-w-0 flex-col overflow-y-auto p-4 sm:p-6',
+          copilotOpen && detail ? 'shrink-0' : 'flex-1',
+          !detail && 'justify-center',
+        )}
+        aria-label="邮件会话详情"
+      >
         {!detail
           ? folder === 'followup' ? (
             <div className="mx-auto max-w-lg space-y-3 py-8 text-sm">
@@ -672,7 +714,14 @@ export function MailPage(): React.JSX.Element {
                   <p className="mt-0.5 text-[11px] text-muted-foreground">可打开宽屏 AI 回复工作台（左英右中对照 + 划词局部修改 + 发前预览），或直接撰写回复</p>
                 </div>
                 <div className="flex items-center gap-2">
-                  <Button variant="outline" size="sm" onClick={() => setCopilotOpen(true)}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      setCopilotOpen(true);
+                      setFocusMode(true);
+                    }}
+                  >
                     <Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden />AI 起草回复
                   </Button>
                   <Button size="sm" onClick={() => openReply()}>
@@ -683,16 +732,20 @@ export function MailPage(): React.JSX.Element {
             ) : null}
           </div>}
       </section>
-    </div>
 
-    {/* 宽屏双语 AI 回复工作台弹窗 */}
-    <Dialog open={copilotOpen && Boolean(detail)} onOpenChange={setCopilotOpen}>
-      <DialogContent className="flex h-[88vh] max-w-[1220px] w-[95vw] flex-col overflow-hidden p-0">
-        <DialogHeader className="sr-only">
-          <DialogTitle>AI 回复工作台</DialogTitle>
-        </DialogHeader>
-        <DialogBody className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
-          {detail ? (
+      {/* 页面内上下分屏：不弹窗、零遮挡，边看上方客户双语原文边改下方回复 */}
+      {copilotOpen && detail ? (
+        <>
+          <div
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="拖拽调整原文与 AI 回复区域高度"
+            onMouseDown={startSplitDrag}
+            className="group flex h-2.5 shrink-0 cursor-row-resize items-center justify-center border-y border-border bg-surface/90 transition-colors hover:bg-primary/15"
+          >
+            <div className="h-1 w-12 rounded-full bg-border transition-colors group-hover:bg-primary/60" />
+          </div>
+          <section className="flex min-h-0 flex-1 flex-col overflow-hidden bg-card" aria-label="AI 回复工作区">
             <MailCopilotPane
               mode="mail"
               customerId={detail.customer?.id}
@@ -702,16 +755,20 @@ export function MailPage(): React.JSX.Element {
               inboundText={(detail.mail.text?.trim() || stripMailHtml(detail.mail.html)).slice(0, 30000)}
               threadText={(detail.thread.slice(-12).map((m) => `${m.direction === 'inbound' ? 'Buyer' : 'Us'}: ${(m.text?.trim() || stripMailHtml(m.html)).slice(0, 2200)}`).join('\n\n') || '').slice(-25000)}
               sourceMailId={detail.mail.direction === 'inbound' ? detail.mail.id : undefined}
-              onApplyReply={detail.customer ? (draft) => {
+              onClose={() => {
                 setCopilotOpen(false);
+                setFocusMode(false);
+              }}
+              onApplyReply={detail.customer ? (draft) => {
                 setReplySeed({ subject: draft.subject, content: draftTextToHtml(draft.content) });
                 openReply();
               } : undefined}
             />
-          ) : null}
-        </DialogBody>
-      </DialogContent>
-    </Dialog>
+          </section>
+        </>
+      ) : null}
+      </div>
+    </div>
     <SendLetterDialog
       open={reply}
       onOpenChange={(v) => { setReply(v); if (!v) setReplySeed(null); }}
