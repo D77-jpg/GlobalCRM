@@ -208,7 +208,7 @@ export async function renderLetter(
   content: string,
   recipientEmailOverride?: string,
   signerName?: string,
-  options?: { mailKind?: 'outreach' | 'inbound_reply' | 'transactional' },
+  options?: { mailKind?: 'outreach' | 'inbound_reply' | 'transactional'; senderAddress?: string },
 ): Promise<RenderedLetter> {
   const values = await buildValues(customer, signerName);
   const recipientEmail = (recipientEmailOverride || customer.email || '').trim().toLowerCase();
@@ -250,6 +250,7 @@ export async function renderLetter(
       String(project?._id ?? customer.projectId ?? ''),
       recipientEmail,
       isHtmlContent,
+      options?.senderAddress ?? project?.mailFrom,
     );
 
   return {

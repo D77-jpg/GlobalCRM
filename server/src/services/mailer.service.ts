@@ -196,7 +196,7 @@ export async function sendMail(payload: SendMailPayload): Promise<SendMailResult
     return { accepted: false, channel: config.transport, error: '收件人邮箱为空', durationMs: 0 };
   }
   if (config.transport === 'smtp' && payload.requireUnsubscribe && !payload.headers?.['List-Unsubscribe']) {
-    return { accepted: false, channel: 'smtp', error: '请先配置买家可访问的 HTTPS 退订地址，再发送开发信', durationMs: 0 };
+    return { accepted: false, channel: 'smtp', error: '请先配置买家可访问的 HTTPS 退订地址或已验证发件邮箱，再发送开发信', durationMs: 0 };
   }
   if (payload.mailAccountId) {
     if (config.transport !== 'smtp') {

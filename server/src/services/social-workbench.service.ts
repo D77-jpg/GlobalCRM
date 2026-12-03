@@ -9,6 +9,7 @@ import { ApiError } from '../utils/ApiError';
 import { escapeRegExp } from '../utils/text';
 import { resolveAgentProvider, validateAiBaseUrl } from './agent/ai-settings.service';
 import { guardedModelFetch } from './agent/model-transport';
+import { translateTextFree } from './agent/translation.service';
 import type {
   SocialBindContactInput,
   SocialMatchQuery,
@@ -163,7 +164,14 @@ export async function translateSocialMessage(input: SocialTranslateInput): Promi
 
   let translated = '';
 
-  if (env.TRANSLATE_PROVIDER === 'index' && env.TRANSLATE_BASE_URL) {
+  if (env.TRANSLATE_PROVIDER === 'free') {
+    const freeResult = await translateTextFree(text, targetLang, sourceLang);
+    if (freeResult) {
+      translated = freeResult;
+    }
+  }
+
+  if (!translated && env.TRANSLATE_PROVIDER === 'index' && env.TRANSLATE_BASE_URL) {
     try {
       const baseUrl = await validateAiBaseUrl(env.TRANSLATE_BASE_URL);
       const controller = new AbortController();

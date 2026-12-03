@@ -4,6 +4,7 @@ import {
   CustomerWorkbenchItem,
   Project,
   Quotation,
+  SupplierPriceEntry,
   type CommitmentGrade,
   type CustomerWorkbenchItemDocument,
   type ICustomerWorkbenchItem,
@@ -1041,6 +1042,130 @@ export async function rewriteWorkbenchDraft(
   return { body: rewritten, zh, score };
 }
 
+const WORKBENCH_SELECTION_REWRITE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['replacement', 'explanationZh'],
+  properties: {
+    replacement: { type: 'string' },
+    explanationZh: { type: 'string' },
+  },
+} as const;
+
+/** 划词批注局部修改：仅改写业务员选中的片段，绝不篡改草稿其他段落。 */
+export async function rewriteSelectedSnippet(
+  input: {
+    subject?: string;
+    body: string;
+    selectedText: string;
+    selectionStart?: number;
+    selectionEnd?: number;
+    instruction: string;
+    customerId?: string;
+    inboundText?: string;
+  },
+  actor: AuthUser,
+): Promise<{
+  replacement: string;
+  updatedBody: string;
+  explanationZh: string;
+  zh: string;
+  paragraphs: { src: string; zh: string }[];
+  score: ReplyScoreResult;
+}> {
+  const fullBody = input.body;
+  const selected = input.selectedText;
+  if (!selected.trim()) {
+    throw ApiError.badRequest('请先选中需要修改的片段');
+  }
+
+  let startIdx = -1;
+  let endIdx = -1;
+  if (
+    typeof input.selectionStart === 'number' &&
+    typeof input.selectionEnd === 'number' &&
+    input.selectionStart >= 0 &&
+    input.selectionEnd > input.selectionStart &&
+    fullBody.slice(input.selectionStart, input.selectionEnd) === selected
+  ) {
+    startIdx = input.selectionStart;
+    endIdx = input.selectionEnd;
+  } else {
+    startIdx = fullBody.indexOf(selected);
+    if (startIdx >= 0) endIdx = startIdx + selected.length;
+  }
+  if (startIdx < 0 || endIdx < 0) {
+    throw ApiError.badRequest('选中的文本在当前草稿中未匹配到，请重新划词');
+  }
+
+  const { ctx, policiesText } = await buildGuardContextForProject(actor, {
+    customerId: input.customerId,
+    inboundText: input.inboundText,
+    threadSubject: input.subject,
+  });
+
+  const provider = await resolveAgentProvider();
+  if (!provider.isAvailable() || provider.name === 'mock') {
+    throw ApiError.badRequest('当前尚未配置可用 AI 模型，无法执行划词局部改写');
+  }
+
+  const beforeContext = fullBody.slice(Math.max(0, startIdx - 400), startIdx);
+  const afterContext = fullBody.slice(endIdx, Math.min(fullBody.length, endIdx + 400));
+
+  const turn = await provider.createTurn({
+    instructions: [
+      '你是资深外贸业务英文润色与改稿专家。业务员在英文回复草稿中选中了【待改片段】并给出了【批注修改意见】。',
+      '请严格只输出用于替换【待改片段】的新英文内容（replacement），确保与上下文自然衔接、语法正确、符合外贸商务习惯。',
+      '如果业务员明确要求“删除”这段话，可将 replacement 设为 ""（空字符串）。',
+      '不要重复上下文已有的文字，不要编造口径表之外的价格或认证承诺。',
+      '只返回 JSON：{"replacement":"替换后的英文片段","explanationZh":"一句话中文说明改了什么"}',
+    ].join('\n'),
+    input: [{
+      role: 'user',
+      content: [
+        `【业务员批注意见】\n${input.instruction.trim()}`,
+        `【待改片段（需要被替换的精确内容）】\n${selected}`,
+        `【前文参考（请勿重复输出）】\n${beforeContext || '（片段位于开头）'}`,
+        `【后文参考（请勿重复输出）】\n${afterContext || '（片段位于结尾）'}`,
+        policiesText ? `【项目对外口径参考】\n${policiesText.slice(0, 1800)}` : '',
+      ].filter(Boolean).join('\n\n'),
+    }],
+    tools: [],
+    outputFormat: {
+      type: 'json_schema',
+      name: 'workbench_selection_rewrite',
+      strict: true,
+      schema: WORKBENCH_SELECTION_REWRITE_SCHEMA as unknown as Record<string, unknown>,
+    },
+    context: { type: 'global' },
+    userPrompt: '严格按业务员批注改写选中片段，返回 JSON',
+    safetyIdentifier: 'workbench-selection-rewrite',
+  });
+
+  const parsed = parseJsonObjectFromText<{ replacement?: string; explanationZh?: string }>(turn.text);
+  if (!parsed || typeof parsed.replacement !== 'string') {
+    throw new ApiError(502, 'AI 局部改写返回异常，请重试', 'INTERNAL_ERROR');
+  }
+
+  const replacement = parsed.replacement.trim();
+  const rawUpdated = `${fullBody.slice(0, startIdx)}${replacement}${fullBody.slice(endIdx)}`;
+  const updatedBody = rawUpdated.replace(/\n{3,}/g, '\n\n').trim();
+  const explanationZh = String(parsed.explanationZh || '已按批注修改选中内容').trim();
+
+  let zh = '';
+  let paragraphs: { src: string; zh: string }[] = [];
+  try {
+    const tr = await translateLetter({ body: updatedBody });
+    zh = tr.body;
+    paragraphs = tr.paragraphs ?? [];
+  } catch {
+    zh = '';
+  }
+
+  const score = scoreWorkbenchReply(input.subject || '', updatedBody, ctx);
+  return { replacement, updatedBody, explanationZh, zh, paragraphs, score };
+}
+
 export interface LearnedCandidate {
   type: 'writing_rule' | 'policy_change' | 'exemplar';
   text: string;
@@ -1146,6 +1271,18 @@ export interface KnowledgeQaResult {
   matchedDocs: { id: string; title: string; category: string; relevance: 'high' | 'medium'; score: number; excerpt: string; sourceId?: string; version?: number }[];
   matchedPolicies: { code: string; topic: string; external: boolean; confirmed: boolean; valueZh: string; valueEn: string; version?: number }[];
   matchedProducts: ProductDto[];
+  matchedSupplierPrices?: {
+    id: string;
+    productName: string;
+    supplierName: string;
+    size: string;
+    materialAndCraft: string;
+    currency: string;
+    incoterm: string;
+    tiers: { moq: number; unitPrice: number; unit: string }[];
+    leadTimeDays: string;
+    quotedAt: string;
+  }[];
   confidenceChecks: { label: string; passed: boolean }[];
   suggestedQuestions: string[];
   usedAi: boolean;
@@ -1154,11 +1291,16 @@ export interface KnowledgeQaResult {
 export async function answerKnowledgeQuestion(question: string, actor: AuthUser): Promise<KnowledgeQaResult> {
   const q = question.trim();
   const terms = [...new Set(q.toLowerCase().split(/[\s,，。？?、/]+/).filter((t) => t.length >= 2))];
+  const projectId = requireProjectId(actor);
 
-  const [knowledge, policies, products] = await Promise.all([
+  const [knowledge, policies, products, supplierPricesRaw] = await Promise.all([
     buildKnowledgeBundle(actor, q),
     listConfirmedExternalPolicies(actor),
     activeProducts(actor),
+    SupplierPriceEntry.find({ projectId, archived: { $ne: true } })
+      .sort({ quotedAt: -1, updatedAt: -1 })
+      .limit(120)
+      .lean(),
   ]);
 
   const scoreText = (haystack: string): number => {
@@ -1168,8 +1310,44 @@ export async function answerKnowledgeQuestion(question: string, actor: AuthUser)
     for (const term of terms) {
       if (lower.includes(term)) hits += 1;
     }
-    return hits / terms.length;
+    if (hits > 0) return hits / terms.length;
+    // Chinese phrase substring fallback (2-char bigrams for unspaced CJK queries like "磁吸礼盒底价")
+    const cjkChars = q.replace(/[^\u4e00-\u9fff]/g, '');
+    if (cjkChars.length >= 2) {
+      let bigramHits = 0;
+      let totalBigrams = 0;
+      for (let i = 0; i < cjkChars.length - 1; i += 1) {
+        const bg = cjkChars.slice(i, i + 2);
+        if (/^(多少|什么|怎么|如何|价格|报价|底价|成本|参考|供应商|我们|这个|那个)$/.test(bg)) continue;
+        totalBigrams += 1;
+        if (lower.includes(bg)) bigramHits += 1;
+      }
+      if (totalBigrams > 0 && bigramHits > 0) return (bigramHits / totalBigrams) * 0.8;
+    }
+    return 0;
   };
+
+  const isPriceQuery = /(价格|报价|底价|成本|供应商|工厂价|加价|毛利|多少钱|price|cost|quote)/i.test(q);
+  const matchedSupplierPrices = supplierPricesRaw
+    .map((sp) => {
+      const hay = `${sp.productName} ${sp.category || ''} ${sp.skuOrModel || ''} ${sp.size || ''} ${sp.materialAndCraft || ''} ${sp.supplierName || ''} ${sp.notes || ''}`;
+      return { sp, score: scoreText(hay) };
+    })
+    .filter((x) => x.score > 0 || (isPriceQuery && supplierPricesRaw.length <= 8))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 6)
+    .map(({ sp }) => ({
+      id: String(sp._id),
+      productName: sp.productName,
+      supplierName: sp.supplierName || '',
+      size: sp.size || '',
+      materialAndCraft: sp.materialAndCraft || '',
+      currency: sp.currency,
+      incoterm: sp.incoterm || '',
+      tiers: (sp.tiers || []).map((t) => ({ moq: t.moq, unitPrice: t.unitPrice, unit: t.unit || 'pcs' })),
+      leadTimeDays: sp.leadTimeDays || '',
+      quotedAt: (sp.quotedAt ? new Date(sp.quotedAt) : new Date(sp.createdAt)).toISOString().slice(0, 10),
+    }));
 
   const matchedDocs = knowledge.sources.filter(source => source.kind === 'knowledge').slice(0, 6).map(source => {
     const score = scoreText(`${source.title} ${source.content}`);
@@ -1208,11 +1386,12 @@ export async function answerKnowledgeQuestion(question: string, actor: AuthUser)
   let answer = '';
   let usedAi = false;
   const provider = await resolveAgentProvider();
-  if (!consequential && !blocked && provider.isAvailable() && provider.name !== 'mock' && (matchedDocs.length > 0 || matchedPolicies.length > 0 || matchedProducts.length > 0)) {
+  if (!consequential && !blocked && provider.isAvailable() && provider.name !== 'mock' && (matchedDocs.length > 0 || matchedPolicies.length > 0 || matchedProducts.length > 0 || matchedSupplierPrices.length > 0)) {
     try {
       const turn = await provider.createTurn({
         instructions: [
-          '你是外贸企业内部知识库助手。仅依据提供的【对外口径】【已审核知识库】【产品目录】用清晰的结构化中文回答业务员提问（可使用小标题/要点/表格）。',
+          '你是外贸企业内部知识库助手。仅依据提供的【对外口径】【已审核知识库】【产品目录】【内部供应商历史底价】用清晰的结构化中文回答业务员提问（可使用小标题/要点/表格）。',
+          '如引用【内部供应商历史底价】，必须明确提醒“以上为内部供应商底价，对外报价前请按业务员加价比例换算，切勿直接将底价或供应商名称透给客户”。',
           '严禁编造资料中没有的价格、交期或认证；未覆盖部分明确注明“知识库暂无记录，请找对应部门核实”。',
         ].join('\n'),
         input: [{
@@ -1220,7 +1399,11 @@ export async function answerKnowledgeQuestion(question: string, actor: AuthUser)
           content: [
             `业务员提问：${q}`,
             matchedPolicies.length ? `【对外口径】\n${matchedPolicies.map((p) => `- [${p.code}] ${p.topic}（可对外=${p.external ? '是' : '否'}）：${p.valueZh}`).join('\n')}` : '',
-            matchedProducts.length ? `【产品目录】\n${matchedProducts.map((p) => `- ${p.sku} ${p.name}｜${p.category || ''}`).join('\n')}` : '',
+            matchedProducts.length ? `【标准产品目录（SKU）】\n${matchedProducts.map((p) => `- ${p.sku} ${p.name}｜${p.category || ''}`).join('\n')}` : '',
+            matchedSupplierPrices.length ? `【内部供应商历史底价（仅内部参考）】\n${matchedSupplierPrices.map((sp) => {
+              const tierStr = sp.tiers.map((t) => `${t.moq}${t.unit}: ${sp.currency} ${t.unitPrice}`).join(' / ');
+              return `- ${sp.productName}（${sp.size || '常规尺寸'}；${sp.materialAndCraft || '—'}）｜供应商：${sp.supplierName || '未填'}（${sp.incoterm}，报价日 ${sp.quotedAt}）｜底价：${tierStr}${sp.leadTimeDays ? `｜交期：${sp.leadTimeDays}` : ''}`;
+            }).join('\n')}` : '',
             matchedDocs.length ? `【已审核资料】\n${matchedDocs.map((d) => `### ${d.title}\n${d.fullContent}`).join('\n\n')}` : '',
           ].filter(Boolean).join('\n\n'),
         }],
@@ -1262,9 +1445,18 @@ export async function answerKnowledgeQuestion(question: string, actor: AuthUser)
     if (!consequential && matchedDocs.length > 0) {
       sections.push('### 3. 已发布知识库摘录\n' + matchedDocs.slice(0, 3).map((d) => `- **${d.title}**：${d.excerpt}`).join('\n'));
     }
+    if (matchedSupplierPrices.length > 0) {
+      sections.push(
+        '### 内部供应商历史底价参考（仅内部核算，对外报价前请先加价）\n' +
+        matchedSupplierPrices.map((sp) => {
+          const tierStr = sp.tiers.map((t) => `${t.moq}${t.unit}: ${sp.currency} ${t.unitPrice}`).join(' / ');
+          return `- **${sp.productName}**（${sp.size || '常规'} · ${sp.supplierName || '未填供应商'} · ${sp.quotedAt}）：${tierStr}${sp.leadTimeDays ? `｜交期 ${sp.leadTimeDays}` : ''}`;
+        }).join('\n'),
+      );
+    }
     answer = sections.length > 0
       ? sections.join('\n\n')
-      : '当前已审核知识库、对外口径表和产品目录中暂未检索到直接匹配的记录。建议核对关键词，或联系管理员补充并审核发布相关资料。';
+      : '当前已审核知识库、对外口径表、产品目录与供应商底价库中暂未检索到直接匹配的记录。建议核对关键词，或先在「价格体系」中录入供应商报价。';
   }
 
   const freshness = await knowledgeFreshness({ ...knowledge, context: {} }, actor);
@@ -1282,9 +1474,10 @@ export async function answerKnowledgeQuestion(question: string, actor: AuthUser)
     matchedDocs: matchedDocs.map(({ fullContent: _unused, ...rest }) => rest),
     matchedPolicies,
     matchedProducts,
+    matchedSupplierPrices,
     confidenceChecks: [
       { label: '答案限定于本项目已发布知识库与口径表', passed: matchedDocs.length > 0 || matchedPolicies.length > 0 },
-      { label: '已联动产品目录 SKU / 阶梯价 / MOQ', passed: matchedProducts.length > 0 },
+      { label: '已联动产品目录 SKU / 供应商历史底价', passed: matchedProducts.length > 0 || matchedSupplierPrices.length > 0 },
       { label: '所有引用口径均已老板拍板确认', passed: matchedPolicies.length > 0 && matchedPolicies.every((p) => p.confirmed) },
     ],
     suggestedQuestions,

@@ -1,7 +1,8 @@
 import { QUOTATION_CURRENCY_VALUES } from '@/constants';
 import type { QuotationCurrency } from '@/types';
 import * as React from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
+import { SupplierPricingPanel } from '@/components/agent/supplier-pricing-panel';
 import {
   Archive, ArrowRight, CheckCircle2, DollarSign, Download, FileSpreadsheet, Layers3, Loader2, PackageOpen, Pencil, Plus, ReceiptText, RefreshCw, Search, ShieldCheck, Trash2, Upload,
 } from 'lucide-react';
@@ -109,6 +110,11 @@ export function ProductsPage(): React.JSX.Element {
   usePageTitle('产品价格');
   const isAdmin = useAuthStore(selectIsAdmin);
   const project = useProjectStore((state) => state.activeProject);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab: 'supplier' | 'catalog' = searchParams.get('tab') === 'catalog' ? 'catalog' : 'supplier';
+  const setActiveTab = (next: 'supplier' | 'catalog') => {
+    setSearchParams(next === 'catalog' ? { tab: 'catalog' } : {});
+  };
   const [products, setProducts] = React.useState<Product[]>([]);
   const [total, setTotal] = React.useState(0);
   const [search, setSearch] = React.useState('');
@@ -282,15 +288,51 @@ export function ProductsPage(): React.JSX.Element {
 
   return <section className="workspace-page">
     <PageHeader
-      title="产品 / 规格 / 价格"
-      description="维护统一 SKU、规格和阶梯价，作为询盘报价的内部核对依据；价格目录不会自动变成客户承诺。"
-      actions={<>
+      title="产品与价格体系"
+      description={
+        activeTab === 'supplier'
+          ? '日常沉淀供应商底价（AI 一键拆解微信/Excel/PDF/截图），双模式实时试算客户报价，已同步接入知识库 AI 检索问答（底价严格仅内部可见）。'
+          : '维护标准化常备 SKU、外箱装箱参数、HS 编码和阶梯价，支持从供应商底价一键沉淀转入。'
+      }
+      actions={activeTab === 'catalog' ? <>
         <Button variant="ghost" size="sm" onClick={() => void load()} disabled={loading} aria-label="刷新产品目录"><RefreshCw className={loading ? 'h-4 w-4 animate-spin' : 'h-4 w-4'} /><span className="hidden sm:inline">刷新</span></Button>
         {isAdmin && <Button asChild variant="outline" size="sm"><a href={PRODUCT_IMPORT_TEMPLATE_URL} download="产品价格导入模板.xlsx"><Download className="h-4 w-4" /><span className="hidden sm:inline">下载模板</span></a></Button>}
         {isAdmin && <Button variant="outline" size="sm" onClick={openImportDialog}><Upload className="h-4 w-4" /><span className="hidden sm:inline">批量导入</span></Button>}
         {isAdmin && <Button size="sm" onClick={() => setEditing(makeEmptyDraft())}><Plus className="h-4 w-4" />新增产品</Button>}
-      </>}
+      </> : undefined}
     />
+
+    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-card px-3.5 py-2.5 shadow-xs">
+      <nav aria-label="产品价格视图" className="os-segmented flex-wrap">
+        <button
+          type="button"
+          aria-current={activeTab === 'supplier' ? 'page' : undefined}
+          onClick={() => setActiveTab('supplier')}
+          className={`os-segmented-item ${activeTab === 'supplier' ? 'os-segmented-item-active' : ''}`}
+        >
+          供应商底价与加价报价
+        </button>
+        <button
+          type="button"
+          aria-current={activeTab === 'catalog' ? 'page' : undefined}
+          onClick={() => setActiveTab('catalog')}
+          className={`os-segmented-item ${activeTab === 'catalog' ? 'os-segmented-item-active' : ''}`}
+        >
+          标准产品目录（SKU · {total}）
+        </button>
+      </nav>
+      <p className="text-xs text-muted-foreground">
+        定制询价先沉淀在「供应商底价」，做成常卖款后可一键「转 SKU」进入标准产品目录
+      </p>
+    </div>
+
+    {activeTab === 'supplier' ? (
+      <SupplierPricingPanel
+        onPromotedToSku={() => {
+          void load();
+        }}
+      />
+    ) : <>
 
     {/* Unified SKU & Tier-Pricing Telemetry Ribbon */}
     <div className="os-telemetry-strip">
@@ -655,6 +697,7 @@ export function ProductsPage(): React.JSX.Element {
       )}
     </aside>
     </div>
+    </>}
 
     <Dialog open={Boolean(editing)} onOpenChange={(open) => { if (!open) setEditing(null); }}>
       <DialogContent className="max-w-3xl"><DialogHeader><DialogTitle>{editing?.id ? '编辑产品' : '新增产品'}</DialogTitle><DialogDescription>产品目录是内部报价依据；客户可见价格仍以正式报价单为准。</DialogDescription></DialogHeader>
