@@ -1044,7 +1044,7 @@ export function OutreachAutomationPage(): React.JSX.Element {
             onToggleAutoPull={(next) => void handleToggleAutoPull(next)}
             onForceResumePaused={() => {
               if (!overview.config.enabled) {
-                toast.info('请先点击右上角「启动活系统」开启自动开发，再一键放行暂停队列');
+                toast.info('请先点击右上角「启动自动开发」，再一键放行暂停队列');
                 return;
               }
               const pausedIds = overview.queue.filter((r) => r.status === 'paused').slice(0, 100).map((r) => r.id);
@@ -1366,7 +1366,7 @@ export function OutreachAutomationPage(): React.JSX.Element {
                               ? '全部可发送邮件都在按计划等待发送，无需人工介入。'
                               : queueFilter === 'paused'
                                 ? '没有处于暂停状态的客户。'
-                                : canStart ? '点击上方「启动活系统」或「立即补位」，系统会自动从线索池领客并按买方工作日发送。' : '先配置并验证个人发件邮箱，再开启自动开发。'}
+                                : canStart ? '点击上方「启动自动开发」或「立即领客」，系统会自动从线索池领客并按买方工作日发送。' : '先配置并验证个人发件邮箱，再开启自动开发。'}
                         </p>
                       </div>
                     );

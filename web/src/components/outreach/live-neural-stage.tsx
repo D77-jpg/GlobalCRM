@@ -2,8 +2,9 @@ import * as React from 'react';
 import {
   Activity,
   Bot,
+  Box,
   CheckCircle2,
-  Gamepad2,
+  Loader2,
   MailCheck,
   Moon,
   Pause,
@@ -19,7 +20,8 @@ import {
   Zap,
 } from 'lucide-react';
 import type { OutreachLiveTelemetry } from '@/types/models';
-import { GtaTradeCityStage } from './gta-trade-city-stage';
+
+const TradeCampus3DStage = React.lazy(() => import('./trade-campus-3d-stage'));
 
 export interface LiveNeuralStageProps {
   telemetry: OutreachLiveTelemetry | null;
@@ -55,7 +57,7 @@ type NodeId =
   | 'crm';
 
 type AccentKey = 'cyan' | 'indigo' | 'violet' | 'amber' | 'emerald' | 'rose';
-type StageTheme = 'light' | 'dark' | 'gta';
+type StageTheme = 'light' | 'dark' | 'campus3d';
 
 interface FiberRoute {
   id: string;
@@ -252,7 +254,8 @@ export function LiveNeuralStage({
   const [skin, setSkin] = React.useState<StageTheme>(() => {
     try {
       const saved = window.localStorage.getItem(STORAGE_SKIN_KEY);
-      if (saved === 'dark' || saved === 'gta') return saved;
+      if (saved === 'dark' || saved === 'campus3d') return saved;
+      if (saved === 'gta') return 'campus3d';
       return 'light';
     } catch {
       return 'light';
@@ -272,24 +275,26 @@ export function LiveNeuralStage({
 
   const isDark = skin === 'dark';
 
-  const skinSwitcher = (
+  const viewSwitcher = (
     <div
       className={`inline-flex items-center rounded-lg border p-0.5 text-[11px] font-medium ${
-        skin === 'light'
-          ? 'border-stone-200 bg-stone-100/80 text-zinc-600'
-          : 'border-white/15 bg-white/5 text-slate-300'
+        skin === 'dark'
+          ? 'border-white/15 bg-white/5 text-slate-300'
+          : 'border-stone-200 bg-stone-100/85 text-zinc-600'
       }`}
       role="group"
-      aria-label="切换舞台视觉模式"
+      aria-label="切换运行视图模式"
     >
       <button
         type="button"
         onClick={() => selectSkin('light')}
-        title="暖白瓷釉 · 光缆玻璃"
+        title="暖白拓扑视图"
         className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition-all ${
           skin === 'light'
             ? 'bg-white text-zinc-900 shadow-xs'
-            : 'hover:text-white'
+            : skin === 'dark'
+              ? 'hover:text-white'
+              : 'hover:text-zinc-900'
         }`}
       >
         <Sun className="h-3 w-3" />
@@ -298,13 +303,11 @@ export function LiveNeuralStage({
       <button
         type="button"
         onClick={() => selectSkin('dark')}
-        title="深曜暗夜 · 神经指挥舱"
+        title="暗夜拓扑视图"
         className={`inline-flex items-center gap-1 rounded-md px-2 py-1 transition-all ${
           skin === 'dark'
-            ? 'bg-slate-800 text-cyan-200 shadow-xs'
-            : skin === 'light'
-              ? 'hover:text-zinc-900'
-              : 'hover:text-white'
+            ? 'bg-slate-800 text-sky-200 shadow-xs'
+            : 'hover:text-zinc-900'
         }`}
       >
         <Moon className="h-3 w-3" />
@@ -312,43 +315,52 @@ export function LiveNeuralStage({
       </button>
       <button
         type="button"
-        onClick={() => selectSkin('gta')}
-        title="GTA 外贸城 · 沉浸式实景剧场"
+        onClick={() => selectSkin('campus3d')}
+        title="3D 园区沙盘（Three.js 实时数字孪生）"
         className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition-all ${
-          skin === 'gta'
-            ? 'bg-gradient-to-r from-amber-400 to-orange-500 text-zinc-950 shadow-xs'
-            : skin === 'light'
-              ? 'text-amber-800 hover:bg-amber-100/70'
-              : 'text-amber-300 hover:bg-amber-500/20'
+          skin === 'campus3d'
+            ? 'bg-zinc-900 text-white shadow-xs dark:bg-sky-600'
+            : skin === 'dark'
+              ? 'text-sky-200 hover:bg-white/10'
+              : 'text-zinc-800 hover:bg-white/80'
         }`}
       >
-        <Gamepad2 className="h-3 w-3" />
-        <span>GTA城</span>
+        <Box className="h-3 w-3" />
+        <span>3D 沙盘</span>
       </button>
     </div>
   );
 
-  if (skin === 'gta') {
+  if (skin === 'campus3d') {
     return (
-      <GtaTradeCityStage
-        telemetry={telemetry}
-        loading={loading}
-        pulling={pulling}
-        togglingAutoPull={togglingAutoPull}
-        mailboxEmail={mailboxEmail}
-        mailboxReady={mailboxReady}
-        mailboxWarmupText={mailboxWarmupText}
-        actionNeededCount={actionNeededCount}
-        eligibleCount={eligibleCount}
-        skinSwitcher={skinSwitcher}
-        onPullProspects={onPullProspects}
-        onToggleAutoPull={onToggleAutoPull}
-        onForceResumePaused={onForceResumePaused}
-        onToggleRunning={onToggleRunning}
-        onOpenSettings={onOpenSettings}
-        onSelectQueueFilter={onSelectQueueFilter}
-        onRefresh={onRefresh}
-      />
+      <React.Suspense
+        fallback={
+          <div className="flex h-[540px] items-center justify-center gap-2 rounded-2xl border border-[#e6ddd0] bg-[#f7f2e9] text-sm text-zinc-600">
+            <Loader2 className="h-4 w-4 animate-spin" />
+            正在初始化 Three.js 3D 园区沙盘…
+          </div>
+        }
+      >
+        <TradeCampus3DStage
+          telemetry={telemetry}
+          loading={loading}
+          pulling={pulling}
+          togglingAutoPull={togglingAutoPull}
+          mailboxEmail={mailboxEmail}
+          mailboxReady={mailboxReady}
+          mailboxWarmupText={mailboxWarmupText}
+          actionNeededCount={actionNeededCount}
+          eligibleCount={eligibleCount}
+          viewSwitcher={viewSwitcher}
+          onPullProspects={onPullProspects}
+          onToggleAutoPull={onToggleAutoPull}
+          onForceResumePaused={onForceResumePaused}
+          onToggleRunning={onToggleRunning}
+          onOpenSettings={onOpenSettings}
+          onSelectQueueFilter={onSelectQueueFilter}
+          onRefresh={onRefresh}
+        />
+      </React.Suspense>
     );
   }
   const enabled = telemetry?.config.enabled ?? false;
@@ -625,7 +637,7 @@ export function LiveNeuralStage({
 
   return (
     <section
-      aria-label="自动开发活系统实时流水线"
+      aria-label="自动开发实时运行视图"
       className={`relative overflow-hidden rounded-2xl border transition-colors duration-500 ${
         isDark
           ? 'border-slate-800/90 bg-[#090d18] text-slate-100 shadow-[0_24px_60px_-24px_rgba(2,6,23,0.9)]'
@@ -731,7 +743,7 @@ export function LiveNeuralStage({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2">
               <h1 className={`text-sm font-bold tracking-tight ${isDark ? 'text-white' : 'text-zinc-900'}`}>
-                自动开发 · 活系统神经流水线
+                自动开发 · 实时运行视图
               </h1>
               {/* Live Heartbeat Pill + Animated ECG Wave */}
               <span
@@ -757,7 +769,7 @@ export function LiveNeuralStage({
                     className="nstage-heartbeat"
                   />
                 </svg>
-                {enabled ? 'LIVE · 自动运转中' : '待命 · 点击启动'}
+                {enabled ? '自动运行中' : '已暂停'}
               </span>
 
               {/* Mailbox Status Pill */}
@@ -821,7 +833,7 @@ export function LiveNeuralStage({
             }`}
           >
             <UserPlus className={`h-3.5 w-3.5 ${pulling ? 'animate-pulse' : ''}`} />
-            {pulling ? '领客中…' : '立即补位'}
+            {pulling ? '领客中…' : '立即领客'}
           </button>
 
           {/* One-Click Unblock Paused */}
@@ -854,8 +866,8 @@ export function LiveNeuralStage({
             发送设置
           </button>
 
-          {/* 3-Skin Segmented Switcher: Porcelain Prism | Obsidian Neon | GTA Trade City */}
-          {skinSwitcher}
+          {/* 3-View Segmented Switcher: Light Topology | Dark Topology | 3D Campus Sandbox */}
+          {viewSwitcher}
 
           {/* Refresh */}
           <button
@@ -878,11 +890,11 @@ export function LiveNeuralStage({
             className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition-all ${
               enabled
                 ? 'bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-600 hover:to-orange-600'
-                : 'bg-gradient-to-r from-emerald-500 via-teal-500 to-cyan-600 hover:brightness-105'
+                : 'bg-zinc-900 hover:bg-zinc-800 dark:bg-emerald-600 dark:hover:bg-emerald-500'
             }`}
           >
             {enabled ? <Pause className="h-3.5 w-3.5" /> : <Play className="h-3.5 w-3.5" />}
-            {enabled ? '暂停自动开发' : '启动活系统'}
+            {enabled ? '暂停自动开发' : '启动自动开发'}
           </button>
         </div>
       </div>
@@ -1469,7 +1481,7 @@ export function LiveNeuralStage({
                 ))
               ) : (
                 <span className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-zinc-500'}`}>
-                  流水线已就绪，点击右上角「启动活系统」或「立即补位」即可实时追踪每一步脉冲信号
+                  流水线已就绪，点击右上角「启动自动开发」或「立即领客」即可实时追踪每一步运行动态
                 </span>
               )}
             </div>
