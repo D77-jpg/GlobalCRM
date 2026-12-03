@@ -321,7 +321,7 @@ export function LiveNeuralStage({
       <button
         type="button"
         onClick={() => selectSkin('campus3d')}
-        title="3D 写实园区 · Blender GLB 建筑精模与实拍 HDRI"
+        title="3D 外贸办公大厅 · 4 岗位真实人物协作与工作流交接"
         className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-semibold transition-all ${
           skin === 'campus3d'
             ? 'bg-sky-600 text-white shadow-xs'
@@ -331,7 +331,7 @@ export function LiveNeuralStage({
         }`}
       >
         <Building2 className="h-3 w-3" />
-        <span>3D 园区</span>
+        <span>3D 办公厅</span>
       </button>
       <button
         type="button"
@@ -357,7 +357,7 @@ export function LiveNeuralStage({
         fallback={
           <div className="flex h-[540px] items-center justify-center gap-2 rounded-2xl border border-slate-800 bg-[#040814] text-sm text-slate-300">
             <Loader2 className="h-4 w-4 animate-spin" />
-            正在初始化 3D 写实园区精模…
+            正在初始化 3D 外贸办公大厅与团队人物…
           </div>
         }
       >
