@@ -105,7 +105,7 @@ export const dealRadarFeedbackHandler = asyncHandler(async (req: Request, res: R
   sendSuccess(res, await setDealRadarFeedback(input.dealId, input.suggestionKey, input.outcome, req.user!));
 });
 
-const APP_VERSION = '2.7.0';
+const APP_VERSION = '3.0.0';
 
 /** 不依赖数据库的存活探针：容器重启循环不应因为 Mongo 慢查询误杀进程。 */
 export const liveHandler = (_req: Request, res: Response) => {
