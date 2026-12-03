@@ -86,6 +86,19 @@ function formatPlannedDayLabel(plannedDay: string, today: string, localTime?: st
   return plannedDay.slice(5);
 }
 
+function getCustomerInitials(raw?: string): string {
+  const clean = (raw || '').trim();
+  if (!clean) return 'KH';
+  if (/[\u4e00-\u9fff]/.test(clean)) {
+    return clean.replace(/\s+/g, '').slice(0, 2);
+  }
+  const words = clean.split(/[\s&/.-]+/).filter(Boolean);
+  if (words.length >= 2) {
+    return (words[0][0] + words[1][0]).toUpperCase();
+  }
+  return clean.slice(0, 2).toUpperCase();
+}
+
 export type BattleDraft = {
   expectedVersion: number;
   note: string;
@@ -431,7 +444,6 @@ export function DailyBattleCard({
   cardNumber,
   totalCards,
   canStep,
-  upcomingCount,
   nextCompanyName,
   onPrevCard,
   onNextCard,
@@ -466,7 +478,6 @@ export function DailyBattleCard({
   const [savingFocus, setSavingFocus] = React.useState(false);
   const [disqualifying, setDisqualifying] = React.useState(false);
   const [localFocusTags, setLocalFocusTags] = React.useState<string[]>(info.customer.focusTags ?? []);
-  const [backdropFailed, setBackdropFailed] = React.useState(false);
 
   React.useEffect(() => {
     setRightTab('toolkit');
@@ -480,7 +491,6 @@ export function DailyBattleCard({
     setEnrichEmail('');
     setEnrichSocial('');
     setLocalFocusTags(info.customer.focusTags ?? []);
-    setBackdropFailed(false);
   }, [info.task.id, info.customer.email, info.customer.isGenericEmail, info.customer.focusTags]);
 
   const customer = info.customer;
@@ -720,13 +730,6 @@ export function DailyBattleCard({
 
   const quotationsCount = customer.quotations?.length ?? 0;
   const lettersCount = customer.recentLetters?.length ?? 0;
-  const backdropTheme = customer.visualBackdrop?.theme ?? 'general';
-  const backdropVariant = (((cardNumber - 1) % 15) + 15) % 15;
-  const customImageUrl = customer.visualBackdrop?.imageUrl;
-  const isCustomPhoto = Boolean(customImageUrl) && !backdropFailed;
-  const backdropSrc = backdropFailed
-    ? ''
-    : customImageUrl || `/assets/deck/${backdropTheme}-${backdropVariant}.jpg`;
 
   const dealStageIdx = resolveDealStageIndex(customer.status || 'pending', quotationsCount, lettersCount);
   const stageLabel = CUSTOMER_STAGE_LABEL[customer.status || 'pending'] ?? '待开发';
@@ -739,248 +742,236 @@ export function DailyBattleCard({
         ? '高潜力'
         : '重点跟进';
 
+  const primaryTitle = customer.company?.trim() || customer.name?.trim() || '';
+  const contactNameTrimmed = customer.name?.trim() || '';
+  const showContactInSubtitle =
+    Boolean(contactNameTrimmed) &&
+    contactNameTrimmed.toLowerCase() !== primaryTitle.toLowerCase();
+  const hasSubtitle = Boolean(showContactInSubtitle || customer.title?.trim() || customer.industry?.trim());
+
   const heroTags = React.useMemo(() => {
     const tags: string[] = [];
-    if (customer.industry?.trim()) tags.push(customer.industry.trim());
+    const industryTrim = customer.industry?.trim();
     if (customer.interestedProducts?.trim()) {
       const firstProd = customer.interestedProducts.split(/[，,;；/]/)[0]?.trim();
-      if (firstProd && firstProd !== customer.industry?.trim()) tags.push(firstProd);
+      if (firstProd && firstProd !== industryTrim) tags.push(firstProd);
     }
     if (customer.grade?.trim()) tags.push(`${customer.grade.trim()} 级`);
+    for (const focus of localFocusTags) {
+      if (tags.length >= 3) break;
+      if (focus && !tags.includes(focus)) tags.push(focus);
+    }
     return tags.slice(0, 3);
-  }, [customer.industry, customer.interestedProducts, customer.grade]);
+  }, [customer.industry, customer.interestedProducts, customer.grade, localFocusTags]);
+
+  const hasHeroMetaRow = Boolean(countryEntry || customer.country || localClock || heroTags.length > 0);
+  const formattedCardNum = String(cardNumber).padStart(2, '0');
 
   return (
     <div className="daily-luxury-shell min-w-0" data-testid="daily-battle-card-body">
-      {/* Dynamic Multi-Workspace Editorial Stage + Full-Width Hero Card + 5-Stage Progression Ribbon */}
-      <div className="deck-stage px-3.5 pb-6 pt-4 sm:px-5 sm:pb-7 sm:pt-5" data-testid="daily-3d-deck-stage">
-        {/* Subtle Theme-Matched Silk Wave Flourish along Stage Floor */}
-        <svg
-          className="pointer-events-none absolute inset-x-0 bottom-0 h-20 w-full opacity-55 dark:opacity-15"
-          viewBox="0 0 1200 120"
-          preserveAspectRatio="none"
-          aria-hidden
-        >
-          <path
-            d="M0,78 C240,122 440,26 700,72 C930,112 1080,44 1200,66"
-            fill="none"
-            stroke="var(--dk-wave-1)"
-            strokeWidth="1.5"
-          />
-          <path
-            d="M0,96 C290,46 530,118 820,76 C1000,50 1120,92 1200,82"
-            fill="none"
-            stroke="var(--dk-wave-2)"
-            strokeWidth="1"
-          />
-        </svg>
+      {/* Plan A — Minimal Editorial White Hero Card with Top Theme Accent Bar */}
+      <div className="deck-stage px-3.5 pt-3.5 sm:px-5 sm:pt-5" data-testid="daily-3d-deck-stage">
+        <div key={info.task.id} className="deck-3d-hero">
+          <div className="deck-hero-accent-bar" aria-hidden />
 
-        <div className="relative z-10 w-full">
-          {/* Left Floating Arrow hugging the card edge (Desktop) */}
-          <button
-            type="button"
-            disabled={!canStep}
-            onClick={onPrevCard}
-            aria-label={t('battleCard.prevCard')}
-            className="hidden h-9 w-9 items-center justify-center rounded-full border border-border/80 bg-white/92 text-foreground shadow-md backdrop-blur-md transition-all hover:scale-105 hover:border-foreground hover:bg-foreground hover:text-background disabled:opacity-35 dark:border-border dark:bg-card/92 dark:text-foreground sm:absolute sm:-left-3.5 sm:top-1/2 sm:z-20 sm:inline-flex sm:-translate-y-1/2"
-          >
-            <ChevronLeft className="h-4 w-4" aria-hidden />
-          </button>
+          {/* Top Identity Row + Inline Stepper & View Customer Actions */}
+          <div className="flex flex-wrap items-start justify-between gap-4 px-4 pb-4 pt-4 sm:px-6 sm:pb-4 sm:pt-5">
+            <div className="flex min-w-0 flex-1 items-start gap-3.5">
+              <div
+                className="deck-hero-avatar flex h-11 w-11 shrink-0 items-center justify-center rounded-xl text-sm font-bold tracking-tight select-none"
+                aria-hidden
+              >
+                {getCustomerInitials(primaryTitle)}
+              </div>
 
-          {/* Symmetrical Stacked Card Container aligned flush with lower 2-card grid */}
-          <div className="deck-3d-stack min-w-0">
-            {upcomingCount >= 2 ? <div className="deck-3d-layer-2" aria-hidden /> : null}
-            {upcomingCount >= 1 ? (
-              <button
-                type="button"
-                onClick={onNextCard}
-                title={nextCompanyName ? `${t('battleCard.nextCard')}：${nextCompanyName}` : t('battleCard.nextCard')}
-                aria-label={nextCompanyName ? `${t('battleCard.nextCard')}：${nextCompanyName}` : t('battleCard.nextCard')}
-                className="deck-3d-layer-1 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              />
-            ) : null}
-
-            {/* Active Front Editorial Espresso Card */}
-            <div key={info.task.id} className="deck-3d-hero">
-              {/* 4-Tier Dynamic Backdrop Photo Layer */}
-              {backdropSrc ? (
-                <img
-                  src={backdropSrc}
-                  alt=""
-                  aria-hidden
-                  onError={() => setBackdropFailed(true)}
-                  className={cn(
-                    'pointer-events-none absolute inset-y-0 right-0 h-full select-none object-cover',
-                    isCustomPhoto ? 'w-full sm:w-[60%]' : 'w-full object-right',
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="break-words text-lg font-bold tracking-tight text-foreground sm:text-[1.25rem] sm:leading-7">
+                    {primaryTitle}
+                  </h2>
+                  <span
+                    className={cn(
+                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
+                      mStyle.pill,
+                    )}
+                  >
+                    <span className={cn('h-1.5 w-1.5 rounded-full', mStyle.dot)} aria-hidden />
+                    {t(`coop.mission.${mission}`)}
+                  </span>
+                  {isCompleted ? (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-status-developed/25 bg-status-developed/10 px-2.5 py-0.5 text-[11px] font-semibold text-status-developed">
+                      <CheckCircle2 className="h-3 w-3" aria-hidden />
+                      {t('daily.completed')}
+                    </span>
+                  ) : (
+                    <WorkStatusBadge status={info.task.status} surface="light" />
                   )}
-                />
-              ) : null}
-              <div className="deck-hero-photo-scrim pointer-events-none absolute inset-0" aria-hidden />
-              <div className="deck-hero-bottom-scrim pointer-events-none absolute inset-0" aria-hidden />
+                </div>
 
-              {/* Top + Main Identity Area */}
-              <div className="relative z-10 px-5 pb-4 pt-5 sm:px-8 sm:pb-5 sm:pt-5">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0 max-w-xl flex-1 space-y-2.5">
-                    {/* Eyebrow Pills */}
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="inline-flex items-center rounded-full border border-white/15 bg-black/35 px-2.5 py-0.5 text-[11px] font-semibold tabular-nums text-[#f6ece0] backdrop-blur-sm">
-                        {t('battleCard.cardIndex', { index: String(cardNumber).padStart(2, '0'), total: totalCards })}
-                      </span>
-                      <span className={cn('inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold backdrop-blur-sm', mStyle.glassPill)}>
-                        <span className={cn('h-1.5 w-1.5 rounded-full', mStyle.dot)} aria-hidden />
-                        {t(`coop.mission.${mission}`)}
-                      </span>
-                      {isCompleted ? (
-                        <span className="inline-flex items-center gap-1 rounded-full border border-emerald-300/45 bg-emerald-500/25 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-100">
-                          <CheckCircle2 className="h-3 w-3" aria-hidden />
-                          {t('daily.completed')}
-                        </span>
-                      ) : (
-                        <WorkStatusBadge status={info.task.status} surface="dark" />
-                      )}
-                    </div>
+                {hasSubtitle ? (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    {showContactInSubtitle ? (
+                      <strong className="font-medium text-foreground">{contactNameTrimmed}</strong>
+                    ) : null}
+                    {customer.title?.trim()
+                      ? `${showContactInSubtitle ? ' · ' : ''}${customer.title.trim()}`
+                      : ''}
+                    {customer.industry?.trim()
+                      ? `${showContactInSubtitle || customer.title?.trim() ? ' · ' : ''}${customer.industry.trim()}`
+                      : ''}
+                  </p>
+                ) : null}
 
-                    {/* Company Name & Buyer Subtitle */}
-                    <div>
-                      <div className="flex items-center gap-2">
-                        <h2 className="break-words text-xl font-bold tracking-tight text-white sm:text-[1.5rem] sm:leading-8">
-                          {customer.company || customer.name}
-                        </h2>
-                        <Link
-                          to={customerDetailPath(info.task.customerId)}
-                          aria-label={t('daily.customer')}
-                          className="text-stone-300/80 transition-colors hover:text-amber-200"
-                        >
-                          <ExternalLink className="h-4 w-4" aria-hidden />
-                        </Link>
-                      </div>
-                      <p className="mt-0.5 text-xs text-stone-200/85">
-                        <strong className="font-medium text-white">{customer.name}</strong>
-                        {customer.title ? ` · ${customer.title}` : ''}
-                        {customer.industry ? ` · ${customer.industry}` : ''}
-                      </p>
-                    </div>
-
-                    {/* Warm Frosted Attribute Tags */}
-                    <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      {countryEntry || customer.country || localClock ? (
-                        <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-black/30 px-2.5 py-0.5 text-[11px] font-medium text-stone-100 backdrop-blur-sm">
-                          <CountryFlag value={customer.country} />
-                          <span>{countryEntry?.name || customer.country || ''}</span>
-                          {localClock ? (
-                            <>
-                              <span className="opacity-55">·</span>
-                              <span className="tabular-nums">{localClock.time}</span>
-                              {localClock.working ? (
+                {hasHeroMetaRow ? (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+                    {countryEntry || customer.country || localClock ? (
+                      <span
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium',
+                          localClock?.working
+                            ? 'border-emerald-500/30 bg-emerald-500/[0.08] text-emerald-800 dark:text-emerald-300'
+                            : 'border-border bg-surface/75 text-foreground/85',
+                        )}
+                      >
+                        <CountryFlag value={customer.country} />
+                        <span>{countryEntry?.name || customer.country || ''}</span>
+                        {localClock ? (
+                          <>
+                            <span className="opacity-45">·</span>
+                            <span className="tabular-nums">{localClock.time}</span>
+                            {localClock.working ? (
+                              <>
                                 <span
-                                  className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_#34d399]"
+                                  className="inline-block h-1.5 w-1.5 rounded-full bg-emerald-500 shadow-[0_0_0_3px_rgba(16,185,129,0.2)]"
                                   aria-label={t('battleCard.workingHours')}
                                 />
-                              ) : null}
-                            </>
-                          ) : null}
-                        </span>
-                      ) : null}
-                      {heroTags.map((tag) => (
-                        <span
-                          key={tag}
-                          className="inline-flex max-w-[240px] truncate rounded-full border border-white/12 bg-white/10 px-2.5 py-0.5 text-[11px] font-medium text-stone-100/95 backdrop-blur-sm"
-                        >
-                          {tag}
-                        </span>
-                      ))}
-                    </div>
+                                <span>此刻上班</span>
+                              </>
+                            ) : null}
+                          </>
+                        ) : null}
+                      </span>
+                    ) : null}
+                    {heroTags.map((tag) => (
+                      <span
+                        key={tag}
+                        className="inline-flex max-w-[220px] truncate rounded-full border border-border/85 bg-surface/75 px-2.5 py-0.5 text-[11px] font-medium text-foreground/85"
+                      >
+                        {tag}
+                      </span>
+                    ))}
                   </div>
+                ) : null}
+              </div>
+            </div>
 
-                  {/* Top-Right Frosted View Customer Button */}
-                  <Link
-                    to={customerDetailPath(info.task.customerId)}
-                    className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-full border border-white/22 bg-black/30 px-3.5 text-xs font-medium text-[#fdf7ef] backdrop-blur-md transition-colors hover:border-amber-200/50 hover:bg-black/50"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" aria-hidden />
-                    <span>{t('daily.customer')}</span>
-                    <ChevronRight className="h-3.5 w-3.5 opacity-80" aria-hidden />
-                  </Link>
-                </div>
+            {/* Top-Right Compact Stepper (< 01 / 15 >) + View Customer */}
+            <div className="flex shrink-0 items-center gap-2">
+              <div className="inline-flex h-8 items-center overflow-hidden rounded-lg border border-border bg-card shadow-xs">
+                <button
+                  type="button"
+                  disabled={!canStep}
+                  onClick={onPrevCard}
+                  aria-label={t('battleCard.prevCard')}
+                  title={t('battleCard.prevCard')}
+                  className="inline-flex h-full w-7 items-center justify-center text-muted-foreground transition-colors hover:bg-surface hover:text-foreground disabled:opacity-35"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" aria-hidden />
+                </button>
+                <span className="inline-flex h-full items-center border-x border-border/80 px-2.5 text-[11.5px] font-semibold tabular-nums text-foreground">
+                  {formattedCardNum} / {totalCards}
+                </span>
+                <button
+                  type="button"
+                  disabled={!canStep}
+                  onClick={onNextCard}
+                  aria-label={t('battleCard.nextCard')}
+                  title={nextCompanyName ? `${t('battleCard.nextCard')}：${nextCompanyName}` : t('battleCard.nextCard')}
+                  className="inline-flex h-full w-7 items-center justify-center text-muted-foreground transition-colors hover:bg-surface hover:text-foreground disabled:opacity-35"
+                >
+                  <ChevronRight className="h-3.5 w-3.5" aria-hidden />
+                </button>
               </div>
 
-              {/* Bottom Glass Telemetry + Illuminated 5-Stage Theme-Matched Progression Ribbon */}
-              <div className="relative z-10 grid gap-3 rounded-b-[1.2rem] border-t border-white/12 bg-black/30 px-5 py-3 backdrop-blur-md lg:grid-cols-[minmax(0,0.96fr)_minmax(0,1.04fr)] lg:items-center sm:px-8">
-                {/* Left 3 Commercial Metrics */}
-                <div className="grid grid-cols-3 gap-2">
-                  <div className="min-w-0">
-                    <p className="flex items-center gap-1 text-[10px] text-stone-300/85">
-                      <Target className="h-3 w-3 shrink-0" style={{ color: 'var(--dk-accent-icon)' }} aria-hidden />
-                      <span>当前阶段</span>
-                    </p>
-                    <p className="mt-0.5 truncate text-xs font-semibold text-white">{stageLabel}</p>
-                  </div>
-                  <div className="min-w-0">
-                    <p className="flex items-center gap-1 text-[10px] text-stone-300/85">
-                      <Calendar className="h-3 w-3 shrink-0" style={{ color: 'var(--dk-accent-icon)' }} aria-hidden />
-                      <span>计划跟进</span>
-                    </p>
-                    <p className="mt-0.5 truncate text-xs font-semibold tabular-nums text-white">{plannedLabel}</p>
-                  </div>
-                  <div className="min-w-0">
-                    <p className="flex items-center gap-1 text-[10px] text-stone-300/85">
-                      <BarChart3 className="h-3 w-3 shrink-0" style={{ color: 'var(--dk-accent-icon)' }} aria-hidden />
-                      <span>客户潜力</span>
-                    </p>
-                    <p className="mt-0.5 truncate text-xs font-semibold text-white">{potentialLabel}</p>
-                  </div>
-                </div>
-
-                {/* Right 5-Stage Dynamic Accent Stepper */}
-                <div className="relative flex items-center justify-between pt-1 lg:pl-4 lg:pt-0" aria-label="商机推进阶段">
-                  <div
-                    className="pointer-events-none absolute left-4 right-4 top-[11px] h-px bg-gradient-to-r from-white/45 via-white/30 to-white/15 lg:left-8"
-                    aria-hidden
-                  />
-                  {DEAL_STAGES.map((label, idx) => {
-                    const reached = idx < dealStageIdx;
-                    const current = idx === dealStageIdx;
-                    return (
-                      <div key={label} className="relative z-10 flex flex-col items-center gap-1">
-                        <span
-                          className={cn(
-                            'flex h-3.5 w-3.5 items-center justify-center rounded-full border transition-all',
-                            current
-                              ? 'deck-stage-orb-active'
-                              : reached
-                                ? 'deck-stage-orb-reached'
-                                : 'border-white/35 bg-black/45',
-                          )}
-                        >
-                          {current ? <span className="h-1.5 w-1.5 rounded-full bg-white" /> : null}
-                        </span>
-                        <span
-                          className={cn(
-                            'whitespace-nowrap text-[10px] leading-none',
-                            current ? 'font-semibold text-white' : reached ? 'text-stone-200/85' : 'text-stone-400/85',
-                          )}
-                        >
-                          {label}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
+              <Link
+                to={customerDetailPath(info.task.customerId)}
+                className="inline-flex h-8 shrink-0 items-center gap-1.5 rounded-lg border border-border bg-card px-3 text-xs font-semibold text-foreground shadow-xs transition-colors hover:border-foreground/50 hover:bg-surface"
+              >
+                <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
+                <span>{t('daily.customer')}</span>
+              </Link>
             </div>
           </div>
 
-          {/* Right Floating Arrow hugging the card edge (Desktop) */}
-          <button
-            type="button"
-            disabled={!canStep}
-            onClick={onNextCard}
-            aria-label={t('battleCard.nextCard')}
-            className="hidden h-9 w-9 items-center justify-center rounded-full border border-border/80 bg-white/92 text-foreground shadow-md backdrop-blur-md transition-all hover:scale-105 hover:border-foreground hover:bg-foreground hover:text-background disabled:opacity-35 dark:border-border dark:bg-card/92 dark:text-foreground sm:absolute sm:-right-3.5 sm:top-1/2 sm:z-20 sm:inline-flex sm:-translate-y-1/2"
-          >
-            <ChevronRight className="h-4 w-4" aria-hidden />
-          </button>
+          {/* Clean Light Footer Band: 3 Key Metrics + Crisp 5-Stage Progress */}
+          <div className="deck-hero-foot grid gap-3.5 border-t border-border/70 px-4 py-3 sm:px-6 lg:grid-cols-[minmax(0,0.92fr)_minmax(0,1.08fr)] lg:items-center">
+            <div className="grid grid-cols-3 gap-2 sm:divide-x sm:divide-border/75">
+              <div className="min-w-0 sm:pr-3">
+                <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <Target className="h-3 w-3 shrink-0" aria-hidden />
+                  <span>当前阶段</span>
+                </p>
+                <p className="mt-0.5 truncate text-[13px] font-bold text-foreground">{stageLabel}</p>
+              </div>
+              <div className="min-w-0 sm:px-3">
+                <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <Calendar className="h-3 w-3 shrink-0" aria-hidden />
+                  <span>计划跟进</span>
+                </p>
+                <p className="mt-0.5 truncate text-[13px] font-bold tabular-nums text-foreground">{plannedLabel}</p>
+              </div>
+              <div className="min-w-0 sm:pl-3">
+                <p className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                  <BarChart3 className="h-3 w-3 shrink-0" aria-hidden />
+                  <span>客户潜力</span>
+                </p>
+                <p className="mt-0.5 truncate text-[13px] font-bold text-foreground">{potentialLabel}</p>
+              </div>
+            </div>
+
+            <div className="relative flex items-center justify-between pt-0.5 lg:pl-4 lg:pt-0" aria-label="商机推进阶段">
+              <div
+                className="pointer-events-none absolute left-5 right-5 top-[10px] h-[2px] bg-border/85 lg:left-9"
+                aria-hidden
+              />
+              {DEAL_STAGES.map((label, idx) => {
+                const reached = idx < dealStageIdx;
+                const current = idx === dealStageIdx;
+                return (
+                  <div key={label} className="relative z-10 flex flex-col items-center gap-1.5">
+                    <span
+                      className={cn(
+                        'flex h-[18px] w-[18px] items-center justify-center rounded-full border-2 transition-all',
+                        current
+                          ? 'deck-stage-dot-current'
+                          : reached
+                            ? 'deck-stage-dot-reached'
+                            : 'border-border bg-card',
+                      )}
+                    >
+                      {reached ? (
+                        <Check className="h-2.5 w-2.5 stroke-[3]" aria-hidden />
+                      ) : current ? (
+                        <span className="deck-stage-dot-core h-1.5 w-1.5 rounded-full" />
+                      ) : null}
+                    </span>
+                    <span
+                      className={cn(
+                        'whitespace-nowrap text-[11px] leading-none',
+                        current
+                          ? 'deck-stage-label-current font-bold'
+                          : reached
+                            ? 'font-medium text-foreground/75'
+                            : 'text-muted-foreground',
+                      )}
+                    >
+                      {label}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
         </div>
       </div>
 
