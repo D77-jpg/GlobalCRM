@@ -228,14 +228,14 @@ function nextMonday(baseDay: string): string {
   return new Date(baseMs + delta * 86_400_000).toISOString().slice(0, 10);
 }
 
-const FOCUS_TAG_OPTIONS = [
-  '支持小单试销',
-  '环保与品质认证',
-  '快速打样',
-  '定制印字与工艺',
-  '稳定交期',
-  '价格敏感/阶梯价',
-] as const;
+type HumanToolKey = 'closing' | 'cross_channel' | 'gatekeeper';
+
+function resolveDefaultTool(mission?: SalesWorkCoopMission): HumanToolKey {
+  if (mission === 'closing' || mission === 'gatekeeper' || mission === 'cross_channel') {
+    return mission;
+  }
+  return 'cross_channel';
+}
 
 type ScriptRole = 'buyer' | 'boss';
 type ScriptLang = 'en' | 'local';
@@ -463,8 +463,8 @@ export function DailyBattleCard({
   onDisqualifyDone,
 }: DailyBattleCardProps): React.JSX.Element {
   const { t } = useI18n();
-  const [rightTab, setRightTab] = React.useState<'toolkit' | 'intel' | 'draft'>('toolkit');
-  const [activeTool, setActiveTool] = React.useState<SalesWorkCoopMission>(info.customer.mission ?? 'bespoke');
+  const [rightTab, setRightTab] = React.useState<'toolkit' | 'intel'>('toolkit');
+  const [activeTool, setActiveTool] = React.useState<HumanToolKey>(() => resolveDefaultTool(info.customer.mission));
   const [scriptCh, setScriptCh] = React.useState<'wa' | 'li' | 'phone'>('wa');
   const [scriptRole, setScriptRole] = React.useState<ScriptRole>('buyer');
   const [scriptLang, setScriptLang] = React.useState<ScriptLang>('en');
@@ -476,13 +476,11 @@ export function DailyBattleCard({
   const [enrichSocial, setEnrichSocial] = React.useState('');
   const [savingContact, setSavingContact] = React.useState(false);
   const [lookingUpContact, setLookingUpContact] = React.useState(false);
-  const [savingFocus, setSavingFocus] = React.useState(false);
   const [disqualifying, setDisqualifying] = React.useState(false);
-  const [localFocusTags, setLocalFocusTags] = React.useState<string[]>(info.customer.focusTags ?? []);
 
   React.useEffect(() => {
     setRightTab('toolkit');
-    setActiveTool(info.customer.mission ?? 'bespoke');
+    setActiveTool(resolveDefaultTool(info.customer.mission));
     setScriptCh('wa');
     setScriptRole('buyer');
     setScriptLang('en');
@@ -492,11 +490,11 @@ export function DailyBattleCard({
     setEnrichTitle('');
     setEnrichEmail('');
     setEnrichSocial('');
-    setLocalFocusTags(info.customer.focusTags ?? []);
-  }, [info.task.id, info.customer.mission, info.customer.email, info.customer.isGenericEmail, info.customer.focusTags]);
+  }, [info.task.id, info.customer.mission, info.customer.email, info.customer.isGenericEmail]);
 
   const customer = info.customer;
   const mission: SalesWorkCoopMission = customer.mission ?? 'bespoke';
+  const recommendedTool: HumanToolKey = resolveDefaultTool(mission);
   const mStyle = MISSION_STYLE[mission];
   const activeToolStyle = MISSION_STYLE[activeTool];
   const activeAnalysis: SalesWorkAnalysisSnapshot | null = aiState?.result ?? customer.latestAnalysis ?? null;
@@ -669,31 +667,6 @@ export function DailyBattleCard({
     }
   }
 
-  async function handleToggleFocusTag(tag: string) {
-    if (savingFocus || isCompleted) return;
-    const active = localFocusTags.includes(tag);
-    const nextTags = active ? localFocusTags.filter((item) => item !== tag) : [...localFocusTags, tag];
-    const curatedOnly = nextTags.filter((item) =>
-      (FOCUS_TAG_OPTIONS as readonly string[]).includes(item),
-    );
-    setLocalFocusTags(nextTags);
-    setSavingFocus(true);
-    try {
-      await apiPost(
-        `/sales-work/${info.task.id}/synergy`,
-        { action: 'save_focus', tags: curatedOnly },
-        { headers: projectId ? { 'x-project-id': projectId } : undefined },
-      );
-      toast.success(t('coop.focusSaved'));
-      await onCustomerUpdated();
-    } catch (error) {
-      setLocalFocusTags(customer.focusTags ?? []);
-      toast.error(toErrorMessage(error, t('daily.error')));
-    } finally {
-      setSavingFocus(false);
-    }
-  }
-
   async function handleDisqualify() {
     if (disqualifying || busy || isCompleted) return;
     setDisqualifying(true);
@@ -760,12 +733,12 @@ export function DailyBattleCard({
       if (firstProd && firstProd !== industryTrim) tags.push(firstProd);
     }
     if (customer.grade?.trim()) tags.push(`${customer.grade.trim()} 级`);
-    for (const focus of localFocusTags) {
+    for (const focus of customer.focusTags ?? []) {
       if (tags.length >= 3) break;
       if (focus && !tags.includes(focus)) tags.push(focus);
     }
     return tags.slice(0, 3);
-  }, [customer.industry, customer.interestedProducts, customer.grade, localFocusTags]);
+  }, [customer.industry, customer.interestedProducts, customer.grade, customer.focusTags]);
 
   const hasHeroMetaRow = Boolean(countryEntry || customer.country || localClock || heroTags.length > 0);
   const formattedCardNum = String(cardNumber).padStart(2, '0');
@@ -1254,7 +1227,7 @@ export function DailyBattleCard({
             </p>
           ) : null}
 
-          {/* 3-Tab Right Workspace: Mission Toolkit (default) | AI Intel | AI Pre-Draft */}
+          {/* 2-Tab Right Workspace: Follow-up Tools (non-cold-email human work) | Customer Brief */}
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/80">
               <div className="flex items-center gap-4">
@@ -1284,19 +1257,6 @@ export function DailyBattleCard({
                   <Sparkles className="mr-1 inline h-3.5 w-3.5 text-muted-foreground" aria-hidden />
                   {t('battleCard.tabIntel')}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setRightTab('draft')}
-                  className={cn(
-                    '-mb-px border-b-2 pb-2 text-xs font-semibold transition-colors',
-                    rightTab === 'draft'
-                      ? 'border-foreground text-foreground'
-                      : 'border-transparent text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  <Mail className="mr-1 inline h-3.5 w-3.5 text-muted-foreground" aria-hidden />
-                  {t('battleCard.tabDraft')}
-                </button>
               </div>
 
               <Button
@@ -1318,18 +1278,17 @@ export function DailyBattleCard({
             <div className="pt-3 space-y-2.5" data-testid="battle-card-mission-toolkit">
               {rightTab === 'toolkit' ? (
                 <>
-                {/* Switchable Tool Selector — defaults to recommended mission, all 4 tools always accessible */}
+                {/* 3 Non-Cold-Email Human Tools: Social Icebreaker | Find Decision-Maker | Advance Quote */}
                 <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="跟进工具切换">
                   {(
                     [
-                      ['closing', '商机推进'],
-                      ['cross_channel', '社媒话术'],
-                      ['gatekeeper', '补充联系人'],
-                      ['bespoke', '重点策略'],
+                      ['cross_channel', '社媒破冰'],
+                      ['gatekeeper', '找采购负责人'],
+                      ['closing', '推进报价'],
                     ] as const
                   ).map(([toolKey, label]) => {
                     const selected = activeTool === toolKey;
-                    const recommended = mission === toolKey;
+                    const recommended = recommendedTool === toolKey;
                     return (
                       <button
                         key={toolKey}
@@ -1612,7 +1571,7 @@ export function DailyBattleCard({
                       </Button>
                     </div>
                   </form>
-                ) : activeTool === 'closing' ? (
+                ) : (
                   <div className={cn('rounded-lg border p-3', activeToolStyle.box)}>
                     <p className={cn('mb-1 text-xs font-semibold', activeToolStyle.accent)}>{t('coop.closeTitle')}</p>
                     <p className="mb-2.5 text-xs leading-5 text-muted-foreground">
@@ -1624,14 +1583,6 @@ export function DailyBattleCard({
                           <ReceiptText className="h-3.5 w-3.5" aria-hidden />
                           {t('coop.closeOpenQuotes')}
                         </Link>
-                      </Button>
-                      <Button variant="outline" size="sm" className="h-8 text-xs" onClick={onOpenFollowUpDialog}>
-                        <NotebookPen className="h-3.5 w-3.5" aria-hidden />
-                        {t('coop.closeLogAction')}
-                      </Button>
-                      <Button variant="outline" size="sm" className="h-8 text-xs" onClick={() => onOpenLetterDialog(Boolean(activeAnalysis?.emailDraft))}>
-                        <Mail className="h-3.5 w-3.5" aria-hidden />
-                        {t('coop.closeBespokeMail')}
                       </Button>
                       <Button
                         type="button"
@@ -1645,92 +1596,7 @@ export function DailyBattleCard({
                       </Button>
                     </div>
                   </div>
-                ) : (
-                  <div className={cn('rounded-lg border p-3', activeToolStyle.box)}>
-                    <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                      <p className={cn('text-xs font-semibold', activeToolStyle.accent)}>{t('coop.bespokeTitle')}</p>
-                      <a
-                        href={linkedInSearchHref}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-card px-2 text-[11px] font-medium text-foreground/90 transition-colors hover:border-[#0A66C2]/60 hover:text-[#0A66C2]"
-                      >
-                        <LinkedInIcon className="h-3 w-3" />
-                        <span>{t('coop.searchLinkedIn')}</span>
-                      </a>
-                    </div>
-                    <p className="mb-2.5 text-xs leading-5 text-muted-foreground">
-                      {customer.coop?.humanGuidance}
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-8 bg-card text-xs"
-                        onClick={() => {
-                          onEdit({
-                            note: (draft.note ? `${draft.note}\n` : '') + '跟进策略：保持自动邮件跟进，并配合社媒与实拍资料触达。',
-                          });
-                          toast.success(t('coop.bespokeCombo'));
-                        }}
-                      >
-                        {t('coop.bespokeCombo')}
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="h-8 bg-card text-xs"
-                        onClick={() => {
-                          onEdit({
-                            note: (draft.note ? `${draft.note}\n` : '') + '跟进策略：重点客户转为人工专攻，准备定制资料与试单方案。',
-                          });
-                          toast.success(t('coop.bespokeSolo'));
-                        }}
-                      >
-                        {t('coop.bespokeSolo')}
-                      </Button>
-                      <Button
-                        size="sm"
-                        className="h-8 text-xs"
-                        onClick={() => onOpenLetterDialog(Boolean(activeAnalysis?.emailDraft))}
-                      >
-                        <Mail className="h-3.5 w-3.5" aria-hidden />
-                        {t('coop.bespokeMail')}
-                      </Button>
-                    </div>
-                  </div>
                 )}
-
-                {/* Buying Focus Chips (Feeds Verified Selling Points Back Into Automated Follow-Ups) */}
-                <div className="rounded-lg border border-border/75 bg-surface/35 px-3 py-2" data-testid="battle-card-focus-chips">
-                  <div className="mb-1.5 flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-medium text-muted-foreground">{t('coop.focusTitle')}</span>
-                    {savingFocus ? <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" aria-hidden /> : null}
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {FOCUS_TAG_OPTIONS.map((tag) => {
-                      const selected = localFocusTags.includes(tag);
-                      return (
-                        <button
-                          key={tag}
-                          type="button"
-                          disabled={savingFocus || isCompleted}
-                          aria-pressed={selected}
-                          onClick={() => void handleToggleFocusTag(tag)}
-                          className={cn(
-                            'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors disabled:opacity-50',
-                            selected
-                              ? 'border-foreground bg-foreground text-background'
-                              : 'border-border/85 bg-card text-foreground/80 hover:border-foreground/45 hover:bg-surface/80 hover:text-foreground',
-                          )}
-                        >
-                          {selected ? <Check className="h-3 w-3 shrink-0" aria-hidden /> : null}
-                          <span>{tag}</span>
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
 
                 {/* Approved Project Trust Assets Quick-Copy Strip (Scoped Strictly to Active Project) */}
                 {customer.trustAssets && customer.trustAssets.length > 0 ? (
@@ -1765,101 +1631,68 @@ export function DailyBattleCard({
                 <p role="alert" className="rounded-lg border border-destructive/30 bg-destructive/5 p-3 text-xs text-destructive">
                   {aiState.error}
                 </p>
-              ) : rightTab === 'intel' ? (
-                activeAnalysis ? (
-                  <div className="grid gap-2.5 sm:grid-cols-2">
-                    <div className="rounded-lg border border-border/80 bg-surface/50 p-2.5">
-                      <p className="mb-1 text-[11px] font-semibold text-foreground">{t('battleCard.factsTitle')}</p>
-                      <ul className="space-y-1 text-xs leading-5 text-muted-foreground">
-                        {activeAnalysis.facts.slice(0, 3).map((f, i) => (
-                          <li key={i}>• {f.text}</li>
-                        ))}
-                      </ul>
-                    </div>
-                    <div className="rounded-lg border border-border/80 bg-surface/50 p-2.5">
-                      <p className="mb-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300">{t('battleCard.gapsTitle')}</p>
-                      <ul className="space-y-1 text-xs leading-5 text-muted-foreground">
-                        {(activeAnalysis.gaps.length ? activeAnalysis.gaps.slice(0, 3) : [{ text: '暂无明显缺口' }]).map((g, i) => (
-                          <li key={i}>• {g.text}</li>
-                        ))}
-                      </ul>
-                    </div>
-                    <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/[0.04] p-2.5 sm:col-span-2">
-                      <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                        <p className="text-[11px] font-semibold text-indigo-800 dark:text-indigo-300">{t('battleCard.pitchTitle')}</p>
-                        <div className="flex items-center gap-1.5">
-                          {!isCompleted ? (
-                            <button
-                              type="button"
-                              onClick={insertAiIntoNotes}
-                              className="text-[11px] font-medium text-indigo-700 hover:underline dark:text-indigo-300"
-                            >
-                              {t('battleCard.insertPitch')}
-                            </button>
-                          ) : null}
+              ) : activeAnalysis ? (
+                <div className="grid gap-2.5 sm:grid-cols-2">
+                  <div className="rounded-lg border border-border/80 bg-surface/50 p-2.5">
+                    <p className="mb-1 text-[11px] font-semibold text-foreground">{t('battleCard.factsTitle')}</p>
+                    <ul className="space-y-1 text-xs leading-5 text-muted-foreground">
+                      {activeAnalysis.facts.slice(0, 3).map((f, i) => (
+                        <li key={i}>• {f.text}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="rounded-lg border border-border/80 bg-surface/50 p-2.5">
+                    <p className="mb-1 text-[11px] font-semibold text-amber-800 dark:text-amber-300">{t('battleCard.gapsTitle')}</p>
+                    <ul className="space-y-1 text-xs leading-5 text-muted-foreground">
+                      {(activeAnalysis.gaps.length ? activeAnalysis.gaps.slice(0, 3) : [{ text: '暂无明显待确认项' }]).map((g, i) => (
+                        <li key={i}>• {g.text}</li>
+                      ))}
+                    </ul>
+                  </div>
+                  <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/[0.04] p-2.5 sm:col-span-2">
+                    <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-[11px] font-semibold text-indigo-800 dark:text-indigo-300">{t('battleCard.pitchTitle')}</p>
+                      <div className="flex items-center gap-1.5">
+                        {!isCompleted ? (
                           <button
                             type="button"
-                            onClick={() => onOpenEvidence(activeAnalysis.id, info.task.customerId)}
-                            className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+                            onClick={insertAiIntoNotes}
+                            className="text-[11px] font-medium text-indigo-700 hover:underline dark:text-indigo-300"
                           >
-                            {t('daily.evidence')}
+                            {t('battleCard.insertPitch')}
                           </button>
-                        </div>
+                        ) : null}
+                        <button
+                          type="button"
+                          onClick={() => onOpenEvidence(activeAnalysis.id, info.task.customerId)}
+                          className="text-[11px] text-muted-foreground hover:text-foreground hover:underline"
+                        >
+                          {t('daily.evidence')}
+                        </button>
                       </div>
-                      <ul className="space-y-1 text-xs leading-5 text-foreground/90">
-                        {activeAnalysis.recommendations.slice(0, 3).map((r, i) => (
-                          <li key={i}>• {r.text}</li>
-                        ))}
-                      </ul>
                     </div>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border bg-surface/45 px-3.5 py-3">
-                    <p className="max-w-md text-xs leading-5 text-muted-foreground">{t('battleCard.noAnalysisHint')}</p>
-                    {!isCompleted ? (
-                      <Button variant="outline" size="sm" onClick={() => void onRunAi()}>
-                        <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" aria-hidden />
-                        {t('battleCard.runAiCta')}
-                      </Button>
-                    ) : null}
-                  </div>
-                )
-              ) : activeAnalysis?.emailDraft ? (
-                <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/[0.03] p-3 text-xs">
-                  <p className="border-b border-border/70 pb-1.5 font-semibold text-foreground">
-                    {activeAnalysis.emailDraft.subject}
-                  </p>
-                  <p className="mt-2 max-h-40 overflow-y-auto whitespace-pre-wrap leading-5 text-muted-foreground">
-                    {activeAnalysis.emailDraft.bodyText}
-                  </p>
-                  <div className="mt-2.5 flex flex-wrap gap-2">
-                    <Button size="sm" onClick={() => onOpenLetterDialog(true)}>
-                      <Mail className="h-3.5 w-3.5" aria-hidden />
-                      {t('battleCard.openDraftDialog')}
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => copyText(`${activeAnalysis.emailDraft!.subject}\n\n${activeAnalysis.emailDraft!.bodyText}`)}
-                    >
-                      <Copy className="h-3.5 w-3.5" aria-hidden />
-                      复制正文
-                    </Button>
+                    <ul className="space-y-1 text-xs leading-5 text-foreground/90">
+                      {activeAnalysis.recommendations.slice(0, 3).map((r, i) => (
+                        <li key={i}>• {r.text}</li>
+                      ))}
+                    </ul>
                   </div>
                 </div>
               ) : (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border bg-surface/45 px-3.5 py-3">
-                  <p className="max-w-md text-xs leading-5 text-muted-foreground">{t('battleCard.noDraftHint')}</p>
-                  <Button variant="outline" size="sm" onClick={() => onOpenLetterDialog(false)}>
-                    <Mail className="h-3.5 w-3.5" aria-hidden />
-                    {t('coop.manualMail')}
-                  </Button>
+                  <p className="max-w-md text-xs leading-5 text-muted-foreground">{t('battleCard.noAnalysisHint')}</p>
+                  {!isCompleted ? (
+                    <Button variant="outline" size="sm" onClick={() => void onRunAi()}>
+                      <Sparkles className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" aria-hidden />
+                      {t('battleCard.runAiCta')}
+                    </Button>
+                  ) : null}
                 </div>
               )}
             </div>
           </div>
 
-          {/* Human Action Bar (Primary = Log Human Touchpoint) + 4 Real Conversion Milestone Chips */}
+          {/* Human Action Bar (Primary = Log Follow-up; Reply/Quotation Email only, never cold outreach) */}
           <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-border/80 bg-surface/45 px-3 py-2.5">
             <div className="flex flex-wrap items-center gap-1.5">
               <Button
@@ -1875,7 +1708,7 @@ export function DailyBattleCard({
                 variant="outline"
                 size="sm"
                 className="h-8 text-xs"
-                onClick={() => onOpenLetterDialog(Boolean(activeAnalysis?.emailDraft))}
+                onClick={() => onOpenLetterDialog(false)}
                 data-testid="battle-card-draft-email"
               >
                 <Mail className="h-3.5 w-3.5" aria-hidden />
