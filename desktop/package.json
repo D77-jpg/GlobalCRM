@@ -1,13 +1,17 @@
 {
   "name": "globalcrm-desktop",
   "version": "3.0.0",
-  "description": "GlobalCRM Windows 桌面工作台（内置官方 WhatsApp / Instagram / LinkedIn 隔离浏览器与实时翻译）",
+  "author": "GlobalCRM",
+  "description": "GlobalCRM Windows 单机全功能工作台（内置本机数据库、知识库向量检索与社媒实时翻译）",
   "private": true,
   "main": "src/main.cjs",
   "scripts": {
     "start": "electron .",
     "start:preview": "node scripts/launch.cjs http://crm-preview.localhost:18138",
-    "build:win": "electron-builder --win"
+    "stage:standalone": "node scripts/prepare-standalone.cjs",
+    "test": "node --test tests/standalone-features.test.cjs",
+    "build:win": "electron-builder --win && node scripts/write-release-checksum.cjs",
+    "build:standalone": "node scripts/prepare-standalone.cjs && electron-builder --win && node scripts/write-release-checksum.cjs"
   },
   "devDependencies": {
     "electron": "^35.1.5",
@@ -15,7 +19,8 @@
   },
   "build": {
     "appId": "com.globalcrm.desktop",
-    "productName": "GlobalCRM 桌面工作台",
+    "productName": "GlobalCRM",
+    "compression": "normal",
     "directories": {
       "output": "release"
     },
@@ -23,23 +28,41 @@
       "src/**/*",
       "package.json"
     ],
+    "asarUnpack": [
+      "src/mongo-helper.cjs"
+    ],
+    "extraResources": [
+      {
+        "from": "stage/server",
+        "to": "server"
+      },
+      {
+        "from": "stage/web",
+        "to": "web"
+      },
+      {
+        "from": "stage/runtime",
+        "to": "runtime"
+      }
+    ],
     "win": {
+      "signAndEditExecutable": false,
+      "artifactName": "GlobalCRM-Standalone-Setup-${version}-x64.${ext}",
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
-        },
-        {
-          "target": "portable",
           "arch": ["x64"]
         }
       ]
     },
     "nsis": {
       "oneClick": false,
+      "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "createStartMenuShortcut": true
+      "createStartMenuShortcut": true,
+      "shortcutName": "GlobalCRM 桌面工作台",
+      "uninstallDisplayName": "GlobalCRM 桌面工作台"
     }
   }
 }

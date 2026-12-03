@@ -9,6 +9,7 @@ dist/
 build/
 out/
 desktop/release/
+desktop/stage/
 *.tsbuildinfo
 
 # ---- Environment ----
