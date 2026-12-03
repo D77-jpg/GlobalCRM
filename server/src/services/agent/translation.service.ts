@@ -1,13 +1,22 @@
-// On-demand Chinese translation of a rendered outreach letter.
-// Only for review help: the English original is what gets sent.
+// On-demand Chinese / multilingual translation for emails, drafts, and social messages.
+// Default uses a zero-token fast machine-translation layer with paragraph-level caching,
+// falling back to Index-Translate or the project Agent AI provider only when needed.
 import { createHash } from 'node:crypto';
 import env from '../../config/env';
 import { ApiError } from '../../utils/ApiError';
-import { resolveAgentProvider } from './ai-settings.service';
+import { resolveAgentProvider, validateAiBaseUrl } from './ai-settings.service';
+import { guardedModelFetch } from './model-transport';
+
+export interface BilingualParagraph {
+  src: string;
+  zh: string;
+}
 
 export interface LetterTranslation {
   subject?: string;
   body: string;
+  paragraphs?: BilingualParagraph[];
+  provider?: 'cache' | 'free' | 'index' | 'ai';
 }
 
 const OUTPUT_SCHEMA = {
@@ -16,26 +25,291 @@ const OUTPUT_SCHEMA = {
 };
 
 const INSTRUCTIONS = [
-  '你是外贸业务翻译。把英文开发信翻译成自然、专业的简体中文。',
+  '你是外贸业务翻译。把英文邮件或开发信翻译成自然、专业的简体中文。',
   '保留人名、公司名、产品名、邮箱、网址、数字、货币和 {{占位符}} 原样，不要增删事实、承诺或称呼。',
-  '正文按原文段落翻译，不要添加解释。',
+  '正文按原文段落翻译（段落数量与顺序尽量与原文一致），不要添加解释。',
 ].join('\n');
 
 const USER_PROMPT = '只返回 JSON：{"subject":"中文主题","body":"中文正文"}';
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const CACHE_MAX = 500;
+const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const CACHE_MAX = 800;
+const PARAGRAPH_CACHE_MAX = 4000;
 
-type CacheEntry = { value: LetterTranslation; expiresAt: number };
-const cache = new Map<string, CacheEntry>();
+type CacheEntry<T> = { value: T; expiresAt: number };
+const cache = new Map<string, CacheEntry<LetterTranslation>>();
+const paragraphCache = new Map<string, CacheEntry<string>>();
+
+let googleGtxBackoffUntil = 0;
 
 interface IndexTranslateResponse {
   choices?: { message?: { content?: string }; finish_reason?: string }[];
   error?: { message?: string };
 }
 
+export function isPredominantlyChinese(text: string): boolean {
+  const cleaned = text.replace(/[\s\d.,!?;:'"()\-_/@#%&*+=$€£¥[\]{}<>|\\~`]/g, '');
+  if (!cleaned) return true;
+  const cjk = (cleaned.match(/[\u4e00-\u9fff]/g) ?? []).length;
+  return cjk / cleaned.length >= 0.45;
+}
+
+function lruGet<T>(map: Map<string, CacheEntry<T>>, key: string): T | null {
+  const entry = map.get(key);
+  if (!entry) return null;
+  if (entry.expiresAt <= Date.now()) {
+    map.delete(key);
+    return null;
+  }
+  map.delete(key);
+  map.set(key, entry);
+  return entry.value;
+}
+
+function lruSet<T>(map: Map<string, CacheEntry<T>>, maxSize: number, key: string, value: T): void {
+  if (map.has(key)) map.delete(key);
+  if (map.size >= maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest) map.delete(oldest);
+  }
+  map.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+}
+
+/** Splits an email or draft into clean readable paragraphs (max ~420 chars each for MT compatibility). */
+export function splitTextIntoParagraphs(raw: string): string[] {
+  const normalized = String(raw || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
+  if (!normalized) return [];
+
+  const blocks = normalized
+    .split(/\n{2,}/)
+    .map((b) => b.trim())
+    .filter(Boolean);
+
+  const result: string[] = [];
+  for (const block of blocks) {
+    if (block.length <= 420) {
+      result.push(block);
+      continue;
+    }
+    // Split long block by single lines first
+    const lines = block.split('\n').map((l) => l.trim()).filter(Boolean);
+    let buf = '';
+    for (const line of lines) {
+      if (line.length > 420) {
+        if (buf) {
+          result.push(buf);
+          buf = '';
+        }
+        // Sub-split long single line by sentence boundaries
+        const sentences = line.match(/[^.!?。！？\n]+[.!?。！？]*\s*/g) ?? [line];
+        let sBuf = '';
+        for (const s of sentences) {
+          if (sBuf && sBuf.length + s.length > 420) {
+            result.push(sBuf.trim());
+            sBuf = s;
+          } else {
+            sBuf += s;
+          }
+        }
+        if (sBuf.trim()) result.push(sBuf.trim());
+        continue;
+      }
+      if (buf && buf.length + 1 + line.length > 420) {
+        result.push(buf);
+        buf = line;
+      } else {
+        buf = buf ? `${buf}\n${line}` : line;
+      }
+    }
+    if (buf) result.push(buf);
+  }
+  return result;
+}
+
+const MT_LANG_MAP: Record<string, { google: string; mymemory: string }> = {
+  zh: { google: 'zh-CN', mymemory: 'zh-CN' },
+  'zh-CN': { google: 'zh-CN', mymemory: 'zh-CN' },
+  en: { google: 'en', mymemory: 'en' },
+  es: { google: 'es', mymemory: 'es' },
+  fr: { google: 'fr', mymemory: 'fr' },
+  de: { google: 'de', mymemory: 'de' },
+  ar: { google: 'ar', mymemory: 'ar' },
+  pt: { google: 'pt', mymemory: 'pt' },
+  ja: { google: 'ja', mymemory: 'ja' },
+  ko: { google: 'ko', mymemory: 'ko' },
+  ru: { google: 'ru', mymemory: 'ru' },
+};
+
+function decodeHtmlEntities(str: string): string {
+  return str
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&apos;/g, "'")
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&amp;/g, '&');
+}
+
+async function translateSegmentGoogleGtx(text: string, targetLang: string, sourceLang?: string): Promise<string | null> {
+  if (Date.now() < googleGtxBackoffUntil) return null;
+  const tl = MT_LANG_MAP[targetLang]?.google ?? 'zh-CN';
+  const sl = sourceLang && MT_LANG_MAP[sourceLang]?.google ? MT_LANG_MAP[sourceLang].google : 'auto';
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sl)}&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`;
+    const res = await fetch(url, {
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36' },
+      signal: AbortSignal.timeout(2200),
+    });
+    if (!res.ok) {
+      googleGtxBackoffUntil = Date.now() + 10 * 60 * 1000;
+      return null;
+    }
+    const data = (await res.json()) as unknown[];
+    if (!Array.isArray(data) || !Array.isArray(data[0])) return null;
+    const translated = (data[0] as unknown[])
+      .map((item) => (Array.isArray(item) && typeof item[0] === 'string' ? item[0] : ''))
+      .join('')
+      .trim();
+    return translated || null;
+  } catch {
+    googleGtxBackoffUntil = Date.now() + 15 * 60 * 1000;
+    return null;
+  }
+}
+
+async function translateSegmentMyMemory(text: string, targetLang: string, sourceLang?: string): Promise<string | null> {
+  const tl = MT_LANG_MAP[targetLang]?.mymemory ?? 'zh-CN';
+  let sl = sourceLang && MT_LANG_MAP[sourceLang]?.mymemory ? MT_LANG_MAP[sourceLang].mymemory : '';
+  if (!sl) {
+    sl = isPredominantlyChinese(text) ? 'zh-CN' : 'en';
+  }
+  if (sl === tl) return text;
+  // MyMemory GET supports up to 500 bytes/chars safely; split internally if needed
+  const chunks = text.length <= 450 ? [text] : splitTextIntoParagraphs(text);
+  const out: string[] = [];
+  for (const chunk of chunks) {
+    try {
+      const url = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(chunk.slice(0, 480))}&langpair=${encodeURIComponent(`${sl}|${tl}`)}`;
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'GlobalCRM-Translator/3.1' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!res.ok) return null;
+      const data = (await res.json()) as {
+        responseStatus?: number;
+        responseData?: { translatedText?: string };
+      };
+      if (data.responseStatus === 429) return null;
+      const tr = typeof data.responseData?.translatedText === 'string'
+        ? decodeHtmlEntities(data.responseData.translatedText).trim()
+        : '';
+      if (!tr || /^MYMEMORY WARNING:/i.test(tr) || /^PLEASE SELECT TWO DISTINCT LANGUAGES/i.test(tr)) {
+        return null;
+      }
+      out.push(tr);
+    } catch {
+      return null;
+    }
+  }
+  return out.join('\n').trim() || null;
+}
+
+/** Zero-token single-segment machine translation with LRU caching. */
+export async function translateTextFree(
+  text: string,
+  targetLang = 'zh',
+  sourceLang?: string,
+): Promise<string | null> {
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+  if ((targetLang === 'zh' || targetLang === 'zh-CN') && isPredominantlyChinese(clean)) {
+    return clean;
+  }
+  if (sourceLang && sourceLang === targetLang) {
+    return clean;
+  }
+
+  const pKey = createHash('sha256')
+    .update(`mt:v1:${sourceLang ?? 'auto'}:${targetLang}:${clean}`)
+    .digest('hex');
+  const hit = lruGet(paragraphCache, pKey);
+  if (hit !== null) return hit;
+
+  let translated = await translateSegmentGoogleGtx(clean, targetLang, sourceLang);
+  if (!translated) {
+    translated = await translateSegmentMyMemory(clean, targetLang, sourceLang);
+  }
+  if (!translated) return null;
+
+  lruSet(paragraphCache, PARAGRAPH_CACHE_MAX, pKey, translated);
+  return translated;
+}
+
+async function mapWithConcurrency<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, Math.max(1, items.length)) }, async () => {
+    while (cursor < items.length) {
+      const idx = cursor++;
+      results[idx] = await fn(items[idx], idx);
+    }
+  });
+  await Promise.all(workers);
+  return results;
+}
+
+async function translateLetterFree(input: { subject?: string; body: string }): Promise<LetterTranslation | null> {
+  const rawParagraphs = splitTextIntoParagraphs(input.body);
+  if (rawParagraphs.length === 0) return null;
+
+  // Cap at 40 paragraphs for extremely long email threads to stay responsive
+  const limited = rawParagraphs.slice(0, 40);
+  const [translatedSubject, translatedList] = await Promise.all([
+    input.subject?.trim() ? translateTextFree(input.subject.trim(), 'zh') : Promise.resolve(undefined),
+    mapWithConcurrency(limited, 4, async (para) => {
+      if (isPredominantlyChinese(para)) return para;
+      return translateTextFree(para, 'zh');
+    }),
+  ]);
+
+  if (translatedList.some((item) => item === null)) {
+    return null;
+  }
+  const paragraphs: BilingualParagraph[] = limited.map((src, idx) => ({
+    src,
+    zh: translatedList[idx] ?? src,
+  }));
+  return {
+    subject: input.subject?.trim() ? (translatedSubject || input.subject.trim()) : undefined,
+    body: paragraphs.map((p) => p.zh).join('\n\n'),
+    paragraphs,
+    provider: 'free',
+  };
+}
+
+function alignAiParagraphs(sourceBody: string, translatedBody: string): BilingualParagraph[] {
+  const srcList = splitTextIntoParagraphs(sourceBody);
+  const zhList = translatedBody
+    .replace(/\r\n/g, '\n')
+    .split(/\n{2,}/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (srcList.length === 0) return [];
+  if (srcList.length === zhList.length) {
+    return srcList.map((src, i) => ({ src, zh: zhList[i] }));
+  }
+  if (zhList.length === 1 && srcList.length > 1) {
+    const zhLines = translatedBody.split('\n').map((s) => s.trim()).filter(Boolean);
+    if (zhLines.length === srcList.length) {
+      return srcList.map((src, i) => ({ src, zh: zhLines[i] }));
+    }
+  }
+  return [{ src: sourceBody.trim(), zh: translatedBody.trim() }];
+}
+
 function cacheKey(input: { subject?: string; body: string }): string {
   return createHash('sha256')
     .update(JSON.stringify({
+      v: 2,
       provider: env.TRANSLATE_PROVIDER,
       baseUrl: env.TRANSLATE_BASE_URL,
       model: env.TRANSLATE_MODEL,
@@ -43,24 +317,6 @@ function cacheKey(input: { subject?: string; body: string }): string {
       body: input.body,
     }))
     .digest('hex');
-}
-
-function cached(key: string): LetterTranslation | null {
-  const entry = cache.get(key);
-  if (!entry) return null;
-  if (entry.expiresAt <= Date.now()) {
-    cache.delete(key);
-    return null;
-  }
-  return entry.value;
-}
-
-function remember(key: string, value: LetterTranslation): void {
-  if (cache.size >= CACHE_MAX) {
-    const oldest = cache.keys().next().value;
-    if (oldest) cache.delete(oldest);
-  }
-  cache.set(key, { value, expiresAt: Date.now() + CACHE_TTL_MS });
 }
 
 function parseTranslation(raw: string, hasSubject: boolean): LetterTranslation {
@@ -80,8 +336,6 @@ function parseTranslation(raw: string, hasSubject: boolean): LetterTranslation {
   return { subject: hasSubject ? subject : undefined, body };
 }
 
-import { guardedModelFetch } from './model-transport';
-import { validateAiBaseUrl } from './ai-settings.service';
 /** Index-Translate 使用 OpenAI-compatible chat/completions，不占用主 Agent 模型。 */
 async function translateWithIndex(input: { subject?: string; body: string }): Promise<LetterTranslation> {
   const baseUrl = await validateAiBaseUrl(env.TRANSLATE_BASE_URL);
@@ -114,7 +368,8 @@ async function translateWithIndex(input: { subject?: string; body: string }): Pr
     const choice = data.choices?.[0];
     if (!choice?.message?.content) throw new Error('翻译服务没有返回内容');
     if (choice.finish_reason === 'length') throw new Error('翻译结果被截断');
-    return parseTranslation(choice.message.content, Boolean(input.subject));
+    const parsed = parseTranslation(choice.message.content, Boolean(input.subject));
+    return { ...parsed, paragraphs: alignAiParagraphs(input.body, parsed.body), provider: 'index' };
   } finally {
     clearTimeout(timer);
   }
@@ -137,7 +392,14 @@ async function translateWithAgent(input: { subject?: string; body: string }): Pr
     try {
       const parsed = JSON.parse(turn.text) as { subject?: string; body?: string };
       const body = String(parsed.body ?? '').trim();
-      if (body) return { subject: input.subject ? String(parsed.subject ?? '').trim() : undefined, body };
+      if (body) {
+        return {
+          subject: input.subject ? String(parsed.subject ?? '').trim() : undefined,
+          body,
+          paragraphs: alignAiParagraphs(input.body, body),
+          provider: 'ai',
+        };
+      }
     } catch { /* retry once */ }
   }
   throw new ApiError(502, '翻译结果无法解析，请重试', 'INTERNAL_ERROR');
@@ -145,19 +407,26 @@ async function translateWithAgent(input: { subject?: string; body: string }): Pr
 
 export async function translateLetter(input: { subject?: string; body: string }): Promise<LetterTranslation> {
   const key = cacheKey(input);
-  const hit = cached(key);
-  if (hit) return hit;
+  const hit = lruGet(cache, key);
+  if (hit) return { ...hit, provider: 'cache' };
 
-  let result: LetterTranslation;
-  if (env.TRANSLATE_PROVIDER === 'index') {
+  let result: LetterTranslation | null = null;
+
+  if (env.TRANSLATE_PROVIDER === 'free') {
+    result = await translateLetterFree(input);
+    if (!result) {
+      result = await translateWithAgent(input);
+    }
+  } else if (env.TRANSLATE_PROVIDER === 'index') {
     try {
       result = await translateWithIndex(input);
     } catch {
-      result = await translateWithAgent(input);
+      result = (await translateLetterFree(input)) ?? (await translateWithAgent(input));
     }
   } else {
     result = await translateWithAgent(input);
   }
-  remember(key, result);
+
+  lruSet(cache, CACHE_MAX, key, result);
   return result;
 }

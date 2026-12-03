@@ -6,7 +6,6 @@ import {
   ArrowUpRight,
   BellRing,
   Clock,
-  Languages,
   Loader2,
   Mail,
   MailSearch,
@@ -20,6 +19,13 @@ import {
 } from 'lucide-react';
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { MailCopilotPane } from '@/components/workbench/mail-copilot-pane';
+import { MailAttachmentSpecAction } from '@/components/workbench/attachment-spec-book-dialog';
+import {
+  BilingualMailBody,
+  isMostlyChinese,
+  stripMailHtmlToParagraphs,
+  type MailTranslationResult,
+} from '@/components/workbench/bilingual-mail-body';
 import { InboundSpecifications } from '@/components/workbench/inbound-specifications';
 import { toast } from 'sonner';
 import { apiGet, apiPost, toErrorMessage } from '@/lib/api';
@@ -122,18 +128,6 @@ function initialsOf(value: string): string {
   return letters.toUpperCase();
 }
 
-/**
- * 邮件正文 iframe 的安全包裹：
- * - 不允许脚本（default-src 'none'，只放开样式与图片），避免邮件内容劫持页面
- * - 允许图片：很多来信的正文图与签名 logo 都用 <img>，此前被 CSP 拦成空白
- * - 链接在新标签打开，不在 iframe 内跳转
- */
-function mailSrcdoc(html: string): string {
-  const csp = "default-src 'none'; img-src http: https: data: cid:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'";
-  const style = 'body{margin:0;padding:18px;font:14px/1.75 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow-wrap:anywhere;color:#181716;background:#fff}img{max-width:100%;height:auto}table{max-width:100%}pre{white-space:pre-wrap}a{color:#181716;font-weight:500;text-decoration:underline}img+hr{display:none}';
-  return `<!doctype html><meta http-equiv="Content-Security-Policy" content="${csp}"><base target="_blank"><style>${style}</style>${html}`;
-}
-
 function StatusChip({ status, needsReview }: { status?: LetterStatus; needsReview?: boolean }): React.JSX.Element | null {
   if (!status) return null;
   if (status === 'failed' && needsReview) {
@@ -193,12 +187,18 @@ export function MailPage(): React.JSX.Element {
   const [mailPlanBusy, setMailPlanBusy] = React.useState(false);
   const [customers, setCustomers] = React.useState<Customer[]>([]);
   const [selectedCustomer, setSelectedCustomer] = React.useState<Customer | null>(null);
-  const [copilotOpen, setCopilotOpen] = React.useState(() => (typeof window === 'undefined' ? true : window.innerWidth >= 1440));
+  const [copilotOpen, setCopilotOpen] = React.useState(false);
   const [focusMode, setFocusMode] = React.useState(false);
   const [quickPasteOpen, setQuickPasteOpen] = React.useState(false);
   const [replySeed, setReplySeed] = React.useState<{ subject: string; content: string } | null>(null);
-  const [translations, setTranslations] = React.useState<Record<string, { subject?: string; body: string }>>({});
-  const [translatingId, setTranslatingId] = React.useState<string | null>(null);
+  const [translations, setTranslations] = React.useState<Record<string, MailTranslationResult>>({});
+  const [translationErrors, setTranslationErrors] = React.useState<Record<string, string>>({});
+  const [translatingIds, setTranslatingIds] = React.useState<Record<string, boolean>>({});
+  const [bilingualHidden, setBilingualHidden] = React.useState<Record<string, boolean>>({});
+  const translationsRef = React.useRef(translations);
+  translationsRef.current = translations;
+  const translatingRef = React.useRef(translatingIds);
+  translatingRef.current = translatingIds;
   const selectedId = params.get('id');
   const direction = params.get('direction') === 'outbound' ? 'outbound' : 'inbound';
   const ownsMailbox = Boolean(currentUserId && detail?.mail.mailboxUserId === currentUserId);
@@ -331,31 +331,60 @@ export function MailPage(): React.JSX.Element {
     finally { setMailPlanBusy(false); }
   }, [refresh]);
 
-  const toggleTranslateMail = React.useCallback(async (mail: MailItem) => {
-    if (translations[mail.id]) {
-      setTranslations((prev) => {
+  const requestTranslateMail = React.useCallback(async (mail: MailItem, force = false) => {
+    if (!force && (translationsRef.current[mail.id] || translatingRef.current[mail.id])) return;
+    setTranslatingIds((prev) => ({ ...prev, [mail.id]: true }));
+    setTranslationErrors((prev) => {
+      if (!prev[mail.id]) return prev;
+      const next = { ...prev };
+      delete next[mail.id];
+      return next;
+    });
+    try {
+      const tr = await apiPost<MailTranslationResult>(`/mail/${mail.id}/translate`, { direction: mail.direction });
+      setTranslations((prev) => ({ ...prev, [mail.id]: tr }));
+    } catch (e) {
+      setTranslationErrors((prev) => ({ ...prev, [mail.id]: toErrorMessage(e, '翻译暂不可用') }));
+    } finally {
+      setTranslatingIds((prev) => {
         const next = { ...prev };
         delete next[mail.id];
         return next;
       });
-      return;
     }
-    setTranslatingId(mail.id);
-    try {
-      const tr = await apiPost<{ subject?: string; body: string }>(`/mail/${mail.id}/translate`, { direction: mail.direction });
-      setTranslations((prev) => ({ ...prev, [mail.id]: tr }));
-    } catch (e) {
-      toast.error('翻译失败', { description: toErrorMessage(e) });
-    } finally {
-      setTranslatingId(null);
+  }, []);
+
+  const toggleTranslateMail = React.useCallback((mail: MailItem) => {
+    setBilingualHidden((prev) => {
+      const nextHidden = !prev[mail.id];
+      if (!nextHidden && !translationsRef.current[mail.id]) {
+        void requestTranslateMail(mail, true);
+      }
+      return { ...prev, [mail.id]: nextHidden };
+    });
+  }, [requestTranslateMail]);
+
+  // 自动左右双语对照展开：打开非中文邮件会话时，自动用零 Token 翻译并缓存每封来信/去信
+  React.useEffect(() => {
+    if (!detail?.thread.length) return;
+    // Prioritize the opened mail and latest 5 messages in thread
+    const ordered = [
+      detail.mail,
+      ...detail.thread.filter((m) => m.id !== detail.mail.id).slice(-5).reverse(),
+    ];
+    for (const m of ordered) {
+      const plain = (m.text && m.text.trim()) || stripMailHtmlToParagraphs(m.html);
+      if (!plain || isMostlyChinese(plain)) continue;
+      if (bilingualHidden[m.id] || translationsRef.current[m.id] || translatingRef.current[m.id]) continue;
+      void requestTranslateMail(m);
     }
-  }, [translations]);
+  }, [detail, bilingualHidden, requestTranslateMail]);
 
   const syncOk = status?.enabled && status.verificationStatus === 'verified';
   const totalPages = Math.max(1, Math.ceil(total / 25));
 
   return <div className="workspace-page">
-    <PageHeader title="邮件中心" description="客户往来、双语对照、三栏 AI 回复副驾驶与多渠道询盘快贴"
+    <PageHeader title="邮件中心" description="客户往来、左右实时双语对照与 AI 回复工作台"
       actions={<>
         <Button variant="outline" size="sm" onClick={() => setQuickPasteOpen(true)}>
           <Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden />多渠道询盘快贴
@@ -364,9 +393,11 @@ export function MailPage(): React.JSX.Element {
           {focusMode ? <Minimize2 className="mr-1.5 h-3.5 w-3.5" aria-hidden /> : <Maximize2 className="mr-1.5 h-3.5 w-3.5" aria-hidden />}
           {focusMode ? '退出专注' : '专注模式'}
         </Button>
-        <Button variant={copilotOpen ? 'secondary' : 'outline'} size="sm" onClick={() => setCopilotOpen((v) => !v)}>
-          <Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden />AI 副驾驶
-        </Button>
+        {detail ? (
+          <Button variant="secondary" size="sm" onClick={() => setCopilotOpen(true)}>
+            <Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden />AI 起草回复
+          </Button>
+        ) : null}
         {admin ? (
           <Button variant="outline" size="sm" disabled={mailPlanBusy} onClick={() => void openMailPlan()}>
             <UserPlus className="mr-1.5 h-3.5 w-3.5" aria-hidden />从邮件建客户
@@ -403,12 +434,10 @@ export function MailPage(): React.JSX.Element {
     {compose && !selectedCustomer && customerPicker}
 
     <div data-mail-selected={Boolean(selectedId)} className={cn(
-      'mail-workspace panel grid min-h-[560px] overflow-hidden lg:h-[calc(100dvh-15.25rem)]',
+      'mail-workspace panel grid min-h-[560px] overflow-hidden lg:h-[calc(100dvh-14.5rem)]',
       focusMode
-        ? (copilotOpen ? 'xl:grid-cols-[minmax(0,1fr)_22.5rem] 2xl:grid-cols-[minmax(0,1fr)_25rem]' : 'lg:grid-cols-1')
-        : (copilotOpen
-          ? 'lg:grid-cols-[17.5rem_minmax(0,1fr)] xl:grid-cols-[17.5rem_minmax(0,1fr)_21.5rem] 2xl:grid-cols-[19.5rem_minmax(0,1fr)_24.5rem]'
-          : 'lg:grid-cols-[18.5rem_minmax(0,1fr)] xl:grid-cols-[20.5rem_minmax(0,1fr)]'),
+        ? 'lg:grid-cols-1'
+        : 'lg:grid-cols-[17.5rem_minmax(0,1fr)] xl:grid-cols-[19rem_minmax(0,1fr)]',
     )}>
       {!focusMode ? (
       <section className="flex min-w-0 flex-col overflow-hidden border-b border-border lg:border-b-0 lg:border-r" aria-label={folderLabels[folder]} aria-busy={loading}>
@@ -501,7 +530,7 @@ export function MailPage(): React.JSX.Element {
       </section>
       ) : null}
 
-      <section className={cn('flex min-w-0 flex-col overflow-y-auto p-4 sm:p-5', copilotOpen && 'xl:border-r xl:border-border', !detail && 'justify-center')} aria-label="邮件会话详情">
+      <section className={cn('flex min-w-0 flex-col overflow-y-auto p-4 sm:p-6', !detail && 'justify-center')} aria-label="邮件会话详情">
         {!detail
           ? folder === 'followup' ? (
             <div className="mx-auto max-w-lg space-y-3 py-8 text-sm">
@@ -583,29 +612,9 @@ export function MailPage(): React.JSX.Element {
                     </div>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="h-7 px-2 text-[11px]"
-                      disabled={translatingId === mail.id}
-                      onClick={() => void toggleTranslateMail(mail)}
-                    >
-                      {translatingId === mail.id ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Languages className="mr-1 h-3 w-3" />}
-                      {translations[mail.id] ? '隐藏译文' : '双语对照'}
-                    </Button>
                     <StatusChip status={mail.status} needsReview={mail.needsReview} />
                   </div>
                 </header>
-
-                {translations[mail.id] ? (
-                  <div className="rounded-md border border-primary/25 bg-primary/5 px-3 py-2.5 text-xs leading-relaxed">
-                    <p className="mb-1 flex items-center gap-1 font-semibold text-primary">
-                      <Languages className="h-3.5 w-3.5" />中文双语对照
-                    </p>
-                    {translations[mail.id].subject ? <p className="mb-1 font-medium text-foreground">主题：{translations[mail.id].subject}</p> : null}
-                    <p className="whitespace-pre-wrap text-foreground/90">{translations[mail.id].body}</p>
-                  </div>
-                ) : null}
 
                 {mail.partialDelivery ? (
                   <p role="status" className="rounded-md bg-amber-50/70 px-3 py-2 text-xs text-amber-900 dark:bg-amber-400/10 dark:text-amber-200">
@@ -623,9 +632,21 @@ export function MailPage(): React.JSX.Element {
 
                 {mail.direction === 'outbound' && ['sent', 'opened'].includes(mail.status || '') && <MailInteractionSummary sentAt={mail.sentAt} tracking={mail.tracking} detailed />}
 
-                {mail.html
-                  ? <iframe title={`邮件正文：${mail.subject}`} sandbox="allow-popups allow-popups-to-escape-sandbox" referrerPolicy="no-referrer" className="min-h-64 w-full rounded-md border border-border bg-white" srcDoc={mailSrcdoc(mail.html)} />
-                  : <p className="whitespace-pre-wrap break-words text-sm leading-relaxed">{mail.text || '（无正文）'}</p>}
+                <BilingualMailBody
+                  subject={mail.subject || ''}
+                  html={mail.html}
+                  text={mail.text}
+                  translation={translations[mail.id]}
+                  translating={Boolean(translatingIds[mail.id])}
+                  bilingualActive={!bilingualHidden[mail.id]}
+                  onToggleBilingual={() => toggleTranslateMail(mail)}
+                  onRetryTranslate={() => void requestTranslateMail(mail, true)}
+                  translationError={translationErrors[mail.id]}
+                />
+
+                {mail.attachments.length > 0 && mail.direction === 'inbound' ? (
+                  <MailAttachmentSpecAction mailId={mail.id} attachments={mail.attachments} />
+                ) : null}
 
                 {mail.attachments.map(a => <div key={a.id} className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-surface/70 px-3 py-2 text-xs">
                   <Paperclip className="h-3.5 w-3.5 text-muted-foreground" aria-hidden />
@@ -648,41 +669,49 @@ export function MailPage(): React.JSX.Element {
               <div className="well flex flex-wrap items-center justify-between gap-3 p-3.5">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-foreground">快速回复 {detail.customer.name}</p>
-                  <p className="mt-0.5 text-[11px] text-muted-foreground">可先由右侧 AI 副驾驶生成三版草稿并核验红线，或直接打开富文本回复编辑器</p>
+                  <p className="mt-0.5 text-[11px] text-muted-foreground">可打开宽屏 AI 回复工作台（左英右中对照 + 划词局部修改 + 发前预览），或直接撰写回复</p>
                 </div>
                 <div className="flex items-center gap-2">
-                  {!copilotOpen ? (
-                    <Button variant="outline" size="sm" onClick={() => setCopilotOpen(true)}>
-                      <Sparkles className="h-3.5 w-3.5" aria-hidden />AI 生成回复
-                    </Button>
-                  ) : null}
+                  <Button variant="outline" size="sm" onClick={() => setCopilotOpen(true)}>
+                    <Sparkles className="mr-1.5 h-3.5 w-3.5" aria-hidden />AI 起草回复
+                  </Button>
                   <Button size="sm" onClick={() => openReply()}>
-                    <Send className="h-3.5 w-3.5" aria-hidden />撰写回复邮件
+                    <Send className="mr-1.5 h-3.5 w-3.5" aria-hidden />撰写回复邮件
                   </Button>
                 </div>
               </div>
             ) : null}
           </div>}
       </section>
-
-      {copilotOpen ? (
-        <aside className="flex min-h-0 flex-col overflow-hidden border-t border-border xl:border-t-0" aria-label="AI 回复副驾驶">
-          <MailCopilotPane
-            mode="mail"
-            customerId={detail?.customer?.id}
-            contactName={detail?.customer?.name || detail?.mail.fromName}
-            subject={detail?.mail.subject ? (/^(?:re|fw|fwd|回复|答复)\s*[:：]/i.test(detail.mail.subject) ? `Re: ${stripReplySubjectPrefix(detail.mail.subject)}` : detail.mail.subject).slice(0, 450) : ''}
-            inboundText={(detail?.mail.text?.trim() || stripMailHtml(detail?.mail.html)).slice(0, 30000)}
-            threadText={(detail?.thread.slice(-12).map((m) => `${m.direction === 'inbound' ? 'Buyer' : 'Us'}: ${(m.text?.trim() || stripMailHtml(m.html)).slice(0, 2200)}`).join('\n\n') || '').slice(-25000)}
-            sourceMailId={detail?.mail.direction === 'inbound' ? detail.mail.id : undefined}
-            onApplyReply={detail?.customer ? (draft) => {
-              setReplySeed({ subject: draft.subject, content: draftTextToHtml(draft.content) });
-              openReply();
-            } : undefined}
-          />
-        </aside>
-      ) : null}
     </div>
+
+    {/* 宽屏双语 AI 回复工作台弹窗 */}
+    <Dialog open={copilotOpen && Boolean(detail)} onOpenChange={setCopilotOpen}>
+      <DialogContent className="flex h-[88vh] max-w-[1220px] w-[95vw] flex-col overflow-hidden p-0">
+        <DialogHeader className="sr-only">
+          <DialogTitle>AI 回复工作台</DialogTitle>
+        </DialogHeader>
+        <DialogBody className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
+          {detail ? (
+            <MailCopilotPane
+              mode="mail"
+              customerId={detail.customer?.id}
+              contactName={detail.customer?.name || detail.mail.fromName}
+              recipientEmail={detail.mail.from}
+              subject={detail.mail.subject ? (/^(?:re|fw|fwd|回复|答复)\s*[:：]/i.test(detail.mail.subject) ? `Re: ${stripReplySubjectPrefix(detail.mail.subject)}` : detail.mail.subject).slice(0, 450) : ''}
+              inboundText={(detail.mail.text?.trim() || stripMailHtml(detail.mail.html)).slice(0, 30000)}
+              threadText={(detail.thread.slice(-12).map((m) => `${m.direction === 'inbound' ? 'Buyer' : 'Us'}: ${(m.text?.trim() || stripMailHtml(m.html)).slice(0, 2200)}`).join('\n\n') || '').slice(-25000)}
+              sourceMailId={detail.mail.direction === 'inbound' ? detail.mail.id : undefined}
+              onApplyReply={detail.customer ? (draft) => {
+                setCopilotOpen(false);
+                setReplySeed({ subject: draft.subject, content: draftTextToHtml(draft.content) });
+                openReply();
+              } : undefined}
+            />
+          ) : null}
+        </DialogBody>
+      </DialogContent>
+    </Dialog>
     <SendLetterDialog
       open={reply}
       onOpenChange={(v) => { setReply(v); if (!v) setReplySeed(null); }}
@@ -707,11 +736,11 @@ export function MailPage(): React.JSX.Element {
       }}
     />
     <Dialog open={quickPasteOpen} onOpenChange={setQuickPasteOpen}>
-      <DialogContent className="max-w-3xl">
-        <DialogHeader>
+      <DialogContent className="flex h-[86vh] max-w-[1160px] w-[94vw] flex-col overflow-hidden p-0">
+        <DialogHeader className="sr-only">
           <DialogTitle>多渠道询盘快贴工作台（WhatsApp / 阿里 / IG / 邮件）</DialogTitle>
         </DialogHeader>
-        <DialogBody className="flex max-h-[75vh] flex-col overflow-hidden p-0">
+        <DialogBody className="flex min-h-0 flex-1 flex-col overflow-hidden p-0">
           <MailCopilotPane mode="multichannel" />
         </DialogBody>
       </DialogContent>

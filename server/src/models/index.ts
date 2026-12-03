@@ -1,5 +1,9 @@
 import './tenant-setup';
 export { DealBriefing, DealBriefingSchedule } from './DealBriefing';
+export { AttachmentSpecDoc } from './AttachmentSpecDoc';
+export type { IAttachmentSpecDoc, AttachmentSpecDocDocument } from './AttachmentSpecDoc';
+export { SupplierPriceEntry } from './SupplierPriceEntry';
+export type { ISupplierPriceEntry, ISupplierPriceTier, SupplierCurrency, SupplierPriceEntryDocument } from './SupplierPriceEntry';
 /**
  * 模型统一出口
  * ------------------------------------------------------------------

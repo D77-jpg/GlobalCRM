@@ -1041,6 +1041,130 @@ export async function rewriteWorkbenchDraft(
   return { body: rewritten, zh, score };
 }
 
+const WORKBENCH_SELECTION_REWRITE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['replacement', 'explanationZh'],
+  properties: {
+    replacement: { type: 'string' },
+    explanationZh: { type: 'string' },
+  },
+} as const;
+
+/** 划词批注局部修改：仅改写业务员选中的片段，绝不篡改草稿其他段落。 */
+export async function rewriteSelectedSnippet(
+  input: {
+    subject?: string;
+    body: string;
+    selectedText: string;
+    selectionStart?: number;
+    selectionEnd?: number;
+    instruction: string;
+    customerId?: string;
+    inboundText?: string;
+  },
+  actor: AuthUser,
+): Promise<{
+  replacement: string;
+  updatedBody: string;
+  explanationZh: string;
+  zh: string;
+  paragraphs: { src: string; zh: string }[];
+  score: ReplyScoreResult;
+}> {
+  const fullBody = input.body;
+  const selected = input.selectedText;
+  if (!selected.trim()) {
+    throw ApiError.badRequest('请先选中需要修改的片段');
+  }
+
+  let startIdx = -1;
+  let endIdx = -1;
+  if (
+    typeof input.selectionStart === 'number' &&
+    typeof input.selectionEnd === 'number' &&
+    input.selectionStart >= 0 &&
+    input.selectionEnd > input.selectionStart &&
+    fullBody.slice(input.selectionStart, input.selectionEnd) === selected
+  ) {
+    startIdx = input.selectionStart;
+    endIdx = input.selectionEnd;
+  } else {
+    startIdx = fullBody.indexOf(selected);
+    if (startIdx >= 0) endIdx = startIdx + selected.length;
+  }
+  if (startIdx < 0 || endIdx < 0) {
+    throw ApiError.badRequest('选中的文本在当前草稿中未匹配到，请重新划词');
+  }
+
+  const { ctx, policiesText } = await buildGuardContextForProject(actor, {
+    customerId: input.customerId,
+    inboundText: input.inboundText,
+    threadSubject: input.subject,
+  });
+
+  const provider = await resolveAgentProvider();
+  if (!provider.isAvailable() || provider.name === 'mock') {
+    throw ApiError.badRequest('当前尚未配置可用 AI 模型，无法执行划词局部改写');
+  }
+
+  const beforeContext = fullBody.slice(Math.max(0, startIdx - 400), startIdx);
+  const afterContext = fullBody.slice(endIdx, Math.min(fullBody.length, endIdx + 400));
+
+  const turn = await provider.createTurn({
+    instructions: [
+      '你是资深外贸业务英文润色与改稿专家。业务员在英文回复草稿中选中了【待改片段】并给出了【批注修改意见】。',
+      '请严格只输出用于替换【待改片段】的新英文内容（replacement），确保与上下文自然衔接、语法正确、符合外贸商务习惯。',
+      '如果业务员明确要求“删除”这段话，可将 replacement 设为 ""（空字符串）。',
+      '不要重复上下文已有的文字，不要编造口径表之外的价格或认证承诺。',
+      '只返回 JSON：{"replacement":"替换后的英文片段","explanationZh":"一句话中文说明改了什么"}',
+    ].join('\n'),
+    input: [{
+      role: 'user',
+      content: [
+        `【业务员批注意见】\n${input.instruction.trim()}`,
+        `【待改片段（需要被替换的精确内容）】\n${selected}`,
+        `【前文参考（请勿重复输出）】\n${beforeContext || '（片段位于开头）'}`,
+        `【后文参考（请勿重复输出）】\n${afterContext || '（片段位于结尾）'}`,
+        policiesText ? `【项目对外口径参考】\n${policiesText.slice(0, 1800)}` : '',
+      ].filter(Boolean).join('\n\n'),
+    }],
+    tools: [],
+    outputFormat: {
+      type: 'json_schema',
+      name: 'workbench_selection_rewrite',
+      strict: true,
+      schema: WORKBENCH_SELECTION_REWRITE_SCHEMA as unknown as Record<string, unknown>,
+    },
+    context: { type: 'global' },
+    userPrompt: '严格按业务员批注改写选中片段，返回 JSON',
+    safetyIdentifier: 'workbench-selection-rewrite',
+  });
+
+  const parsed = parseJsonObjectFromText<{ replacement?: string; explanationZh?: string }>(turn.text);
+  if (!parsed || typeof parsed.replacement !== 'string') {
+    throw new ApiError(502, 'AI 局部改写返回异常，请重试', 'INTERNAL_ERROR');
+  }
+
+  const replacement = parsed.replacement.trim();
+  const rawUpdated = `${fullBody.slice(0, startIdx)}${replacement}${fullBody.slice(endIdx)}`;
+  const updatedBody = rawUpdated.replace(/\n{3,}/g, '\n\n').trim();
+  const explanationZh = String(parsed.explanationZh || '已按批注修改选中内容').trim();
+
+  let zh = '';
+  let paragraphs: { src: string; zh: string }[] = [];
+  try {
+    const tr = await translateLetter({ body: updatedBody });
+    zh = tr.body;
+    paragraphs = tr.paragraphs ?? [];
+  } catch {
+    zh = '';
+  }
+
+  const score = scoreWorkbenchReply(input.subject || '', updatedBody, ctx);
+  return { replacement, updatedBody, explanationZh, zh, paragraphs, score };
+}
+
 export interface LearnedCandidate {
   type: 'writing_rule' | 'policy_change' | 'exemplar';
   text: string;

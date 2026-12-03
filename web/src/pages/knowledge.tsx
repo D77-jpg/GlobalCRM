@@ -3,6 +3,7 @@ import { BookOpen, Layers, Lock, ShieldCheck } from 'lucide-react';
 import { KnowledgeAdmin } from '@/components/agent/knowledge-admin';
 import { KnowledgeSalesLibrary } from '@/components/agent/knowledge-sales-library';
 import { KnowledgeTraining } from '@/components/agent/knowledge-training';
+import { SupplierPricingPanel } from '@/components/agent/supplier-pricing-panel';
 import { PlaybookAdmin } from '@/components/agent/playbook-admin';
 import { PolicyLedgerPanel } from '@/components/workbench/policy-ledger-panel';
 import { KnowledgeQaPanel } from '@/components/workbench/knowledge-qa-panel';
@@ -15,7 +16,7 @@ import { useProjectStore } from '@/store/project.store';
 import { useSearchParams } from 'react-router-dom';
 import type { Paginated, Product, ProjectPolicyDto } from '@/types';
 
-type KnowledgeView = 'sales' | 'qa' | 'policies' | 'manage' | 'training' | 'playbook';
+type KnowledgeView = 'sales' | 'pricing' | 'qa' | 'policies' | 'manage' | 'training' | 'playbook';
 
 export function KnowledgePage() {
   usePageTitle('知识库');
@@ -59,17 +60,19 @@ export function KnowledgePage() {
 
   const requested = params.get('view');
   const active: KnowledgeView =
-    requested === 'qa'
-      ? 'qa'
-      : requested === 'policies'
-        ? 'policies'
-        : admin && requested === 'playbook'
-          ? 'playbook'
-          : admin && requested === 'training'
-            ? 'training'
-            : admin && (requested === 'manage' || requested === 'documents' || requested === 'index')
-              ? 'manage'
-              : 'sales';
+    requested === 'pricing'
+      ? 'pricing'
+      : requested === 'qa'
+        ? 'qa'
+        : requested === 'policies'
+          ? 'policies'
+          : admin && requested === 'playbook'
+            ? 'playbook'
+            : admin && requested === 'training'
+              ? 'training'
+              : admin && (requested === 'manage' || requested === 'documents' || requested === 'index')
+                ? 'manage'
+                : 'sales';
   const item = params.get('knowledge') ?? params.get('item') ?? undefined;
   const key = project?.id + ':' + user?.id;
   const full = active !== 'sales';
@@ -83,6 +86,7 @@ export function KnowledgePage() {
   const tabs: readonly (readonly [KnowledgeView, string])[] = admin
     ? ([
         ['sales', '事实资料库'],
+        ['pricing', '价格体系'],
         ['qa', 'AI 检索问答'],
         ['policies', '对外口径与红线'],
         ['manage', '资料审核管理'],
@@ -91,12 +95,14 @@ export function KnowledgePage() {
       ] as const)
     : ([
         ['sales', '事实资料库'],
+        ['pricing', '价格体系'],
         ['qa', 'AI 检索问答'],
         ['policies', '对外口径与红线'],
       ] as const);
 
   const descriptions: Record<KnowledgeView, string> = {
     sales: '企业产品、包装选型、交易政策与对外事实依据中枢 · 仅已发布资料可供 AI 引用。',
+    pricing: '长期沉淀供应商底价（支持 AI 整理微信/Excel/PDF/截图），并按成本加成或毛利率一键试算客户报价。',
     qa: '基于当前项目已审核资料、对外口径与产品参数进行可溯源 AI 检索问答。',
     policies: canManage ? '统一维护项目对外口径、品牌禁忌与发信前自动合规拦截规则。' : '查看本项目已确认的对外口径与品牌禁忌，避免沟通超出授权。',
     manage: '上传、修订并审核企业销售文档，严格把控进入 AI 事实库的每一条依据。',
@@ -160,7 +166,9 @@ export function KnowledgePage() {
       </div>
 
       <div className={full ? 'min-w-0' : 'panel min-w-0 overflow-hidden xl:flex xl:h-[calc(100dvh-12.5rem)] xl:min-h-[600px] xl:flex-col'}>
-        {active === 'qa' ? (
+        {active === 'pricing' ? (
+          <SupplierPricingPanel key={`price:${key}`} />
+        ) : active === 'qa' ? (
           <KnowledgeQaPanel key={`qa:${key}`} admin={admin} />
         ) : active === 'policies' ? (
           <PolicyLedgerPanel key={`pol:${key}`} canManage={canManage} />

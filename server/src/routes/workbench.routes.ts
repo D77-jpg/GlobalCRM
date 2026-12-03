@@ -25,9 +25,11 @@ import {
   importMarkdownBundle,
   learnFromFinalEdit,
   listCustomerWorkbenchItems,
+  rewriteSelectedSnippet,
   rewriteWorkbenchDraft,
   updateCustomerWorkbenchItem,
 } from '../services/workbench-copilot.service';
+import { translateLetter } from '../services/agent/translation.service';
 import {
   convertRfqToQuotation,
   createRfq,
@@ -301,6 +303,30 @@ router.post('/rewrite', validate({
   }),
 }), asyncHandler(async (req, res) => {
   sendSuccess(res, await rewriteWorkbenchDraft(req.body, req.user!));
+}));
+
+router.post('/rewrite-selection', validate({
+  body: z.object({
+    subject: z.string().max(500).optional(),
+    body: z.string().min(1).max(30000),
+    selectedText: z.string().min(1).max(6000),
+    selectionStart: z.number().int().min(0).optional(),
+    selectionEnd: z.number().int().min(0).optional(),
+    instruction: z.string().trim().min(1).max(1000),
+    customerId: z.string().regex(/^[a-fA-F0-9]{24}$/).optional(),
+    inboundText: z.string().max(50000).optional(),
+  }),
+}), asyncHandler(async (req, res) => {
+  sendSuccess(res, await rewriteSelectedSnippet(req.body, req.user!));
+}));
+
+router.post('/translate-bilingual', validate({
+  body: z.object({
+    subject: z.string().max(500).optional(),
+    body: z.string().trim().min(1).max(15000),
+  }),
+}), asyncHandler(async (req, res) => {
+  sendSuccess(res, await translateLetter({ subject: req.body.subject || undefined, body: req.body.body }));
 }));
 
 router.post('/learn-from-edit', validate({

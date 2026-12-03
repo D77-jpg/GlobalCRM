@@ -26,6 +26,7 @@ import { customerMemoryAutomationMigration } from './035-customer-memory-automat
 import { memoryMailScanMigration } from './036-memory-mail-scan';
 import { inboundReplyStrategiesMigration } from './037-inbound-reply-strategies';
 import { dealBriefingMigration } from './038-deal-briefing';
+import { specDocAndSupplierPricingMigration } from './039-spec-doc-and-supplier-pricing';
 import {globalSiteWebhookMigration} from './010-globalsite-webhooks';
 import {globalSiteInquiryMigration} from './009-globalsite-inquiries';
 import { defaultOrganizationMigration } from './001-default-organization';
@@ -78,4 +79,5 @@ export const migrations: Migration[] = [
   memoryMailScanMigration,
   inboundReplyStrategiesMigration,
   dealBriefingMigration,
+  specDocAndSupplierPricingMigration,
 ];

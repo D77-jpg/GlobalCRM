@@ -31,6 +31,7 @@ import { inboundMailboxScope } from '../services/agent/mail-access';
 import { claimPersonalMailCustomer } from '../services/mail-customer-claim.service';
 import { translateLetter } from '../services/agent/translation.service';
 import { retryConfirmedUndeliveredOutreachLetter } from '../services/outreach-automation.service';
+import { generateMailSpecBook, getMailSpecBook, listMailSpecBooks } from '../services/attachment-spec-book.service';
 const router = Router();
 router.use(requireAuth);
 const idSchema = z.string().regex(/^[a-fA-F0-9]{24}$/);
@@ -232,6 +233,28 @@ router.get('/:id', validate({ params, query: z.object({ direction: z.enum(['inbo
   const customer = doc.customerId ? await getCustomerByIdOrThrow(String(doc.customerId), req.user) : null;
   sendSuccess(res, { mail, thread, customer });
 }));
+function htmlToReadableParagraphs(html?: string): string {
+  if (!html) return '';
+  return html
+    .replace(/<head[\s\S]*?<\/head>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<!--[\s\S]*?-->/g, ' ')
+    .replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|li|tr|h[1-6]|blockquote)>/gi, '\n\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/[ \t]+\n/g, '\n')
+    .replace(/\n[ \t]+/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 router.post('/:id/translate', validate({
   params,
   body: z.object({ direction: z.enum(['inbound', 'outbound']).default('inbound') }).default({ direction: 'inbound' }),
@@ -243,24 +266,57 @@ router.post('/:id/translate', validate({
     const archived = await PersonalSentMessage.findOne({ ...await sentArchiveScope(req.user!), _id: req.params.id });
     if (archived) {
       subject = archived.subject;
-      plain = archived.text || archived.html.replace(/<[^>]+>/g, ' ');
+      plain = (archived.text && archived.text.trim()) || htmlToReadableParagraphs(archived.html);
     } else {
       const doc = await outgoing(req.params.id, req.user!);
       subject = doc.subject || '';
-      plain = doc.contentText || doc.content.replace(/<[^>]+>/g, ' ');
+      plain = (doc.contentText && doc.contentText.trim()) || htmlToReadableParagraphs(doc.content);
     }
-    plain = plain.replace(/\s{3,}/g, '\n\n').trim();
+    plain = plain.replace(/\n{3,}/g, '\n\n').trim();
   } else {
     const doc = await inbound(req.params.id, req.user!);
     subject = doc.subject || '';
-    plain = (doc.text || doc.html.replace(/<[^>]+>/g, ' ')).replace(/\s{3,}/g, '\n\n').trim();
+    plain = ((doc.text && doc.text.trim()) || htmlToReadableParagraphs(doc.html)).replace(/\n{3,}/g, '\n\n').trim();
   }
   if (!plain) {
-    sendSuccess(res, { subject: subject || undefined, body: '（该邮件暂无可翻译正文）' });
+    sendSuccess(res, { subject: subject || undefined, body: '（该邮件暂无可翻译正文）', paragraphs: [] });
     return;
   }
-  const translated = await translateLetter({ subject: subject || undefined, body: plain.slice(0, 6000) });
+  const translated = await translateLetter({ subject: subject || undefined, body: plain.slice(0, 10000) });
   sendSuccess(res, translated);
+}));
+
+router.get('/:id/spec-books', validate({ params }), asyncHandler(async (req, res) => {
+  sendSuccess(res, await listMailSpecBooks(req.params.id, req.user!));
+}));
+
+router.post('/:id/spec-books', validate({
+  params,
+  body: z.object({
+    attachmentIds: z.array(idSchema).max(6).optional(),
+    forceRegenerate: z.boolean().optional(),
+  }).default({}),
+}), asyncHandler(async (req, res) => {
+  const result = await generateMailSpecBook({
+    mailId: req.params.id,
+    attachmentIds: req.body.attachmentIds,
+    forceRegenerate: req.body.forceRegenerate,
+  }, req.user!);
+  sendSuccess(res, result, 201);
+}));
+
+router.get('/:id/spec-books/:specId', validate({
+  params: z.object({ id: idSchema, specId: idSchema }),
+}), asyncHandler(async (req, res) => {
+  const doc = await getMailSpecBook(req.params.id, req.params.specId, req.user!);
+  if (req.query.download === '1') {
+    const safeName = `${(doc.titleZh || '包装设计明细-中英对照').replace(/[\\/:*?"<>|]+/g, ' ').trim().slice(0, 80)}.html`;
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename*=UTF-8''${encodeURIComponent(safeName)}`);
+    res.send(doc.html ?? '');
+    return;
+  }
+  sendSuccess(res, doc);
 }));
 
 router.post('/:id/read', validate({ params, body: z.object({ read: z.boolean() }) }), asyncHandler(async (req, res) => {
