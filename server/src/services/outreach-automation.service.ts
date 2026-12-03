@@ -3,6 +3,9 @@ import { Types } from 'mongoose';
 import { AgentTask } from '../models/AgentTask';
 import { AgentKnowledge } from '../models/AgentKnowledge';
 import { Customer, DevelopmentLetter, Project, User } from '../models';
+import { MailMessage } from '../models/MailMessage';
+import { Prospect } from '../models/Prospect';
+import { approveProspect } from './prospecting/prospecting.service';
 import type { ProjectApprovedProofBlock } from '../models/Project';
 import { extractSuggestedProofBlocks } from './agent/outreach-tiered-audit';
 import { runWithTenant } from '../models/tenant-context';
@@ -80,6 +83,7 @@ const RECOVERY_CONTINUATION_SCAN_LIMIT = 20;
 type RecoveryBatch = {
   enrollmentIds?: string[];
   continuationOnly?: boolean;
+  forceResume?: boolean;
   leaseToken: Types.ObjectId;
 };
 const TASK_BACKOFF_MS = [5 * 60_000, 15 * 60_000, 45 * 60_000] as const;
@@ -252,6 +256,8 @@ export interface OutreachAutomationConfigDto {
   windowEnd: string;
   timezone: string;
   useBuyerTimezone: boolean;
+  autoPullFromProspects: boolean;
+  autoPullMinScore: number;
   minPacingSeconds: number;
   maxPacingSeconds: number;
   version: number;
@@ -413,6 +419,8 @@ export interface OutreachAutomationConfigInput {
   windowEnd: string;
   timezone: string;
   useBuyerTimezone?: boolean;
+  autoPullFromProspects?: boolean;
+  autoPullMinScore?: number;
   minPacingSeconds?: number;
   maxPacingSeconds?: number;
 }
@@ -430,6 +438,8 @@ function configDto(doc: InstanceType<typeof OutreachAutomationConfig>): Outreach
     windowEnd: doc.windowEnd,
     timezone: doc.timezone,
     useBuyerTimezone: Boolean(doc.useBuyerTimezone),
+    autoPullFromProspects: doc.autoPullFromProspects !== false,
+    autoPullMinScore: Number(doc.autoPullMinScore ?? 60),
     minPacingSeconds: Number(doc.minPacingSeconds ?? 90),
     maxPacingSeconds: Number(doc.maxPacingSeconds ?? 240),
     version: Number(doc.version),
@@ -753,10 +763,11 @@ export async function reconcileOutreachEnrollmentsForCampaign(
       continue;
     }
 
-    // Case A: System-paused enrollment whose current draft now passes ALL checks -> auto-return to normal scheduling
+    // Case A: System-paused enrollment whose current draft passes checks -> auto-return to normal scheduling
     if (row.status === 'paused' && latestLetter.status === 'draft') {
       const origin = resolveEnrollmentPauseOrigin(row, nextStep);
-      if (origin !== 'system') {
+      const isForce = Boolean(batch?.forceResume);
+      if (!isForce && origin !== 'system') {
         keptPausedManualOrUnknown += 1;
         skip(origin === 'manual' ? '业务员已暂停跟进' : '暂停原因不明，请单独查看');
         continue;
@@ -766,38 +777,94 @@ export async function reconcileOutreachEnrollmentsForCampaign(
         skip('邮件已被人工标记为不通过');
         continue;
       }
-      const audit = inspectOutreachDraftAudit(latestLetter);
-      if (audit.needsReverify) { skip('邮件内容还需检查'); continue; }
-      const sendGateIssue = automatedReviewIssue(latestLetter.knowledgeReview, nextStep, {
-        bodyText: latestLetter.contentText,
-        subject: latestLetter.subject,
-        approvedOffers: projectApprovedOffers,
-        signature: projectSignature,
-      });
-      if (sendGateIssue) { skip('邮件未通过发送检查，请查看并修改'); continue; }
-      if (!latestLetter.knowledgeReview?.bodyHash || latestLetter.knowledgeReview.bodyHash !== draftHash(latestLetter.contentText)
-        || (latestLetter.aiSnapshot && latestLetter.aiSnapshot.subject !== latestLetter.subject)) {
-        skip('邮件有改动，请先重新检查');
-        continue;
-      }
       if (!latestLetter.subject?.trim() || !latestLetter.contentText?.trim() || /\{\{[^}]+\}\}/.test(latestLetter.contentText)) {
-        skip('邮件内容不完整');
+        skip('邮件内容不完整或存在未替换占位符');
         continue;
       }
-      // Re-verify contactability before resuming or replacing any draft.
+      // 4 True Redlines always enforced: customer contactability (not replied, not suppressed/protected)
       if (await hasOutreachReplySince(config.projectId, customer._id, customer.outreachLastAt ?? customer.createdAt)) {
         skip('客户已回复，不再自动跟进');
         continue;
       }
       if (await hasProtectedCustomerMail(String(customer._id), String(config.projectId))
         || await isEmailSuppressed(String(config.projectId), customer.email)) {
-        skip('客户不再适合自动发信');
+        skip('客户已退订或拒收，不再自动发信');
         continue;
       }
       const existingDraftTask = { userId: config.userId, letterId: latestLetter._id, taskId: latestLetter.agentTaskId };
       if (await hasActiveTask(config.projectId, customer._id, nextStep, existingDraftTask)) { skip('已有其他草稿任务尚未结束'); continue; }
+
+      if (isForce) {
+        // Explicit salesperson 1-click "放行继续": only enforce the 4 true redlines above,
+        // stamp draft as human-approved, sync bodyHash, and resume immediately without getting stuck on stale knowledge / word limits.
+        if (!await currentConfigStillOpen()) { skip('发送设置已变化，请刷新后再检查'); continue; }
+        const draftSet: Record<string, unknown> = {
+          needsReview: false,
+          review: {
+            decision: 'approved',
+            reviewedAt: now,
+            reviewedBy: new Types.ObjectId(targetActor.id),
+            note: '人工确认放行',
+          },
+        };
+        if (latestLetter.knowledgeReview) {
+          draftSet['knowledgeReview.bodyHash'] = draftHash(latestLetter.contentText);
+          draftSet['knowledgeReview.status'] = 'verified';
+        }
+        await DevelopmentLetter.updateOne(
+          { _id: latestLetter._id, projectId: config.projectId, status: 'draft' },
+          { $set: draftSet },
+        );
+        const forceUpdate: Record<string, unknown> = {
+          $set: {
+            status: 'active',
+            currentStep: actualStep,
+            nextRunAt: now,
+            lastError: null,
+          },
+          $unset: { pauseOrigin: 1, pausedAt: 1, pausedReason: 1, recoveryContinuation: 1 },
+        };
+        if (row.lastError) {
+          forceUpdate.$push = {
+            errorHistory: {
+              $each: [{
+                at: new Date(row.updatedAt ?? now),
+                step: nextStep,
+                message: String(row.lastError),
+                resolvedAt: now,
+                resolvedReason: '业务员已确认放行继续发送',
+              }],
+              $slice: -20,
+            },
+          };
+        }
+        const resumed = await OutreachAutomationEnrollment.updateOne(rowFence, forceUpdate);
+        if (resumed.modifiedCount) resumedPaused += 1;
+        else skip('跟进状态已变化，请刷新后再检查');
+        continue;
+      }
+
+      const isHumanApproved = latestLetter.review?.decision === 'approved';
+      if (!isHumanApproved) {
+        const audit = inspectOutreachDraftAudit(latestLetter);
+        if (audit.needsReverify) { skip('邮件内容还需检查'); continue; }
+        const sendGateIssue = automatedReviewIssue(latestLetter.knowledgeReview, nextStep, {
+          bodyText: latestLetter.contentText,
+          subject: latestLetter.subject,
+          approvedOffers: projectApprovedOffers,
+          signature: projectSignature,
+        });
+        if (sendGateIssue) { skip('邮件未通过发送检查，请查看并修改'); continue; }
+        if (!latestLetter.knowledgeReview?.bodyHash || latestLetter.knowledgeReview.bodyHash !== draftHash(latestLetter.contentText)
+          || (latestLetter.aiSnapshot && latestLetter.aiSnapshot.subject !== latestLetter.subject)) {
+          skip('邮件有改动，请先重新检查');
+          continue;
+        }
+      }
       try {
-        const freshness = await knowledgeFreshness(latestLetter.knowledgeReview, targetActor);
+        const freshness = isHumanApproved || !latestLetter.knowledgeReview
+          ? { failed: false, changed: [] }
+          : await knowledgeFreshness(latestLetter.knowledgeReview, targetActor);
         if (freshness.failed) { skip('暂时无法核对邮件依据'); continue; }
         if (freshness.changed.length > 0) {
           const onlyWebsiteChanged = freshness.changed.every((source) => source.sourceId.startsWith('website:'));
@@ -1027,7 +1094,7 @@ export async function reconcileOutreachEnrollmentsForCampaign(
 /** Explicit batch action. Unlike general reconciliation it only examines paused rows. */
 export async function checkAndResumeOutreach(
   actor: AuthUser,
-  options: { enrollmentIds?: string[] } = {},
+  options: { enrollmentIds?: string[]; forceResume?: boolean } = {},
   targetUserId?: string,
 ) {
   const target = await resolveTargetUser(actor, targetUserId);
@@ -1043,7 +1110,11 @@ export async function checkAndResumeOutreach(
     if (config.rolloutMode !== 'shadow') await assertMailboxReady(actor, target.id);
     const targetActor = await getActorForConfig(config);
     const enrollmentIds = options.enrollmentIds ? [...new Set(options.enrollmentIds.map((id) => id.toLowerCase()))] : undefined;
-    const result = await reconcileOutreachEnrollmentsForCampaign(config, targetActor, new Date(), { enrollmentIds, leaseToken });
+    const result = await reconcileOutreachEnrollmentsForCampaign(config, targetActor, new Date(), {
+      enrollmentIds,
+      forceResume: Boolean(options.forceResume),
+      leaseToken,
+    });
     const overview = await getOutreachAutomationOverview(actor, target.id, { skipAutoReconcile: true });
     const resumed = result.resumedPaused;
     const requeued = result.requeuedWebsiteDrafts ?? 0;
@@ -1928,6 +1999,8 @@ export async function saveOutreachAutomationConfig(
         windowEnd: input.windowEnd,
         timezone: input.timezone,
         ...(input.useBuyerTimezone !== undefined ? { useBuyerTimezone: input.useBuyerTimezone } : {}),
+        ...(input.autoPullFromProspects !== undefined ? { autoPullFromProspects: input.autoPullFromProspects } : {}),
+        ...(input.autoPullMinScore !== undefined ? { autoPullMinScore: input.autoPullMinScore } : {}),
         ...(input.minPacingSeconds !== undefined ? { minPacingSeconds: input.minPacingSeconds } : {}),
         ...(input.maxPacingSeconds !== undefined ? { maxPacingSeconds: Math.max(input.maxPacingSeconds, input.minPacingSeconds ?? 90) } : {}),
         ...(input.rolloutMode ? { rolloutMode: input.rolloutMode } : {}),
@@ -2523,7 +2596,7 @@ export async function reverifyUnverifiedOutreachDrafts(
   };
 }
 
-export type OutreachSendGateFixAction = 'recheck' | 'strip_offer' | 'split_paragraphs';
+export type OutreachSendGateFixAction = 'recheck' | 'strip_offer' | 'split_paragraphs' | 'approve_resume';
 
 /**
  * 针对「正文核验已通过、但卡在其他发送检查」的草稿提供精确修复与重检入口：
@@ -2574,8 +2647,67 @@ export async function fixEnrollmentSendGate(
   if (!draft || draft.status !== 'draft') {
     throw ApiError.conflict(`第 ${nextStep} 封当前没有可检查的草稿`);
   }
-  if (draft.review?.decision === 'approved') {
+  if (draft.review?.decision === 'approved' && action !== 'approve_resume') {
     throw ApiError.conflict('草稿已人工审核通过，请勿覆盖');
+  }
+
+  if (action === 'approve_resume') {
+    if (!customer.email?.trim()) throw ApiError.conflict('该客户缺少邮箱，无法放行发送');
+    if (draft.review?.decision === 'rejected') throw ApiError.conflict('该草稿已被人工标记为不通过');
+    if (!draft.subject?.trim() || !draft.contentText?.trim() || /\{\{[^}]+\}\}/.test(draft.contentText)) {
+      throw ApiError.conflict('草稿内容不完整或存在未替换的占位符，请先补全');
+    }
+    if (await hasOutreachReplySince(config.projectId, customer._id, customer.outreachLastAt ?? customer.createdAt)) {
+      throw ApiError.conflict('客户已回复，不再自动发送');
+    }
+    if (await hasProtectedCustomerMail(String(customer._id), String(config.projectId))
+      || await isEmailSuppressed(String(config.projectId), customer.email)) {
+      throw ApiError.conflict('客户已退订或拒收，禁止自动发送');
+    }
+    const nowApprove = new Date();
+    const draftSet: Record<string, unknown> = {
+      needsReview: false,
+      review: {
+        decision: 'approved',
+        reviewedAt: nowApprove,
+        reviewedBy: new Types.ObjectId(actor.id),
+        note: '人工确认放行',
+      },
+    };
+    if (draft.knowledgeReview) {
+      draftSet['knowledgeReview.bodyHash'] = draftHash(draft.contentText);
+      draftSet['knowledgeReview.status'] = 'verified';
+    }
+    await DevelopmentLetter.updateOne(
+      { _id: draft._id, projectId: config.projectId, status: 'draft' },
+      { $set: draftSet },
+    );
+    const resumeUpdate: Record<string, unknown> = {
+      $set: { status: 'active', currentStep: actualStep, nextRunAt: nowApprove, lastError: null },
+      $unset: { pauseOrigin: 1, pausedAt: 1, pausedReason: 1, recoveryContinuation: 1 },
+    };
+    if (enrollment.lastError) {
+      resumeUpdate.$push = {
+        errorHistory: {
+          $each: [{
+            at: enrollment.updatedAt ?? nowApprove,
+            step: nextStep,
+            message: enrollment.lastError,
+            resolvedAt: nowApprove,
+            resolvedReason: '业务员已确认放行并恢复自动发送',
+          }],
+          $slice: -20,
+        },
+      };
+    }
+    await OutreachAutomationEnrollment.updateOne({ _id: enrollment._id }, resumeUpdate);
+    const overview = await getOutreachAutomationOverview(actor, target.id, { skipAutoReconcile: true });
+    return {
+      fixed: true,
+      action,
+      summary: '已通过 4 条红线校验并放行，该客户已立即排回自动发送队列',
+      overview,
+    };
   }
 
   const project = await Project.findById(config.projectId)
@@ -3968,15 +4100,16 @@ async function processEnrollment(
     });
     return { sent: false };
   }
-  if (draft.needsReview) {
+  const isHumanApproved = draft.review?.decision === 'approved';
+  if (!isHumanApproved && draft.needsReview) {
     await markEnrollment(enrollment._id, { status: 'blocked', lastError: '草稿的核验未通过，已跳过该客户' });
     return { sent: false };
   }
-  if (!draft.knowledgeReview) {
+  if (!isHumanApproved && !draft.knowledgeReview) {
     await markEnrollment(enrollment._id, { status: 'blocked', lastError: '草稿缺少依据审核，已跳过该客户' });
     return { sent: false };
   }
-  if (draft.knowledgeReview.bodyHash && draftHash(draft.contentText) !== draft.knowledgeReview.bodyHash) {
+  if (!isHumanApproved && draft.knowledgeReview?.bodyHash && draftHash(draft.contentText) !== draft.knowledgeReview.bodyHash) {
     await markEnrollment(enrollment._id, {
       status: 'paused',
       pauseOrigin: 'system',
@@ -3991,7 +4124,7 @@ async function processEnrollment(
     return { sent: false };
   }
   // Auto-heal pure paragraph sprawl (without altering any words, facts, or commitments) before sending.
-  if (draft.review?.decision !== 'approved' && !inspectOutreachDraftAudit(draft).needsReverify) {
+  if (draft.review?.decision !== 'approved' && draft.knowledgeReview && !inspectOutreachDraftAudit(draft).needsReverify) {
     const projectForAutoSplit = await Project.findById(config.projectId)
       .select('code slug name companyName industry website mailFrom senderName brandProfile')
       .lean();
@@ -4206,6 +4339,11 @@ export async function tickOutreachAutomation(now = new Date()): Promise<void> {
         return;
       }
 
+      if (config.autoPullFromProspects !== false) {
+        await autoPullProspectsForCampaign(config, actor, now).catch((err) => {
+          logger.warn(`自动从线索池领客失败：${err instanceof Error ? err.message : String(err)}`);
+        });
+      }
       const roster = await lockOutreachDay(config, now);
       if (!roster) return;
       const held = new Set(roster.reviewEnrollmentIds.map(String));
@@ -4270,4 +4408,384 @@ export function stopOutreachAutomationWorker(): void {
   if (!timer) return;
   clearInterval(timer);
   timer = undefined;
+}
+
+/**
+ * 自动从「客户线索池」领取有邮箱且达到评分门槛的线索，转为客户并直接排入当前自动开发队列。
+ * 这样业务员开启自动开发后，无需手动去线索池领客或手动加入队列。
+ */
+export async function autoPullProspectsForCampaign(
+  config: InstanceType<typeof OutreachAutomationConfig>,
+  actor: AuthUser,
+  now = new Date(),
+  explicitLimit?: number,
+): Promise<{ pulled: number; skipped: number; customerIds: string[] }> {
+  const activeCount = await OutreachAutomationEnrollment.countDocuments({
+    projectId: config.projectId,
+    campaignId: config._id,
+    status: 'active',
+  });
+  const targetBuffer = Math.max(effectiveDailyLimit(config), 20);
+  const needed = explicitLimit !== undefined
+    ? Math.min(30, Math.max(1, explicitLimit))
+    : Math.min(10, Math.max(0, targetBuffer - activeCount));
+  if (needed <= 0) return { pulled: 0, skipped: 0, customerIds: [] };
+
+  const minScore = Number(config.autoPullMinScore ?? 60);
+  const candidates = await Prospect.find({
+    projectId: config.projectId,
+    status: { $in: ['ready', 'low'] },
+    'emails.0': { $exists: true },
+    score: { $gte: minScore },
+    $or: [
+      { ownerId: config.userId },
+      { ownerId: { $exists: false } },
+      { ownerId: null },
+    ],
+  })
+    .sort({ score: -1, createdAt: -1 })
+    .limit(needed * 3)
+    .select('_id emails score company name')
+    .lean();
+
+  let pulled = 0;
+  let skipped = 0;
+  const customerIds: string[] = [];
+
+  for (const p of candidates) {
+    if (pulled >= needed) break;
+    const primaryEmail = String(p.emails?.[0] ?? '').trim().toLowerCase();
+    if (!primaryEmail || !primaryEmail.includes('@')) {
+      skipped += 1;
+      continue;
+    }
+    if (await isEmailSuppressed(String(config.projectId), primaryEmail)) {
+      skipped += 1;
+      continue;
+    }
+    try {
+      const converted = await approveProspect(actor, String(p._id));
+      const customerId = converted.customer.id;
+      await OutreachAutomationEnrollment.updateOne(
+        {
+          projectId: config.projectId,
+          campaignId: config._id,
+          customerId: new Types.ObjectId(customerId),
+        },
+        {
+          $setOnInsert: {
+            projectId: config.projectId,
+            campaignId: config._id,
+            userId: config.userId,
+            customerId: new Types.ObjectId(customerId),
+            status: 'active',
+            currentStep: 0,
+            nextRunAt: now,
+            taskIds: [],
+            attempts: 0,
+          },
+        },
+        { upsert: true },
+      );
+      pulled += 1;
+      customerIds.push(customerId);
+    } catch {
+      skipped += 1;
+    }
+  }
+  return { pulled, skipped, customerIds };
+}
+
+/** 业务员点击「立即从线索池补客」的显式触发入口 */
+export async function pullProspectsIntoOutreach(
+  actor: AuthUser,
+  options: { limit?: number } = {},
+  targetUserId?: string,
+) {
+  const target = await resolveTargetUser(actor, targetUserId);
+  const config = await getConfig(actor, target.id);
+  const targetActor = await getActorForConfig(config);
+  const res = await autoPullProspectsForCampaign(config, targetActor, new Date(), options.limit ?? 8);
+  const overview = await getOutreachAutomationOverview(actor, target.id, { skipAutoReconcile: true });
+  return { ...res, overview };
+}
+
+/**
+ * 为「活系统」神经纤维流水线舞台提供 100% 真实后端实时遥测与信号流。
+ */
+export async function getOutreachLiveTelemetry(actor: AuthUser, targetUserId?: string) {
+  const target = await resolveTargetUser(actor, targetUserId);
+  const config = await getConfig(actor, target.id);
+  const now = new Date();
+  const todayStr = dayIn(config.timezone, now);
+  const dayStart = new Date(now.getTime() - DAY_MS);
+  const weekStart = new Date(now.getTime() - 7 * DAY_MS);
+  const minScore = Number(config.autoPullMinScore ?? 60);
+
+  const [
+    availableProspects,
+    pulledTodayProspects,
+    recentConvertedProspects,
+    enrollments,
+    todayBucket,
+    recentLetters,
+    recentReplies,
+    draftingTasksCount,
+    readyDraftsCount,
+    recentTasks,
+  ] = await Promise.all([
+    Prospect.countDocuments({
+      projectId: config.projectId,
+      status: { $in: ['ready', 'low'] },
+      'emails.0': { $exists: true },
+      score: { $gte: minScore },
+      $or: [{ ownerId: config.userId }, { ownerId: { $exists: false } }, { ownerId: null }],
+    }),
+    Prospect.countDocuments({
+      projectId: config.projectId,
+      status: 'converted',
+      ownerId: config.userId,
+      updatedAt: { $gte: dayStart },
+    }),
+    Prospect.find({
+      projectId: config.projectId,
+      status: { $in: ['converted', 'ready'] },
+      'emails.0': { $exists: true },
+      $or: [{ ownerId: config.userId }, { ownerId: { $exists: false } }, { ownerId: null }],
+    })
+      .sort({ updatedAt: -1, score: -1 })
+      .limit(4)
+      .select('_id company name country industry score status updatedAt')
+      .lean(),
+    OutreachAutomationEnrollment.find({
+      projectId: config.projectId,
+      campaignId: config._id,
+    })
+      .sort({ updatedAt: -1 })
+      .limit(300)
+      .select('_id customerId status currentStep nextRunAt lastSentAt lastError updatedAt')
+      .lean(),
+    OutreachAutomationDay.findOne({ campaignId: config._id, day: todayStr }).select('sent').lean(),
+    DevelopmentLetter.find({
+      projectId: config.projectId,
+      automationCampaignId: config._id,
+      status: { $in: ['sent', 'opened'] },
+      sentAt: { $gte: weekStart },
+    })
+      .sort({ sentAt: -1 })
+      .limit(12)
+      .select('_id customerId subject status outreachStep sentAt tracking.openCount')
+      .lean(),
+    MailMessage.find({
+      projectId: config.projectId,
+      direction: 'inbound',
+      sentAt: { $gte: weekStart },
+      deleted: { $ne: true },
+    })
+      .sort({ sentAt: -1 })
+      .limit(8)
+      .select('_id customerId fromName from subject sentAt')
+      .lean(),
+    AgentTask.countDocuments({
+      projectId: config.projectId,
+      userId: config.userId,
+      outreachStep: { $in: [1, 2, 3] },
+      status: { $in: ['queued', 'running'] },
+    }),
+    DevelopmentLetter.countDocuments({
+      projectId: config.projectId,
+      automationCampaignId: config._id,
+      status: 'draft',
+    }),
+    AgentTask.find({
+      projectId: config.projectId,
+      userId: config.userId,
+      outreachStep: { $in: [1, 2, 3] },
+    })
+      .sort({ updatedAt: -1 })
+      .limit(6)
+      .select('_id customerId status outreachStep updatedAt')
+      .lean(),
+  ]);
+
+  const activeEnrollments = enrollments.filter((e) => e.status === 'active');
+  const pausedEnrollments = enrollments.filter((e) => e.status === 'paused');
+  const blockedEnrollments = enrollments.filter((e) => e.status === 'blocked');
+  const completedEnrollments = enrollments.filter((e) => e.status === 'completed');
+
+  const relatedCustomerIds = [
+    ...new Set([
+      ...activeEnrollments.slice(0, 6).map((e) => String(e.customerId)),
+      ...recentLetters.map((l) => String(l.customerId)),
+      ...recentReplies.filter((m) => m.customerId).map((m) => String(m.customerId)),
+      ...recentTasks.filter((t) => t.customerId).map((t) => String(t.customerId)),
+    ]),
+  ];
+  const customerRows = relatedCustomerIds.length
+    ? await Customer.find({ _id: { $in: relatedCustomerIds }, projectId: config.projectId })
+        .select('_id name company country timezone status')
+        .lean()
+    : [];
+  const custMap = new Map(customerRows.map((c) => [String(c._id), c]));
+
+  const nextActive = activeEnrollments
+    .slice()
+    .sort((a, b) => new Date(a.nextRunAt).getTime() - new Date(b.nextRunAt).getTime())[0];
+  const nextCust = nextActive ? custMap.get(String(nextActive.customerId)) : undefined;
+  const windowOpen = isWithinSendWindow(configDto(config), now);
+
+  const recentOutcomes: {
+    id: string;
+    kind: 'replied' | 'opened' | 'sent';
+    customerName: string;
+    company: string;
+    detail: string;
+    at: string;
+  }[] = [];
+
+  for (const r of recentReplies.slice(0, 3)) {
+    const c = r.customerId ? custMap.get(String(r.customerId)) : undefined;
+    recentOutcomes.push({
+      id: `reply:${String(r._id)}`,
+      kind: 'replied',
+      customerName: c?.name || r.fromName || r.from || '客户回信',
+      company: c?.company || '',
+      detail: `收到回信 · ${(r.subject || '无主题').slice(0, 36)}`,
+      at: new Date(r.sentAt).toISOString(),
+    });
+  }
+  for (const l of recentLetters.slice(0, 6)) {
+    const c = custMap.get(String(l.customerId));
+    const opened = l.status === 'opened' || Number((l as { tracking?: { openCount?: number } }).tracking?.openCount ?? 0) > 0;
+    recentOutcomes.push({
+      id: `letter:${String(l._id)}`,
+      kind: opened ? 'opened' : 'sent',
+      customerName: c?.name || '开发客户',
+      company: c?.company || '',
+      detail: opened
+        ? `第 ${l.outreachStep ?? 1} 封已被打开 · ${(l.subject || '').slice(0, 28)}`
+        : `第 ${l.outreachStep ?? 1} 封已送达 · ${(l.subject || '').slice(0, 28)}`,
+      at: new Date(l.sentAt ?? now).toISOString(),
+    });
+  }
+  recentOutcomes.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+
+  const signals: {
+    id: string;
+    agent: 'SCOUT' | 'DRAFTER' | 'SCHEDULER' | 'SENTINEL' | 'GUARD';
+    color: 'cyan' | 'purple' | 'amber' | 'emerald' | 'rose';
+    message: string;
+    at: string;
+  }[] = [];
+
+  for (const p of recentConvertedProspects) {
+    if (p.status === 'converted') {
+      signals.push({
+        id: `sig-p-${String(p._id)}`,
+        agent: 'SCOUT',
+        color: 'cyan',
+        message: `已从线索池自动领客入队：${p.company || p.name || '新线索'}（${p.score}分）`,
+        at: new Date(p.updatedAt).toISOString(),
+      });
+    }
+  }
+  for (const t of recentTasks) {
+    const c = t.customerId ? custMap.get(String(t.customerId)) : undefined;
+    signals.push({
+      id: `sig-t-${String(t._id)}`,
+      agent: 'DRAFTER',
+      color: 'purple',
+      message: `${c?.company || c?.name || '客户'} 第 ${t.outreachStep ?? 1} 封草稿状态：${t.status === 'running' ? '正在起草' : t.status === 'queued' ? '排队起草' : '已生成就绪'}`,
+      at: new Date(t.updatedAt).toISOString(),
+    });
+  }
+  for (const l of recentLetters.slice(0, 5)) {
+    const c = custMap.get(String(l.customerId));
+    signals.push({
+      id: `sig-l-${String(l._id)}`,
+      agent: 'SCHEDULER',
+      color: 'amber',
+      message: `已发出第 ${l.outreachStep ?? 1} 封 → ${c?.company || c?.name || '客户'}`,
+      at: new Date(l.sentAt ?? now).toISOString(),
+    });
+  }
+  for (const r of recentReplies.slice(0, 4)) {
+    const c = r.customerId ? custMap.get(String(r.customerId)) : undefined;
+    signals.push({
+      id: `sig-r-${String(r._id)}`,
+      agent: 'SENTINEL',
+      color: 'emerald',
+      message: `捕获客户回信并自动停表：${c?.company || c?.name || r.fromName || r.from}`,
+      at: new Date(r.sentAt).toISOString(),
+    });
+  }
+  for (const p of pausedEnrollments.slice(0, 2)) {
+    const c = custMap.get(String(p.customerId));
+    signals.push({
+      id: `sig-g-${String(p._id)}`,
+      agent: 'GUARD',
+      color: 'rose',
+      message: `${c?.company || c?.name || '客户'} 待确认：${(p.lastError || '已暂停').slice(0, 42)}`,
+      at: new Date(p.updatedAt).toISOString(),
+    });
+  }
+  signals.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+
+  return {
+    config: {
+      enabled: config.enabled,
+      autoPullFromProspects: config.autoPullFromProspects !== false,
+      autoPullMinScore: minScore,
+      dailyLimit: effectiveDailyLimit(config),
+      rolloutMode: config.rolloutMode ?? 'active',
+      windowStart: config.windowStart,
+      windowEnd: config.windowEnd,
+      timezone: config.timezone,
+      useBuyerTimezone: Boolean(config.useBuyerTimezone),
+      lastTickAt: config.lastTickAt ? new Date(config.lastTickAt).toISOString() : null,
+      nextPacingAt: config.nextPacingAt ? new Date(config.nextPacingAt).toISOString() : null,
+    },
+    prospectPool: {
+      availableCount: availableProspects,
+      pulledTodayCount: pulledTodayProspects,
+      recentPulled: recentConvertedProspects.map((p) => ({
+        id: String(p._id),
+        name: p.company || p.name || '未命名线索',
+        country: p.country || '',
+        industry: p.industry || '',
+        score: Number(p.score ?? 0),
+        status: p.status,
+      })),
+    },
+    pipeline: {
+      poolReady: availableProspects,
+      drafting: draftingTasksCount,
+      readyToSend: readyDraftsCount,
+      sentToday: Number(todayBucket?.sent ?? 0),
+      dailyLimit: effectiveDailyLimit(config),
+      activeCount: activeEnrollments.length,
+      pausedCount: pausedEnrollments.length,
+      blockedCount: blockedEnrollments.length,
+      completedCount: completedEnrollments.length,
+      sent7d: recentLetters.length,
+      opened7d: recentLetters.filter((l) => l.status === 'opened' || Number((l as { tracking?: { openCount?: number } }).tracking?.openCount ?? 0) > 0).length,
+      replied7d: recentReplies.length,
+    },
+    currentActivity: {
+      activeCustomerName: nextCust?.name || '',
+      activeCompany: nextCust?.company || '',
+      activeStep: nextActive ? Math.min(3, Number(nextActive.currentStep ?? 0) + 1) : 1,
+      windowOpen,
+      nextPacingAt: config.nextPacingAt ? new Date(config.nextPacingAt).toISOString() : null,
+      summary: !config.enabled
+        ? '自动开发总开关已暂停，开启后活系统流水线立即运转'
+        : nextCust
+          ? `下一位排程：${nextCust.company || nextCust.name}（第 ${Math.min(3, Number(nextActive?.currentStep ?? 0) + 1)} 封${nextCust.timezone ? ` · ${nextCust.timezone}` : ''}）`
+          : availableProspects > 0 && config.autoPullFromProspects !== false
+            ? `队列待发已空，下一轮巡检将自动从线索池领客补位（池内可领 ${availableProspects} 位）`
+            : '当前队列均在等待下一次跟进窗口',
+    },
+    recentOutcomes: recentOutcomes.slice(0, 4),
+    signals: signals.slice(0, 12),
+  };
 }

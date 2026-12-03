@@ -489,9 +489,13 @@ function buildCoopGuidance(params: {
     };
   }
   if (params.mission === 'cross_channel') {
+    const hasSentEmail =
+      params.automationLetters.some((l) => l.status === 'sent' || l.status === 'opened') || params.totalLetters > 0;
     return {
       autoSummary,
-      humanGuidance: '开发邮件已触达，建议趁客户上班时间通过 WhatsApp、LinkedIn 或简短电话提醒查收。',
+      humanGuidance: hasSentEmail
+        ? '开发邮件已触达，建议趁客户上班时间通过 WhatsApp、LinkedIn、Instagram 或简短电话提醒查收。'
+        : '尚未发出开发信，建议先做官网背调，或去 Instagram / Facebook / LinkedIn 关注互动破冰。',
     };
   }
   return {

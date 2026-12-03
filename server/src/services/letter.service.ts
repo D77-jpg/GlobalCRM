@@ -1262,6 +1262,14 @@ export async function resendLetter(
  * 会在这里拒绝，自动发送只能绕过“需要人工看一眼”的软闸门。
  */
 export async function assertAutomaticDraftCanSend(letter: DevelopmentLetterDocument, actor: AuthUser): Promise<void> {
+  // Human-approved drafts (salesperson edited & approved or explicitly clicked "直接放行")
+  // only enforce the hard content redlines and never get re-blocked by stale knowledge / word count / bodyHash.
+  if (letter.review?.decision === 'approved') {
+    if (!letter.subject?.trim() || !letter.contentText?.trim() || /\{\{[^}]+\}\}/.test(letter.contentText)) {
+      throw ApiError.conflict('自动发送草稿内容不完整或存在未替换的占位符');
+    }
+    return;
+  }
   const review = letter.knowledgeReview;
   const project = await Project.findById(letter.projectId).select('code slug name companyName industry website mailFrom senderName brandProfile').lean();
   const approvedOffers = project?.brandProfile?.approvedOffers;

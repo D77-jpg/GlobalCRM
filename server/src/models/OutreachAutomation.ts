@@ -24,6 +24,10 @@ export interface IOutreachAutomationConfig {
   timezone: string;
   /** 按每位收件人所在时区、夏令时和当地工作日排程；未填时区时按客户国家/地址推断。 */
   useBuyerTimezone?: boolean;
+  /** 自动从客户线索池领客并直接加入自动开发队列（无需业务员手动去线索池领客）。 */
+  autoPullFromProspects?: boolean;
+  /** 自动从线索池领客的最低评分门槛（0-100，默认 60）。 */
+  autoPullMinScore?: number;
   /** 随机错峰发送最小间隔（秒），默认 90 秒 */
   minPacingSeconds?: number;
   /** 随机错峰发送最大间隔（秒），默认 240 秒 */
@@ -89,6 +93,8 @@ const configSchema = new Schema<IOutreachAutomationConfig>(
     windowEnd: { type: String, default: '17:30', match: /^\d{2}:\d{2}$/ },
     timezone: { type: String, default: 'Asia/Shanghai', maxlength: 80 },
     useBuyerTimezone: { type: Boolean, default: false },
+    autoPullFromProspects: { type: Boolean, default: true },
+    autoPullMinScore: { type: Number, default: 60, min: 0, max: 100 },
     minPacingSeconds: { type: Number, default: 90, min: 30, max: 3600 },
     maxPacingSeconds: { type: Number, default: 240, min: 60, max: 7200 },
     nextPacingAt: Date,

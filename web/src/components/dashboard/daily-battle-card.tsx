@@ -28,7 +28,6 @@ import {
   ReceiptText,
   Save,
   Search,
-  ShieldCheck,
   Sparkles,
   Tag,
   Target,
@@ -40,7 +39,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
-import { LinkedInIcon, WhatsAppIcon } from '@/components/common/brand-icons';
+import { FacebookIcon, InstagramIcon, LinkedInIcon, WhatsAppIcon } from '@/components/common/brand-icons';
 import { CountryFlag } from '@/components/common/country-flag';
 import {
   customerDetailPath,
@@ -288,12 +287,40 @@ function buildRescueScripts(params: {
   role: ScriptRole;
   lang: ScriptLang;
   localLang: LocalLangInfo | null;
-}): { wa: string; li: string; phone: string } {
+  hasSentEmail: boolean;
+}): { wa: string; li: string; ig: string; fb: string; phone: string } {
   const firstName = params.contactName.split(/\s+/)[0] || 'there';
   const company = params.companyName || 'your team';
   const prod = params.products || 'custom product options';
   const brand = params.projectName || 'our factory';
   const isBoss = params.role === 'boss';
+  const sent = params.hasSentEmail;
+
+  const ig = sent
+    ? `Hi ${company} team! Love your recent posts — we just sent a brief email with custom ${prod} ideas & sample options from ${brand}. Would love to hear your thoughts!`
+    : `Hi ${company} team! Love your brand aesthetic & recent collection. We are a direct manufacturer (${brand}) specializing in ${prod} with flexible trial MOQs — happy to share a few custom sample ideas anytime!`;
+  const fb = sent
+    ? `Hi ${firstName} / ${company} team, we sent a brief email regarding custom ${prod} from ${brand}. Reaching out here as well in case Messenger is easier for your sourcing team!`
+    : `Hi ${company} team, saw your page and loved your product line! We manufacture custom ${prod} at ${brand} with fast sampling and flexible MOQs — could you point me to the best contact for sourcing?`;
+
+  if (!sent) {
+    if (isBoss) {
+      return {
+        wa: `Hi ${firstName}, quick note from ${brand} — we help brands like ${company} upgrade ${prod} with flexible trial MOQs and fast custom samples. Would it make sense to share 2–3 sample photos for reference?`,
+        li: `Hi ${firstName} — really like ${company}'s brand positioning around ${prod}. We work directly with founders/brand teams on custom runs and fast sampling. Happy to connect here!`,
+        ig,
+        fb,
+        phone: `Hi ${firstName}, this is [Your Name] from ${brand}. We manufacture custom ${prod} for brands like ${company} — just checking if you review new supplier options directly or prefer I coordinate with your buyer?`,
+      };
+    }
+    return {
+      wa: `Hi ${firstName}, quick note from ${brand} — we supply custom ${prod} with flexible MOQs and fast sampling. Just wanted to check if you are the right person for sourcing at ${company} or if I should reach a colleague on your team?`,
+      li: `Hi ${firstName} — noticed ${company}'s focus on ${prod}. We support brands directly from our factory (${brand}) with custom samples & tiered pricing — happy to connect here!`,
+      ig,
+      fb,
+      phone: `Hi ${firstName}, this is [Your Name] from ${brand}. We specialize in custom ${prod} for companies like ${company} — just checking whether sourcing goes through you or your purchasing colleague?`,
+    };
+  }
 
   if (params.lang === 'local' && params.localLang) {
     switch (params.localLang.code) {
@@ -305,6 +332,8 @@ function buildRescueScripts(params: {
           li: isBoss
             ? `Guten Tag ${firstName}, ich verfolge ${company} sehr interessiert. Wir unterstützen Marken bei ${prod} mit kurzen Musterlaufzeiten — freue mich auf eine Vernetzung!`
             : `Guten Tag ${firstName}, ich habe Ihnen kurz zu ${prod} für ${company} geschrieben. Falls LinkedIn bequemer ist, tausche ich mich gern hier mit Ihnen aus.`,
+          ig,
+          fb,
           phone: `Guten Tag ${firstName}, hier spricht [Ihr Name] von ${brand}. Ich habe Ihnen kurz zu ${prod} für ${company} geschrieben — ich wollte nur kurz prüfen, ob der Einkauf über Sie läuft?`,
         };
       case 'fr':
@@ -313,6 +342,8 @@ function buildRescueScripts(params: {
             ? `Bonjour ${firstName}, petit message de ${brand} : nous accompagnons les marques sur ${prod} avec de petites séries test et des échantillons rapides. Je viens de vous envoyer un e-mail rapide.`
             : `Bonjour ${firstName}, je viens de vous envoyer un court e-mail concernant ${prod} pour ${company}. Êtes-vous bien la bonne personne pour les achats ?`,
           li: `Bonjour ${firstName}, j'ai remarqué l'approche de ${company} sur ${prod}. Je vous ai envoyé une courte note par e-mail — ravi d'échanger ici si c'est plus simple.`,
+          ig,
+          fb,
           phone: `Bonjour ${firstName}, ici [Votre Nom] de ${brand}. Je vous ai envoyé un e-mail rapide au sujet de ${prod} pour ${company} — je voulais simplement confirmer si vous gérez ce sourcing ?`,
         };
       case 'es':
@@ -321,6 +352,8 @@ function buildRescueScripts(params: {
             ? `Hola ${firstName}, te escribo brevemente desde ${brand}. Fabricamos ${prod} con pedidos iniciales flexibles y muestras rápidas para marcas como ${company}. Te envié un correo con ideas.`
             : `Hola ${firstName}, te envié un correo breve con opciones y precios de ${prod} para ${company}. ¿Eres la persona encargada de compras o debería contactar a alguien más en tu equipo?`,
           li: `Hola ${firstName}, vi el trabajo de ${company} en ${prod}. Te dejé un correo breve; encantado de conectar por aquí si te resulta más práctico.`,
+          ig,
+          fb,
           phone: `Hola ${firstName}, te saluda [Tu Nombre] de ${brand}. Te envié un breve correo sobre ${prod} para ${company}; llamaba solo para confirmar si llevas tú este tema de compras.`,
         };
       case 'jp':
@@ -329,36 +362,48 @@ function buildRescueScripts(params: {
             ? `${firstName}様、突然のご連絡失礼いたします。${brand}の担当です。${company}様向けに${prod}の小ロット試作・サンプル対応のご案内をメールいたしました。ご確認いただけますと幸いです。`
             : `${firstName}様、お世話になっております。${brand}です。${company}様向けに${prod}の仕様・お見積り案内をメールでお送りいたしました。ご担当窓口でお間違いないでしょうか。`,
           li: `${firstName}様、${company}様の${prod}の展開を拝見いたしました。メールでも簡単にご案内をお送りしております。よろしければこちらでも繋がらせていただけますでしょうか。`,
+          ig,
+          fb,
           phone: `お忙しいところ恐れ入ります。${brand}の[お名前]と申します。先ほど${prod}の件でメールをお送りしたのですが、仕入れご担当者様はお手すきの際にご確認いただけますでしょうか。`,
         };
       case 'it':
         return {
           wa: `Buongiorno ${firstName}, breve messaggio da ${brand}: le ho inviato una mail su ${prod} per ${company}. Posso confermare se è lei il referente acquisti?`,
           li: `Buongiorno ${firstName}, apprezzo molto il lavoro di ${company} su ${prod}. Le ho scritto via mail, felice di restare in contatto anche qui su LinkedIn.`,
+          ig,
+          fb,
           phone: `Buongiorno ${firstName}, sono [Il Suo Nome] di ${brand}. Le ho inviato una breve email riguardo ${prod} per ${company} — chiamavo solo per sapere se se ne occupa lei.`,
         };
       case 'pt':
         return {
           wa: `Olá ${firstName}, mensagem rápida da ${brand}: enviei um e-mail com opções de ${prod} para a ${company}. Você é a pessoa responsável por compras ou devo falar com outro colega?`,
           li: `Olá ${firstName}, acompanho o trabalho da ${company} em ${prod}. Enviei uma nota rápida por e-mail; será um prazer conectar por aqui também.`,
+          ig,
+          fb,
           phone: `Olá ${firstName}, aqui é [Seu Nome] da ${brand}. Enviei um e-mail curto sobre ${prod} para a ${company} e liguei rapidamente para confirmar quem cuida das compras.`,
         };
       case 'nl':
         return {
           wa: `Hoi ${firstName}, kort bericht van ${brand} — ik heb een korte mail gestuurd over ${prod} voor ${company}. Ben jij de juiste persoon voor inkoop?`,
           li: `Hoi ${firstName}, mooi om te zien wat ${company} doet met ${prod}. Ik stuurde een korte e-mail; leuk om ook hier te linken.`,
+          ig,
+          fb,
           phone: `Goedendag ${firstName}, u spreekt met [Uw Naam] van ${brand}. Ik heb een korte mail gestuurd over ${prod} voor ${company} en wilde even checken of inkoop via u loopt.`,
         };
       case 'sv':
         return {
           wa: `Hej ${firstName}, kort meddelande från ${brand} — jag skickade ett mejl med alternativ för ${prod} till ${company}. Är du rätt person för inköp eller bör jag kontakta någon kollega?`,
           li: `Hej ${firstName}, gillar verkligen ${company}s fokus på ${prod}. Skickade ett kort mejl; kopplar gärna upp mig här också!`,
+          ig,
+          fb,
           phone: `Hej ${firstName}, det här är [Ditt Namn] från ${brand}. Jag skickade ett kort mejl om ${prod} för ${company} och ville bara stämma av om inköp går via dig.`,
         };
       case 'ar':
         return {
           wa: `As-salamu alaykum ${firstName}, quick note from ${brand} — I sent a brief email with ${prod} options for ${company}. Are you the right person for sourcing or should I reach a colleague on your team?`,
           li: `As-salamu alaykum ${firstName} — noticed ${company}'s focus on ${prod}. Sent a short note to your inbox; happy to connect here if LinkedIn is easier!`,
+          ig,
+          fb,
           phone: `As-salamu alaykum ${firstName}, this is [Your Name] from ${brand}. I sent a short email regarding ${prod} for ${company} — just calling briefly to confirm the right sourcing contact.`,
         };
     }
@@ -368,6 +413,8 @@ function buildRescueScripts(params: {
     return {
       wa: `Hi ${firstName}, quick note from ${brand} — we help brands like ${company} upgrade ${prod} with flexible trial MOQs and fast custom samples. Sent a short idea to your inbox; would it make sense to share a sample photo?`,
       li: `Hi ${firstName} — really like ${company}'s brand positioning around ${prod}. We work directly with founders/brand teams on custom runs and fast sampling. Happy to connect here!`,
+      ig,
+      fb,
       phone: `Hi ${firstName}, this is [Your Name] from ${brand}. I sent a brief note with custom ${prod} ideas for ${company} — just checking if you review new supplier options directly or prefer I coordinate with your buyer?`,
     };
   }
@@ -375,6 +422,8 @@ function buildRescueScripts(params: {
   return {
     wa: `Hi ${firstName}, quick note from ${brand} — I sent a brief email with ${prod} specs and tiered pricing for ${company}. Just wanted to check if you are the right person for sourcing or if I should reach someone else on your team?`,
     li: `Hi ${firstName} — noticed ${company}'s focus on ${prod}. Sent a short note to your inbox; happy to connect here if LinkedIn is easier!`,
+    ig,
+    fb,
     phone: `Hi ${firstName}, this is [Your Name] from ${brand}. I sent a short email regarding ${prod} for ${company} — just calling briefly to confirm whether sourcing goes through you or your purchasing colleague?`,
   };
 }
@@ -468,7 +517,8 @@ export function DailyBattleCard({
   const { t } = useI18n();
   const [rightTab, setRightTab] = React.useState<'toolkit' | 'intel'>('toolkit');
   const [activeTool, setActiveTool] = React.useState<HumanToolKey>(() => resolveDefaultTool(info.customer.mission));
-  const [scriptCh, setScriptCh] = React.useState<'wa' | 'li' | 'phone'>('wa');
+  const [scriptCh, setScriptCh] = React.useState<'wa' | 'li' | 'ig' | 'fb' | 'phone'>('wa');
+  const [checkedActions, setCheckedActions] = React.useState<string[]>([]);
   const [scriptRole, setScriptRole] = React.useState<ScriptRole>('buyer');
   const [scriptLang, setScriptLang] = React.useState<ScriptLang>('en');
   const [contactMode, setContactMode] = React.useState<'primary' | 'secondary'>('primary');
@@ -508,6 +558,7 @@ export function DailyBattleCard({
     setRightTab('toolkit');
     setActiveTool(resolveDefaultTool(info.customer.mission));
     setScriptCh('wa');
+    setCheckedActions([]);
     setScriptRole('buyer');
     setScriptLang('en');
     setContactMode(info.customer.email && !info.customer.isGenericEmail ? 'secondary' : 'primary');
@@ -602,6 +653,14 @@ export function DailyBattleCard({
     () => buildLinkedInSearchUrl(customer.company || customer.name),
     [customer.company, customer.name],
   );
+  const instagramHref = safeExternalUrl(
+    customer.instagram?.startsWith('@') ? `https://instagram.com/${customer.instagram.slice(1)}` : customer.instagram,
+  );
+  const facebookHref = safeExternalUrl(customer.facebook);
+  const hasSentEmail = Boolean(
+    (customer.autoProgress?.currentStep ?? 0) > 0
+      || (customer.recentLetters ?? []).some((l) => l.status === 'sent' || l.status === 'opened'),
+  );
   const isCompleted = info.task.status === 'completed';
   const scripts = React.useMemo(
     () =>
@@ -613,8 +672,9 @@ export function DailyBattleCard({
         role: scriptRole,
         lang: localLang ? scriptLang : 'en',
         localLang,
+        hasSentEmail,
       }),
-    [customer.name, customer.company, customer.interestedProducts, projectName, scriptRole, scriptLang, localLang],
+    [customer.name, customer.company, customer.interestedProducts, projectName, scriptRole, scriptLang, localLang, hasSentEmail],
   );
 
   const copyText = (text: string, label?: string) => {
@@ -1290,25 +1350,27 @@ export function DailyBattleCard({
                 </a>
               ) : null}
 
-              {customer.instagram ? (
+              {instagramHref ? (
                 <a
-                  href={safeExternalUrl(customer.instagram.startsWith('@') ? `https://instagram.com/${customer.instagram.slice(1)}` : customer.instagram) ?? '#'}
+                  href={instagramHref}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface/60 px-2.5 py-1.5 text-xs text-foreground hover:border-foreground/40 hover:bg-card"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface/60 px-2.5 py-1.5 text-xs text-foreground hover:border-[#E1306C]/50 hover:bg-card"
                 >
+                  <InstagramIcon className="h-3.5 w-3.5" />
                   <span>Instagram</span>
                   <ExternalLink className="h-3 w-3 text-muted-foreground" aria-hidden />
                 </a>
               ) : null}
 
-              {customer.facebook ? (
+              {facebookHref ? (
                 <a
-                  href={safeExternalUrl(customer.facebook) ?? '#'}
+                  href={facebookHref}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg border border-border bg-surface/60 px-2.5 py-1.5 text-xs text-foreground hover:border-foreground/40 hover:bg-card"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface/60 px-2.5 py-1.5 text-xs text-foreground hover:border-[#1877F2]/50 hover:bg-card"
                 >
+                  <FacebookIcon className="h-3.5 w-3.5" />
                   <span>Facebook</span>
                   <ExternalLink className="h-3 w-3 text-muted-foreground" aria-hidden />
                 </a>
@@ -1649,7 +1711,13 @@ export function DailyBattleCard({
                           size="sm"
                           className="h-7 px-2 text-xs"
                           onClick={() => {
-                            copyText(scripts[scriptCh], t(scriptCh === 'wa' ? 'coop.chWa' : scriptCh === 'li' ? 'coop.chLi' : 'coop.chPhone'));
+                            const chLabel =
+                              scriptCh === 'wa' ? 'WhatsApp'
+                              : scriptCh === 'li' ? 'LinkedIn'
+                              : scriptCh === 'ig' ? 'Instagram'
+                              : scriptCh === 'fb' ? 'Facebook'
+                              : '电话开场';
+                            copyText(scripts[scriptCh], chLabel);
                             if (!draft.checks.includes('signals')) onEdit({ checks: [...draft.checks, 'signals'] });
                           }}
                         >
@@ -1664,25 +1732,31 @@ export function DailyBattleCard({
                       <div className="flex flex-wrap gap-1.5">
                         {(
                           [
-                            ['wa', 'coop.chWa'],
-                            ['li', 'coop.chLi'],
-                            ['phone', 'coop.chPhone'],
+                            ['wa', 'WhatsApp'],
+                            ['li', 'LinkedIn'],
+                            ['ig', 'Instagram'],
+                            ['fb', 'Facebook'],
+                            ['phone', '30秒电话'],
                           ] as const
-                        ).map(([ch, labelKey]) => {
+                        ).map(([ch, label]) => {
                           const active = scriptCh === ch;
                           const activeCls =
                             ch === 'wa'
                               ? 'border-[#16a34a] bg-[#16a34a] text-white'
                               : ch === 'li'
                                 ? 'border-[#0A66C2] bg-[#0A66C2] text-white'
-                                : 'border-foreground bg-foreground text-background';
+                                : ch === 'ig'
+                                  ? 'border-[#E1306C] bg-[#E1306C] text-white'
+                                  : ch === 'fb'
+                                    ? 'border-[#1877F2] bg-[#1877F2] text-white'
+                                    : 'border-foreground bg-foreground text-background';
                           return (
                             <button
                               key={ch}
                               type="button"
                               onClick={() => setScriptCh(ch)}
                               className={cn(
-                                'inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition-colors',
+                                'inline-flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-semibold transition-colors',
                                 active
                                   ? activeCls
                                   : 'border-border bg-card text-foreground/85 hover:border-foreground/40 hover:text-foreground',
@@ -1692,10 +1766,14 @@ export function DailyBattleCard({
                                 <WhatsAppIcon monochrome={active} className="h-3.5 w-3.5" />
                               ) : ch === 'li' ? (
                                 <LinkedInIcon monochrome={active} className="h-3.5 w-3.5" />
+                              ) : ch === 'ig' ? (
+                                <InstagramIcon monochrome={active} className="h-3.5 w-3.5" />
+                              ) : ch === 'fb' ? (
+                                <FacebookIcon monochrome={active} className="h-3.5 w-3.5" />
                               ) : (
                                 <Phone className="h-3 w-3 shrink-0" aria-hidden />
                               )}
-                              <span>{t(labelKey)}</span>
+                              <span>{label}</span>
                             </button>
                           );
                         })}
@@ -1900,29 +1978,114 @@ export function DailyBattleCard({
                   </div>
                 )}
 
-                {/* Approved Project Trust Assets Quick-Copy Strip (Scoped Strictly to Active Project) */}
-                {customer.trustAssets && customer.trustAssets.length > 0 ? (
-                  <div className="rounded-lg border border-border/70 bg-surface/25 px-3 py-2" data-testid="battle-card-trust-assets">
-                    <p className="mb-1.5 flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-                      <ShieldCheck className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" aria-hidden />
-                      <span>{t('coop.trustTitle')}</span>
-                    </p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {customer.trustAssets.map((asset) => (
-                        <button
-                          key={asset.id}
-                          type="button"
-                          title={asset.text}
-                          onClick={() => copyText(asset.text, asset.label)}
-                          className="inline-flex max-w-[230px] items-center gap-1 rounded-md border border-border/80 bg-card px-2 py-0.5 text-[11px] text-foreground/85 transition-colors hover:border-foreground/45 hover:text-foreground"
-                        >
-                          <Copy className="h-2.5 w-2.5 shrink-0 text-muted-foreground" aria-hidden />
-                          <span className="truncate">{asset.label}</span>
-                        </button>
-                      ))}
-                    </div>
+                {/* Clear Actionable Human Daily Checklist (replaces unnecessary "本项目常用介绍素材" block) */}
+                <div className="rounded-lg border border-border/75 bg-surface/35 px-3 py-2.5" data-testid="battle-card-human-checklist">
+                  <div className="mb-1.5 flex items-center justify-between gap-2">
+                    <p className="text-[11.5px] font-semibold text-foreground">今日人工动作清单（做完打勾，自动汇总到下方记录）</p>
+                    <span className="text-[10.5px] tabular-nums text-muted-foreground">
+                      已打勾 {checkedActions.length} / 5
+                    </span>
                   </div>
-                ) : null}
+                  <div className="grid gap-1.5 sm:grid-cols-2">
+                    {(
+                      [
+                        {
+                          id: 'research',
+                          label: '客户官网 / 主推产品线进一步背调',
+                          href: websiteHref,
+                          hrefLabel: '看官网',
+                          checkKey: 'profile' as SalesWorkCheck,
+                        },
+                        {
+                          id: 'ig_fb',
+                          label: '去 Instagram / Facebook 关注、点赞或留言互动',
+                          href: instagramHref || facebookHref,
+                          hrefLabel: instagramHref ? '去 IG' : facebookHref ? '去 FB' : undefined,
+                          checkKey: 'signals' as SalesWorkCheck,
+                        },
+                        {
+                          id: 'linkedin',
+                          label: '去 LinkedIn 搜采购负责人 / 创始人建联',
+                          href: linkedinHref || linkedInSearchHref,
+                          hrefLabel: '搜采购',
+                          checkKey: 'signals' as SalesWorkCheck,
+                        },
+                        {
+                          id: 'social_dm',
+                          label: hasSentEmail ? '发 WhatsApp / 社媒提醒查收已发邮件' : '发 WhatsApp / 社媒首次破冰消息',
+                          href: null,
+                          hrefLabel: undefined,
+                          checkKey: 'approach' as SalesWorkCheck,
+                        },
+                        {
+                          id: 'enrich',
+                          label: '核实直连采购邮箱或补充采购需求',
+                          href: null,
+                          hrefLabel: undefined,
+                          checkKey: 'fit' as SalesWorkCheck,
+                        },
+                      ]
+                    ).map((step) => {
+                      const done = checkedActions.includes(step.id);
+                      return (
+                        <div
+                          key={step.id}
+                          className={cn(
+                            'flex items-center justify-between gap-2 rounded-md border px-2.5 py-1.5 text-[11px] transition-colors',
+                            done
+                              ? 'border-emerald-500/35 bg-emerald-500/[0.08] text-emerald-900 dark:text-emerald-200'
+                              : 'border-border/75 bg-card text-foreground/90',
+                          )}
+                        >
+                          <button
+                            type="button"
+                            disabled={busy || isCompleted}
+                            onClick={() => {
+                              const nextChecked = done
+                                ? checkedActions.filter((x) => x !== step.id)
+                                : [...checkedActions, step.id];
+                              setCheckedActions(nextChecked);
+                              if (!done) {
+                                const nextChecks = draft.checks.includes(step.checkKey)
+                                  ? draft.checks
+                                  : [...draft.checks, step.checkKey];
+                                const line = `✓ ${step.label}`;
+                                const nextNote = draft.note.includes(line)
+                                  ? draft.note
+                                  : draft.note.trim()
+                                    ? `${draft.note.trim()}\n${line}`
+                                    : line;
+                                onEdit({ checks: nextChecks, note: nextNote });
+                              }
+                            }}
+                            className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                          >
+                            <span
+                              className={cn(
+                                'flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded border text-[9px]',
+                                done ? 'border-emerald-600 bg-emerald-600 text-white' : 'border-muted-foreground/50',
+                              )}
+                              aria-hidden
+                            >
+                              {done ? <Check className="h-2.5 w-2.5" /> : null}
+                            </span>
+                            <span className={cn('truncate', done && 'line-through opacity-80')}>{step.label}</span>
+                          </button>
+                          {step.href && step.hrefLabel ? (
+                            <a
+                              href={step.href}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="shrink-0 text-[10.5px] font-medium text-primary hover:underline"
+                            >
+                              {step.hrefLabel} ↗
+                            </a>
+                          ) : null}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
                 </>
               ) : aiState?.loading ? (
                 <p role="status" className="flex items-center gap-2 rounded-lg border border-border bg-surface p-3 text-xs text-muted-foreground">

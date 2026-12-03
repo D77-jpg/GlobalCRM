@@ -1715,6 +1715,8 @@ export interface OutreachAutomationConfig {
   windowEnd: string;
   timezone: string;
   useBuyerTimezone?: boolean;
+  autoPullFromProspects?: boolean;
+  autoPullMinScore?: number;
   minPacingSeconds?: number;
   maxPacingSeconds?: number;
   version: number;

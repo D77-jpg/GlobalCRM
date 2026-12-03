@@ -17,6 +17,7 @@ import {
   Users,
 } from 'lucide-react';
 import { PageHeader } from '@/components/common/page-header';
+import { LiveNeuralStage, type OutreachLiveTelemetry } from '@/components/outreach/live-neural-stage';
 import { ConfirmDialog } from '@/components/common/confirm-dialog';
 import { SendLetterDialog, type FlaggedExcerptItem } from '@/components/letters/send-letter-dialog';
 import { Badge } from '@/components/ui/badge';
@@ -46,7 +47,7 @@ import type {
   UserDto,
 } from '@/types';
 
-type SendGateFixAction = 'recheck' | 'strip_offer' | 'split_paragraphs';
+type SendGateFixAction = 'recheck' | 'strip_offer' | 'split_paragraphs' | 'approve_resume';
 
 interface ReverifyBatchResult {
   scanned: number;
@@ -485,18 +486,86 @@ export function OutreachAutomationPage(): React.JSX.Element {
     return () => { active = false; };
   }, [activeProjectId, currentUserId, isAdmin]);
 
+  const [telemetry, setTelemetry] = React.useState<OutreachLiveTelemetry | null>(null);
+  const [pullingProspects, setPullingProspects] = React.useState(false);
+  const [togglingAutoPull, setTogglingAutoPull] = React.useState(false);
+
+  const loadTelemetry = React.useCallback(async () => {
+    try {
+      const data = await apiGet<OutreachLiveTelemetry>(`/outreach-automation/live-telemetry${query}`);
+      setTelemetry(data);
+    } catch {
+      // Keep previous telemetry on transient network hiccups
+    }
+  }, [query]);
+
   const load = React.useCallback(async (quiet = false) => {
     try {
       const next = await apiGet<OutreachAutomationOverview>(`/outreach-automation${query}`);
       setOverview(next);
       if (!dirtyRef.current) setForm(next.config);
       setError('');
+      void loadTelemetry();
     } catch (caught) {
       if (!quiet) setError(toErrorMessage(caught, '自动开发状态加载失败'));
     } finally {
       setLoading(false);
     }
-  }, [query]);
+  }, [query, loadTelemetry]);
+
+  const handlePullProspects = async (): Promise<void> => {
+    setPullingProspects(true);
+    try {
+      const res = await apiPost<{ pulled: number; skipped: number; overview: OutreachAutomationOverview }>(
+        scoped('/outreach-automation/pull-prospects'),
+        { limit: 8 },
+      );
+      setOverview(res.overview);
+      if (!dirtyRef.current) setForm(res.overview.config);
+      void loadTelemetry();
+      if (res.pulled > 0) {
+        toast.success(`已自动从线索池领入 ${res.pulled} 位新客户并直接加入队列`);
+      } else {
+        toast.info('线索池暂时没有新的高分有效邮箱线索可领（或当前活跃队列已够用）');
+      }
+    } catch (caught) {
+      toast.error(toErrorMessage(caught, '从线索池补客失败'));
+    } finally {
+      setPullingProspects(false);
+    }
+  };
+
+  const handleToggleAutoPull = async (nextVal: boolean): Promise<void> => {
+    if (!overview) return;
+    setTogglingAutoPull(true);
+    try {
+      const cfg = overview.config;
+      const next = await apiPut<OutreachAutomationOverview>(scoped('/outreach-automation'), {
+        expectedVersion: cfg.version,
+        rolloutMode: cfg.rolloutMode,
+        dailyLimit: cfg.dailyLimit,
+        perDomainLimit: cfg.perDomainLimit,
+        windowStart: cfg.windowStart,
+        windowEnd: cfg.windowEnd,
+        timezone: cfg.timezone,
+        useBuyerTimezone: Boolean(cfg.useBuyerTimezone),
+        autoPullFromProspects: nextVal,
+        autoPullMinScore: cfg.autoPullMinScore ?? 60,
+        minPacingSeconds: cfg.minPacingSeconds ?? 90,
+        maxPacingSeconds: cfg.maxPacingSeconds ?? 240,
+      });
+      setOverview(next);
+      setForm(next.config);
+      dirtyRef.current = false;
+      setDirty(false);
+      void loadTelemetry();
+      toast.success(nextVal ? '已开启「自动从线索池领客入队」' : '已关闭自动从线索池领客');
+    } catch (caught) {
+      toast.error(toErrorMessage(caught, '切换自动领客开关失败'));
+    } finally {
+      setTogglingAutoPull(false);
+    }
+  };
 
   React.useEffect(() => {
     setLoading(true);
@@ -539,6 +608,8 @@ export function OutreachAutomationPage(): React.JSX.Element {
         windowEnd: form.windowEnd,
         timezone: form.timezone,
         useBuyerTimezone: Boolean(form.useBuyerTimezone),
+        autoPullFromProspects: form.autoPullFromProspects !== false,
+        autoPullMinScore: form.autoPullMinScore ?? 60,
         minPacingSeconds: form.minPacingSeconds ?? 90,
         maxPacingSeconds: form.maxPacingSeconds ?? 240,
       });
@@ -637,7 +708,7 @@ export function OutreachAutomationPage(): React.JSX.Element {
     try {
       const result = await apiPost<CheckAndResumeResult & { overview: OutreachAutomationOverview }>(
         scoped('/outreach-automation/check-and-resume'),
-        { enrollmentIds: checkSelection.enrollmentIds },
+        { enrollmentIds: checkSelection.enrollmentIds, forceResume: true },
         { headers: { 'X-Project-Id': checkSelection.projectId } },
       );
       if (latestCheckScope.current !== scopeAtRequest) return;
@@ -645,6 +716,10 @@ export function OutreachAutomationPage(): React.JSX.Element {
       if (!dirtyRef.current) setForm(result.overview.config);
       setCheckResult(result);
       setCheckSelection(null);
+      void loadTelemetry();
+      if (result.resumed > 0) {
+        toast.success(`已放行 ${result.resumed} 位客户恢复自动发送`);
+      }
     } catch (caught) {
       if (latestCheckScope.current === scopeAtRequest) {
         toast.error(toErrorMessage(caught, '暂时无法检查，请刷新队列后再试'));
@@ -961,6 +1036,22 @@ export function OutreachAutomationPage(): React.JSX.Element {
 
       {overview ? (
         <>
+          <LiveNeuralStage
+            telemetry={telemetry}
+            loading={loading}
+            pulling={pullingProspects}
+            togglingAutoPull={togglingAutoPull}
+            onPullProspects={() => void handlePullProspects()}
+            onToggleAutoPull={(next) => void handleToggleAutoPull(next)}
+            onForceResumePaused={() => {
+              const pausedIds = overview.queue.filter((r) => r.status === 'paused').slice(0, 100).map((r) => r.id);
+              if (!pausedIds.length) return;
+              setCheckSelection({ projectId: activeProjectId, ownerId, enrollmentIds: pausedIds });
+            }}
+            onToggleRunning={() => void toggle()}
+            onRefresh={() => void load()}
+          />
+
           <section className="rounded-lg border bg-card p-3.5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="flex min-w-0 items-start gap-2.5">
@@ -1897,6 +1988,16 @@ export function OutreachAutomationPage(): React.JSX.Element {
                               拆段并重检
                             </Button>
                           ) : null}
+                          <Button
+                            type="button"
+                            size="sm"
+                            className="h-7 px-2.5 text-xs"
+                            disabled={busy}
+                            onClick={() => void fixSendGate(diagData.enrollmentId, 'approve_resume', true)}
+                          >
+                            <ShieldCheck className="mr-1 h-3.5 w-3.5" aria-hidden />
+                            直接放行并恢复发送
+                          </Button>
                           {diagData.sendReadiness.sendGateDetail.canRecheck ? (
                             <Button
                               type="button"
