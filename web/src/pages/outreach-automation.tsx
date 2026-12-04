@@ -71,6 +71,99 @@ function pauseSummary(row: OutreachAutomationQueueRow): string {
   return '旧记录未注明暂停原因，目前不会自动发信。';
 }
 
+function isResumablePausedRow(row: OutreachAutomationQueueRow): boolean {
+  return Boolean(
+    row.status === 'paused'
+    && !row.isRuleStopped
+    && row.phase !== 'blocked'
+    && row.phase !== 'completed'
+    && row.draftStage !== 'delivery_cancelled',
+  );
+}
+
+function isActivePipelineRow(row: OutreachAutomationQueueRow): boolean {
+  return Boolean(
+    !row.isRuleStopped
+    && row.phase !== 'blocked'
+    && row.phase !== 'completed'
+    && row.status !== 'completed',
+  );
+}
+
+function isSameLocalDay(iso?: string | null): boolean {
+  if (!iso) return false;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return false;
+  const now = new Date();
+  return d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+}
+
+function formatClockHHmm(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function formatMonthDayTime(iso?: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+function queueTimePill(row: OutreachAutomationQueueRow): { label: string; tone: 'emerald' | 'amber' | 'slate' } | null {
+  if (isSameLocalDay(row.lastSentAt)) {
+    return { label: `今日 ${formatClockHHmm(row.lastSentAt)} 已发`, tone: 'emerald' };
+  }
+  if (isActivePipelineRow(row)) {
+    if (isSameLocalDay(row.nextRunAt)) {
+      return { label: `今日 ${formatClockHHmm(row.nextRunAt)} 待发`, tone: 'amber' };
+    }
+    if (row.nextRunAt) {
+      return { label: `预计 ${formatMonthDayTime(row.nextRunAt)}`, tone: 'slate' };
+    }
+  }
+  if (row.lastSentAt) {
+    return { label: `最近 ${formatMonthDayTime(row.lastSentAt)}`, tone: 'slate' };
+  }
+  return null;
+}
+
+function isTodayActivityRow(row: OutreachAutomationQueueRow): boolean {
+  if (isSameLocalDay(row.lastSentAt)) return true;
+  if (isActivePipelineRow(row) && (isSameLocalDay(row.nextRunAt) || ['sending', 'ready', 'generating', 'due'].includes(row.phase))) {
+    return true;
+  }
+  return false;
+}
+
+function queueSortRank(row: OutreachAutomationQueueRow): number {
+  if (isActionNeededRow(row)) return 0;
+  if (row.phase === 'sending' || row.phase === 'ready' || row.phase === 'due' || row.phase === 'generating') return 1;
+  if (isSameLocalDay(row.lastSentAt) && isActivePipelineRow(row)) return 2;
+  if (isActivePipelineRow(row) && row.phase === 'waiting') return 3;
+  if (isResumablePausedRow(row)) return 4;
+  if (isSameLocalDay(row.lastSentAt)) return 5;
+  return 6;
+}
+
+function sortOutreachQueue(rows: OutreachAutomationQueueRow[]): OutreachAutomationQueueRow[] {
+  return [...rows].sort((a, b) => {
+    const rankDiff = queueSortRank(a) - queueSortRank(b);
+    if (rankDiff !== 0) return rankDiff;
+    const rank = queueSortRank(a);
+    if (rank <= 3) {
+      const ta = a.nextRunAt ? new Date(a.nextRunAt).getTime() : Number.MAX_SAFE_INTEGER;
+      const tb = b.nextRunAt ? new Date(b.nextRunAt).getTime() : Number.MAX_SAFE_INTEGER;
+      return ta - tb;
+    }
+    const la = a.lastSentAt ? new Date(a.lastSentAt).getTime() : 0;
+    const lb = b.lastSentAt ? new Date(b.lastSentAt).getTime() : 0;
+    return lb - la;
+  });
+}
+
 function isActionNeededRow(row: OutreachAutomationQueueRow): boolean {
   return Boolean(
     !row.isRuleStopped
@@ -406,13 +499,12 @@ export function OutreachAutomationPage(): React.JSX.Element {
   const [dirty, setDirty] = React.useState(false);
   const [startConfirmOpen, setStartConfirmOpen] = React.useState(false);
   const [checkSelection, setCheckSelection] = React.useState<CheckAndResumeSelection | null>(null);
-  const [checkResult, setCheckResult] = React.useState<CheckAndResumeResult | null>(null);
   const [checkingPaused, setCheckingPaused] = React.useState(false);
   const [diagOpen, setDiagOpen] = React.useState(false);
   const [diagLoading, setDiagLoading] = React.useState(false);
   const [diagData, setDiagData] = React.useState<EnrollmentDiagnosticsDto | null>(null);
   const [diagRowId, setDiagRowId] = React.useState('');
-  const [queueFilter, setQueueFilter] = React.useState<'all' | 'action_needed' | 'paused'>('all');
+  const [queueFilter, setQueueFilter] = React.useState<'active' | 'today' | 'action_needed' | 'paused' | 'all'>('active');
   const [editDraftOpen, setEditDraftOpen] = React.useState(false);
   const [editDraftLoadingId, setEditDraftLoadingId] = React.useState('');
   const [editDraftCustomer, setEditDraftCustomer] = React.useState<Customer | null>(null);
@@ -555,7 +647,6 @@ export function OutreachAutomationPage(): React.JSX.Element {
 
   React.useEffect(() => {
     setCheckSelection(null);
-    setCheckResult(null);
   }, [checkScope]);
 
   const patch = (value: Partial<OutreachAutomationConfig>): void => {
@@ -674,7 +765,6 @@ export function OutreachAutomationPage(): React.JSX.Element {
     const scopeAtRequest = checkScope;
     setCheckingPaused(true);
     setBusy(true);
-    setCheckResult(null);
     try {
       const result = await apiPost<CheckAndResumeResult & { overview: OutreachAutomationOverview }>(
         scoped('/outreach-automation/check-and-resume'),
@@ -684,11 +774,14 @@ export function OutreachAutomationPage(): React.JSX.Element {
       if (latestCheckScope.current !== scopeAtRequest) return;
       setOverview(result.overview);
       if (!dirtyRef.current) setForm(result.overview.config);
-      setCheckResult(result);
       setCheckSelection(null);
       void loadTelemetry();
       if (result.resumed > 0) {
         toast.success(`已放行 ${result.resumed} 位客户恢复自动发送`);
+      } else if (result.requeued > 0) {
+        toast.success(`已安排 ${result.requeued} 位客户重新准备邮件`);
+      } else {
+        toast.info('这些客户当前已按规则结束或无需再次放行');
       }
     } catch (caught) {
       if (latestCheckScope.current === scopeAtRequest) {
@@ -801,9 +894,11 @@ export function OutreachAutomationPage(): React.JSX.Element {
   const canStart = (overview?.config.rolloutMode === 'shadow' || Boolean(mailbox?.canSend)) && Boolean(overview?.stats.eligible || overview?.stats.enrolled);
   const actionNeededCount = overview?.stats.actionNeededCount
     ?? (overview?.queue.filter(isActionNeededRow).length ?? 0);
-  const pausedRowCount = overview?.queue.filter((r) => r.status === 'paused' && r.draftStage !== 'delivery_cancelled').length ?? 0;
-  const checkableRows = overview?.queue.filter((row) => row.status === 'paused' && row.pauseOrigin === 'system'
-    && row.canCheckAndResume && !row.continuationPending && !row.isRuleStopped && row.draftStage !== 'delivery_cancelled'
+  const activeRowCount = overview?.queue.filter(isActivePipelineRow).length ?? 0;
+  const todayRowCount = overview?.queue.filter(isTodayActivityRow).length ?? 0;
+  const pausedRowCount = overview?.queue.filter(isResumablePausedRow).length ?? 0;
+  const checkableRows = overview?.queue.filter((row) => isResumablePausedRow(row) && row.pauseOrigin === 'system'
+    && row.canCheckAndResume && !row.continuationPending
     && row.draftStage !== 'delivery_uncertain' && row.draftStage !== 'delivery_failed') ?? [];
   const checkableRowIds = new Set(checkableRows.map((row) => row.id));
   const openCheckAndResume = (enrollmentIds: string[]): void => {
@@ -856,6 +951,7 @@ export function OutreachAutomationPage(): React.JSX.Element {
                 : undefined
             }
             actionNeededCount={actionNeededCount}
+            pausedCount={pausedRowCount}
             eligibleCount={overview.stats.eligible}
             onPullProspects={() => void handlePullProspects()}
             onToggleAutoPull={(next) => void handleToggleAutoPull(next)}
@@ -864,8 +960,11 @@ export function OutreachAutomationPage(): React.JSX.Element {
                 toast.info('请先点击右上角「启动自动开发」，再一键放行暂停队列');
                 return;
               }
-              const pausedIds = overview.queue.filter((r) => r.status === 'paused').slice(0, 100).map((r) => r.id);
-              if (!pausedIds.length) return;
+              const pausedIds = overview.queue.filter(isResumablePausedRow).slice(0, 100).map((r) => r.id);
+              if (!pausedIds.length) {
+                toast.info('当前没有需要放行的暂停客户');
+                return;
+              }
               setCheckSelection({ projectId: activeProjectId, ownerId, enrollmentIds: pausedIds });
             }}
             onToggleRunning={() => {
@@ -948,11 +1047,11 @@ export function OutreachAutomationPage(): React.JSX.Element {
                     <Clock3 className="h-4 w-4 text-muted-foreground" aria-hidden />
                     自动开发队列
                     <span className="rounded-full border border-border/80 bg-background px-2 py-0.5 font-mono text-[11px] font-medium tabular-nums text-muted-foreground">
-                      共 {overview.queue.length} 位
+                      进行中 {activeRowCount} 位 · 共 {overview.queue.length} 位
                     </span>
                   </CardTitle>
                   <CardDescription className="mt-0.5 text-xs leading-5">
-                    每 5 秒自动同步；只显示当前账号负责的客户。
+                    默认优先显示「进行中」客户并按时间排序；切到「今日动态」可一眼查看今天已发与待发客户。
                   </CardDescription>
                 </div>
 
@@ -979,16 +1078,25 @@ export function OutreachAutomationPage(): React.JSX.Element {
                     ) : null}
                   </div>
 
-                  {/* Filter Tabs */}
-                  <div className="inline-flex rounded-lg border border-border/80 bg-background p-0.5 text-xs">
+                  {/* Filter Tabs — Active & Today First so Live Outreach Customers Stay Front-and-Center */}
+                  <div className="inline-flex flex-wrap rounded-lg border border-border/80 bg-background p-0.5 text-xs">
                     <Button
                       type="button"
                       size="sm"
-                      variant={queueFilter === 'all' ? 'secondary' : 'ghost'}
+                      variant={queueFilter === 'active' ? 'secondary' : 'ghost'}
                       className="h-7 px-2.5 text-xs"
-                      onClick={() => setQueueFilter('all')}
+                      onClick={() => setQueueFilter('active')}
                     >
-                      全部（{overview.queue.length}）
+                      进行中（{activeRowCount}）
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={queueFilter === 'today' ? 'secondary' : 'ghost'}
+                      className="h-7 px-2.5 text-xs"
+                      onClick={() => setQueueFilter('today')}
+                    >
+                      今日动态（{todayRowCount}）
                     </Button>
                     <Button
                       type="button"
@@ -1010,6 +1118,15 @@ export function OutreachAutomationPage(): React.JSX.Element {
                         已暂停（{pausedRowCount}）
                       </Button>
                     ) : null}
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={queueFilter === 'all' ? 'secondary' : 'ghost'}
+                      className="h-7 px-2.5 text-xs"
+                      onClick={() => setQueueFilter('all')}
+                    >
+                      全部历史（{overview.queue.length}）
+                    </Button>
                   </div>
 
                   <Button
@@ -1044,21 +1161,18 @@ export function OutreachAutomationPage(): React.JSX.Element {
                     还有 {overview.stats.continuationPendingCount} 位客户等待系统检查。后台会分批继续，无需重复点击。
                   </p>
                 ) : null}
-                {checkResult ? (
-                  <div role="status" className="space-y-1 border-b bg-surface/40 px-4 py-2.5 text-xs text-muted-foreground">
-                    <p className="font-medium text-foreground">提交时：{checkResult.resumed} 位已安排发送，{checkResult.requeued} 位开始准备新稿，{checkResult.deferred ?? 0} 位等后台继续，{checkResult.skipped} 位未继续。</p>
-                    {Object.entries(checkResult.reasons ?? {}).length > 0 ? (
-                      <ul className="list-disc space-y-1 pl-4">{Object.entries(checkResult.reasons).map(([reason, count]) => <li key={reason}>{reason}：{count} 位</li>)}</ul>
-                    ) : null}
-                  </div>
-                ) : null}
-
                 {(() => {
-                  const baseQueue = queueFilter === 'action_needed'
-                    ? overview.queue.filter(isActionNeededRow)
-                    : queueFilter === 'paused'
-                      ? overview.queue.filter((r) => r.status === 'paused' && r.draftStage !== 'delivery_cancelled')
-                      : overview.queue;
+                  const rawQueue = queueFilter === 'active'
+                    ? overview.queue.filter(isActivePipelineRow)
+                    : queueFilter === 'today'
+                      ? overview.queue.filter(isTodayActivityRow)
+                      : queueFilter === 'action_needed'
+                        ? overview.queue.filter(isActionNeededRow)
+                        : queueFilter === 'paused'
+                          ? overview.queue.filter(isResumablePausedRow)
+                          : overview.queue;
+
+                  const baseQueue = sortOutreachQueue(rawQueue);
 
                   const kw = queueSearch.trim().toLowerCase();
                   const visibleQueue = kw
@@ -1074,11 +1188,15 @@ export function OutreachAutomationPage(): React.JSX.Element {
                         <p className="mt-2 text-sm font-medium">
                           {kw
                             ? `未找到匹配「${queueSearch.trim()}」的客户`
-                            : queueFilter === 'action_needed'
-                              ? '当前没有需要你处理的邮件'
-                              : queueFilter === 'paused'
-                                ? '当前没有暂停跟进的客户'
-                                : '还没有自动开发客户'}
+                            : queueFilter === 'active'
+                              ? '当前没有进行中的自动开发客户'
+                              : queueFilter === 'today'
+                                ? '今天暂无已发送或待发送的开发记录'
+                                : queueFilter === 'action_needed'
+                                  ? '当前没有需要你处理的邮件'
+                                  : queueFilter === 'paused'
+                                    ? '当前没有暂停跟进的客户'
+                                    : '还没有自动开发客户'}
                         </p>
                         <p className="mx-auto mt-1 max-w-md text-xs leading-5 text-muted-foreground">
                           {kw
@@ -1233,14 +1351,15 @@ export function OutreachAutomationPage(): React.JSX.Element {
                             <TableRow className="bg-[#faf7f2]/80 hover:bg-[#faf7f2]/80 dark:bg-surface/35">
                               <TableHead className="w-[21%] pl-4 text-xs font-semibold">客户</TableHead>
                               <TableHead className="w-[12%] text-xs font-semibold">发送进度</TableHead>
-                              <TableHead className="w-[24%] text-xs font-semibold">当前状态</TableHead>
-                              <TableHead className="w-[20%] text-xs font-semibold">下一动作</TableHead>
-                              <TableHead className="w-[23%] pr-4 text-right text-xs font-semibold">操作</TableHead>
+                              <TableHead className="w-[23%] text-xs font-semibold">当前状态</TableHead>
+                              <TableHead className="w-[22%] text-xs font-semibold">时间与计划</TableHead>
+                              <TableHead className="w-[22%] pr-4 text-right text-xs font-semibold">操作</TableHead>
                             </TableRow>
                           </TableHeader>
                           <TableBody>
                             {pagedQueue.map((row) => {
                               const status = phaseBadge(row, overview.windowOpen);
+                              const timePill = queueTimePill(row);
                               return (
                                 <TableRow key={row.id} className="transition-colors hover:bg-[#faf7f2]/55 dark:hover:bg-surface/30">
                                   <TableCell className="pl-4 align-top">
@@ -1259,6 +1378,19 @@ export function OutreachAutomationPage(): React.JSX.Element {
                                     {renderStatusDetail(row, status)}
                                   </TableCell>
                                   <TableCell className="align-top text-xs leading-5 text-muted-foreground">
+                                    {timePill ? (
+                                      <span
+                                        className={`mb-1 inline-flex items-center rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums ${
+                                          timePill.tone === 'emerald'
+                                            ? 'border-emerald-300/70 bg-emerald-50 text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                            : timePill.tone === 'amber'
+                                              ? 'border-amber-300/70 bg-amber-50 text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300'
+                                              : 'border-border/80 bg-muted/40 text-muted-foreground'
+                                        }`}
+                                      >
+                                        {timePill.label}
+                                      </span>
+                                    ) : null}
                                     <p className="line-clamp-2">{nextActionLabel(row, overview.windowOpen, formatWindow(overview.config))}</p>
                                   </TableCell>
                                   <TableCell className="pr-4 text-right align-top">
@@ -1275,6 +1407,7 @@ export function OutreachAutomationPage(): React.JSX.Element {
                       <ul className="divide-y divide-border/80 md:hidden">
                         {pagedQueue.map((row) => {
                           const status = phaseBadge(row, overview.windowOpen);
+                          const timePill = queueTimePill(row);
                           return (
                             <li key={row.id} className="space-y-2.5 p-3.5">
                               <div className="flex items-start justify-between gap-2">
@@ -1288,6 +1421,19 @@ export function OutreachAutomationPage(): React.JSX.Element {
                               </div>
                               <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                                 <StepProgress row={row} />
+                                {timePill ? (
+                                  <span
+                                    className={`inline-flex items-center rounded-md border px-1.5 py-0.5 font-mono text-[10.5px] font-medium tabular-nums ${
+                                      timePill.tone === 'emerald'
+                                        ? 'border-emerald-300/70 bg-emerald-50 text-emerald-700 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                        : timePill.tone === 'amber'
+                                          ? 'border-amber-300/70 bg-amber-50 text-amber-800 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300'
+                                          : 'border-border/80 bg-muted/40 text-muted-foreground'
+                                    }`}
+                                  >
+                                    {timePill.label}
+                                  </span>
+                                ) : null}
                                 <span className="text-[11px] text-muted-foreground">
                                   {nextActionLabel(row, overview.windowOpen, formatWindow(overview.config))}
                                 </span>
@@ -1712,35 +1858,31 @@ export function OutreachAutomationPage(): React.JSX.Element {
       <ConfirmDialog
         open={!!checkSelection}
         onOpenChange={(open) => { if (!open && !checkingPaused) setCheckSelection(null); }}
-        title="检查并继续跟进？"
-        description={`系统将重新检查 ${checkSelection?.enrollmentIds.length ?? 0} 位客户的下一封邮件。`}
-        confirmText="检查并继续跟进"
+        title="确认恢复自动开发？"
+        description={`将把这 ${checkSelection?.enrollmentIds.length ?? 0} 位客户重新排回自动发送队列。`}
+        confirmText="确认恢复"
         loading={checkingPaused}
         onConfirm={checkAndResume}
       >
-        <div className="space-y-2 leading-5">
-          <p>确认一次即可。系统会在后台分批检查；符合发送要求的客户会回到原发送计划，需要更新内容的邮件会先重新准备草稿。</p>
-          <p>人工暂停、已取消或无法确认是否已发出的邮件保持原状。已回复、退订或退信的客户不会继续发送。</p>
-          <p>{overview?.config.rolloutMode === 'shadow' ? '当前为模拟模式，不会实际发信。' : '通过检查的邮件之后可能按原时段和额度自动发出。'}</p>
-        </div>
+        <p className="text-xs leading-5 text-muted-foreground">
+          已回复、退订或转人工跟进的客户会自动跳过，不会重复发信。
+        </p>
       </ConfirmDialog>
 
       <ConfirmDialog
         open={startConfirmOpen}
         onOpenChange={(open) => { if (!busy) setStartConfirmOpen(open); }}
         title="开始自动开发？"
-        description={`将把 ${overview?.stats.eligible ?? 0} 位符合条件的客户加入自动开发队列。`}
-        confirmText="开始自动开发"
+        description={`将通过 ${overview?.mailbox?.email || '个人发件邮箱'} 按买家当地工作日时段自动发送开发信。`}
+        confirmText="确认启动"
         loading={busy}
         onConfirm={start}
       >
-        <div className="space-y-2 leading-5">
-          {overview?.config.rolloutMode === 'shadow' ? <p>系统会准备草稿并记录是否通过校验。模拟模式不会投递邮件。</p> : <>
-            <p>校验通过的草稿会通过 {overview?.mailbox?.email || '业务员邮箱'} 自动发送。</p>
-            <p>发送时段为工作日 {overview ? formatWindow(overview.config) : '09:30–17:30'}。客户回复、退订、退信或明确拒绝后会停止跟进。</p>
-          </>}
-          <p className="font-medium">请确认这个业务员的客户名单和邮箱已经核对无误。</p>
-        </div>
+        <p className="text-xs leading-5 text-muted-foreground">
+          {overview?.config.rolloutMode === 'shadow'
+            ? '当前为模拟模式，仅准备草稿，不会实际发出邮件。'
+            : `发送窗口：${overview ? formatWindow(overview.config) : '09:30–17:30'}；客户回复或退订会自动停发。`}
+        </p>
       </ConfirmDialog>
 
       <SendLetterDialog

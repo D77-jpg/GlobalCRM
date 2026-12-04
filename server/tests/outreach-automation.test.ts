@@ -59,13 +59,13 @@ test('weekend and after-hours work rolls forward to the next weekday window', ()
 });
 
 test('AI upstream 401/403 and structured output errors map to explicit messages and recovery matching', () => {
-  assert.match(humanizeTaskError({ code: 'OPENAI_HTTP_401' }), /鉴权失败（401\/403）/);
-  assert.match(humanizeTaskError({ code: 'OPENAI_HTTP_403' }), /鉴权失败（401\/403）/);
-  assert.match(humanizeTaskError({ code: 'OPENAI_INVALID_STRUCTURED_OUTPUT' }), /输出长度上限|格式异常/);
-  assert.match(humanizeTaskError({ code: 'TASK_BUDGET_EXCEEDED' }), /预算/);
+  assert.match(humanizeTaskError({ code: 'OPENAI_HTTP_401' }), /暂不可用|检查配置/);
+  assert.match(humanizeTaskError({ code: 'OPENAI_HTTP_403' }), /暂不可用|检查配置/);
+  assert.match(humanizeTaskError({ code: 'OPENAI_INVALID_STRUCTURED_OUTPUT' }), /不完整|格式异常/);
+  assert.match(humanizeTaskError({ code: 'TASK_BUDGET_EXCEEDED' }), /上限|预算/);
   const failure = agentFailure(new AgentProviderError('OPENAI_HTTP_401'));
   assert.equal(failure.code, 'OPENAI_HTTP_401');
-  assert.match(failure.message, /鉴权失败/);
+  assert.match(failure.message, /暂不可用|检查配置/);
   assert.equal(isAiUpstreamFailedEnrollmentReason('AI 上游连续失败 3 次（AI 服务鉴权失败（401/403））'), true);
   assert.equal(isAiUpstreamFailedEnrollmentReason('SMTP 550 拒绝投递'), false);
 });

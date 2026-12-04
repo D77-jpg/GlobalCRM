@@ -233,3 +233,12 @@ test('Bundle inspector validates folder & zip archives and rejects tampered file
     fs.rmSync(workDir, { recursive: true, force: true });
   }
 });
+
+test('desktop afterPack icon hook is configured and exports stampWindowsExecutable', () => {
+  const desktopPkg = JSON.parse(fs.readFileSync(path.resolve(__dirname, '../package.json'), 'utf8'));
+  assert.equal(desktopPkg.build.afterPack, './scripts/after-pack-icon.cjs');
+  assert.equal(fs.existsSync(path.resolve(__dirname, '../assets/icon.ico')), true);
+  const hook = require('../scripts/after-pack-icon.cjs');
+  assert.equal(typeof hook, 'function');
+  assert.equal(typeof hook.stampWindowsExecutable, 'function');
+});
