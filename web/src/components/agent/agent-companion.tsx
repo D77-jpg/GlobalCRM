@@ -20,7 +20,7 @@ function useViewport() {
   return size;
 }
 
-const DIALOG_SELECTOR = '[data-ui="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
+const DIALOG_SELECTOR = '[data-ui="dialog"][data-state="open"], [role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
 function hasBlockingDialog(): boolean {
   const nodes = document.querySelectorAll(DIALOG_SELECTOR);
   for (const node of nodes) {

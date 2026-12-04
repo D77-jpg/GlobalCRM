@@ -1,4 +1,5 @@
 import { Check, Loader2, ShieldAlert, ShieldCheck } from 'lucide-react';
+import { useAuthStore } from '@/store/auth.store';
 
 // The task detail answers one question: what did the agent actually do, with what
 // evidence, and did it verify the result? Every number here comes from the step
@@ -33,6 +34,7 @@ function stepChips(step: TaskWorkflowStep): string[] {
 }
 
 export function TaskProcessPanel({ task }: { task: TaskProcess }) {
+  const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
   const epoch = task.workflowEpoch ?? 0;
   const steps = (task.workflow ?? []).filter(step => step.epoch === epoch);
   if (!steps.length) return null;
@@ -44,6 +46,24 @@ export function TaskProcessPanel({ task }: { task: TaskProcess }) {
   const verified = audit?.metrics?.verifyMode === 'semantic';
   const unavailable = audit?.metrics?.verifyMode === 'unavailable';
   const partial = Boolean(audit?.partial) && verified;
+
+  if (!isAdmin) {
+    return (
+      <section aria-label="处理进度" className="rounded-lg border bg-muted/20 px-3 py-2.5 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <span className="flex items-center gap-1.5 font-medium text-foreground">
+            {task.status === 'running' ? (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" aria-hidden />
+            ) : (
+              <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
+            )}
+            {task.status === 'running' ? '正在整理客户资料并准备草稿…' : '草稿已准备就绪'}
+          </span>
+          <span className="text-muted-foreground">已完成 {done}/{steps.length} 步</span>
+        </div>
+      </section>
+    );
+  }
 
   return (
     <section aria-label="处理进度" className="space-y-3">

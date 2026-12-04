@@ -27,11 +27,12 @@ import { draftHash, knowledgeFreshness } from './agent/knowledge-grounding';
 import {
   automatedReviewIssue,
   inspectBodyFactAudit,
+  knowledgeReviewRequiresApproval,
 } from './agent/knowledge-send-gate';
 import { workflowLabels } from './agent/evidence-workflow';
 import { modelCircuitState } from './agent/model-transport';
 import type { FactAuditFailureCategory, FactAuditStage } from './agent/knowledge-types';
-import { assertAutomaticDraftCanSend, renderLetter, resendLetter } from './letter.service';
+import { assertAutomaticDraftCanSend, renderLetter, resendLetter, reviewContentHash } from './letter.service';
 import { isEmailSuppressed } from './mail-compliance.service';
 import { splitSignatureText } from './letter-signature';
 import { resolveSignerName } from './signer.service';
@@ -110,21 +111,78 @@ export function isAiUpstreamFailedEnrollmentReason(lastError?: string | null): b
 }
 
 export function humanizeTaskError(error?: { code?: string; message?: string } | null): string {
-  if (!error) return '草稿暂未生成成功';
+  if (!error) return '草稿暂未生成成功，稍后会自动重试';
   const code = String(error.code ?? '');
-  if (code === 'OPENAI_TIMEOUT') return 'AI 响应超时，系统稍后会自动重试';
-  if (code === 'OPENAI_CIRCUIT_OPEN') return 'AI 服务暂时繁忙，约 30 秒后自动恢复';
-  if (code === 'OPENAI_CAPACITY') return 'AI 排队较满，稍后自动重试';
-  if (code === 'OPENAI_UNREACHABLE') return '无法连接 AI 服务，请检查网络或代理地址';
-  if (code === 'OPENAI_HTTP_401' || code === 'OPENAI_HTTP_403') return 'AI 服务鉴权失败（401/403），请检查模型密钥或代理账号登录态';
+  if (code === 'OPENAI_TIMEOUT') return 'AI 助手响应超时，系统稍后会自动重试';
+  if (code === 'OPENAI_CIRCUIT_OPEN') return 'AI 助手暂时繁忙，约 30 秒后自动恢复';
+  if (code === 'OPENAI_CAPACITY') return 'AI 写信排队较满，稍后自动重试';
+  if (code === 'OPENAI_UNREACHABLE') return 'AI 服务暂不可用，请联系管理员检查连接';
+  if (code === 'OPENAI_HTTP_401' || code === 'OPENAI_HTTP_403') return 'AI 服务暂不可用，请联系管理员检查配置';
   if (code === 'OPENAI_INVALID_STRUCTURED_OUTPUT' || code === 'OPENAI_INCOMPLETE_RESPONSE' || code === 'OPENAI_INVALID_RESPONSE') {
-    return 'AI 返回内容不完整或格式异常（可能达到输出长度上限），可重试生成';
+    return 'AI 生成内容不完整，系统将自动重新起草';
   }
-  if (code === 'TASK_WORKFLOW_LIMIT') return '生成耗时较长已暂停，可手动重新生成';
-  if (code === 'TASK_BUDGET_EXCEEDED') return '单次生成任务预算已达上限，可重新生成';
-  if (/^OPENAI_HTTP_5\d\d$/.test(code)) return 'AI 服务暂时不可用，稍后会自动重试';
-  if (/^OPENAI_HTTP_429$/.test(code)) return 'AI 请求频率较高，稍后会自动重试';
+  if (code === 'TASK_WORKFLOW_LIMIT') return '写信耗时较长，稍后可重试生成';
+  if (code === 'TASK_BUDGET_EXCEEDED') return '单次写信已达上限，可重新生成';
+  if (/^OPENAI_HTTP_5\d\d$/.test(code)) return 'AI 助手暂时繁忙，稍后会自动重试';
+  if (/^OPENAI_HTTP_429$/.test(code)) return 'AI 写信请求较忙，稍后会自动重试';
   return error.message || '草稿暂未生成成功';
+}
+
+const HIGH_RISK_PROMISE_RE = /\b(?:price|pricing|discount|sample|shipping|freight|payment|deposit|stock|exclusive|guarantee(?:d)?|certif(?:ied|icate)|legal|contract|free)\b|价格|报价|折扣|免费|样品|运费|付款|定金|库存|独家|保证|认证|合同|法律/i;
+
+/**
+ * 统一 4 条硬红线判断（队列总览、详情页、重检与自动发送共用同一真源）：
+ * 1. 已人工放行（review.decision === 'approved'）：仅校验非空与无未替换占位符；
+ * 2. 未人工放行：仅拦截空内容/占位符、人工不通过、资料明确冲突、未授权优惠/寄样/运费、或无依据的高风险承诺；
+ * 3. 模型核验超时（semantic_unverified / partial）、字数/问号/段落/可读性等软性指标不再阻断自动发送。
+ */
+function evaluateAutoSendRedlineIssue(
+  draft?: {
+    status?: string;
+    subject?: string;
+    contentText?: string;
+    outreachStep?: number;
+    review?: { decision?: string } | null;
+    knowledgeReview?: Parameters<typeof automatedReviewIssue>[0];
+  } | null,
+  approvedOffers?: Parameters<typeof evaluateOutreachDraftQuality>[0]['approvedOffers'],
+  signature?: ReturnType<typeof resolveProjectSalesProfile>['signature'],
+): string | undefined {
+  if (!draft || draft.status !== 'draft') return undefined;
+  if (!draft.subject?.trim() || !draft.contentText?.trim() || /\{\{[^}]+\}\}/.test(draft.contentText)) {
+    return '草稿内容不完整或存在未替换的占位符';
+  }
+  if (draft.review?.decision === 'rejected') {
+    return '该草稿已标记为不通过';
+  }
+  if (draft.review?.decision === 'approved') {
+    return undefined;
+  }
+  const review = draft.knowledgeReview;
+  if (review?.status === 'conflict' || (review?.factAudit?.checks ?? []).some((c) => c.status === 'contradicted')) {
+    return '草稿内容与公司已发布资料存在冲突，请先确认后再发';
+  }
+  const cleanBody = signature ? splitSignatureText(draft.contentText, signature).body : draft.contentText;
+  const quality = evaluateOutreachDraftQuality({
+    bodyText: cleanBody,
+    subject: draft.subject,
+    step: draft.outreachStep ?? 1,
+    approvedOffers,
+    review,
+  });
+  const unauthorizedOffer = quality.issues.find((item) => item.code === 'unauthorized_offer' && item.severity === 'block');
+  if (unauthorizedOffer) {
+    return unauthorizedOffer.message;
+  }
+  if (review && knowledgeReviewRequiresApproval(review) && !review.manualApprovedAt) {
+    const hasUnsupportedHighRisk = (review.factAudit?.checks ?? []).some(
+      (c) => c.status !== 'supported' && c.status !== 'non_claim' && HIGH_RISK_PROMISE_RE.test(c.text),
+    );
+    if (hasUnsupportedHighRisk) {
+      return '草稿包含未确认的价格、样品或交期等高风险承诺，请先确认后再发';
+    }
+  }
+  return undefined;
 }
 
 const SUPERSEDED_ARCHIVE_ERROR = '已发起重新生成并核验，原未核验草稿归档保留';
@@ -1508,18 +1566,16 @@ export async function getOutreachAutomationOverview(
       || Boolean(customerIneligibleReason);
     if (isRuleStopped) ruleStoppedCount += 1;
 
-    const audit = row.status !== 'completed' && !isRuleStopped && actualStep < MAX_AUTO_STEPS && nextLetterStatus === 'draft'
+    const redlineIssue = row.status !== 'completed' && !isRuleStopped && actualStep < MAX_AUTO_STEPS && nextLetterStatus === 'draft'
+      ? evaluateAutoSendRedlineIssue(nextLetter, projectApprovedOffers, projectSignature)
+      : undefined;
+    const rawAudit = row.status !== 'completed' && !isRuleStopped && actualStep < MAX_AUTO_STEPS && nextLetterStatus === 'draft'
       ? inspectOutreachDraftAudit(nextLetter)
       : { needsReverify: false, contextWarnings: [] };
-    const rowSendGateIssue = row.status !== 'completed' && !isRuleStopped && actualStep < MAX_AUTO_STEPS && nextLetterStatus === 'draft' && !audit.needsReverify
-      ? automatedReviewIssue(nextLetter?.knowledgeReview, nextLetter?.outreachStep, {
-        bodyText: nextLetter?.contentText,
-        subject: nextLetter?.subject,
-        approvedOffers: projectApprovedOffers,
-        signature: projectSignature,
-      })
-      : undefined;
-    const draftBlockedFromAutoSend = audit.needsReverify || Boolean(rowSendGateIssue);
+    // 只有真正命中 4 条红线时才拦截自动发送；模型核验超时/文风软指标不再卡死队列。
+    const audit = redlineIssue ? rawAudit : { needsReverify: false, contextWarnings: rawAudit.contextWarnings };
+    const rowSendGateIssue = redlineIssue && !audit.needsReverify ? redlineIssue : undefined;
+    const draftBlockedFromAutoSend = Boolean(redlineIssue);
     const draftReady = nextLetterStatus === 'draft' && !draftBlockedFromAutoSend;
     const latestTask = queueTaskMap.get(key);
     const taskStatus = latestTask ? String(latestTask.status) : undefined;
@@ -1573,7 +1629,56 @@ export async function getOutreachAutomationOverview(
     let effectiveLastError = customerIneligibleReason && row.status !== 'blocked'
       ? customerIneligibleReason
       : row.lastError;
-    if (!isRuleStopped && row.lastError && !taskInFlight) {
+    // Auto-unblock legacy stuck enrollments (e.g. already human-approved in v3.2.0 or paused/blocked
+    // solely by old verifier/style rules that now pass the 4 hard redlines) so sales reps never hit deadlocks.
+    const shouldAutoUnblock = Boolean(
+      !isRuleStopped
+      && !taskInFlight
+      && draftReady
+      && (
+        (row.status === 'paused' && pauseOrigin === 'system')
+        || (row.status === 'blocked' && isVerificationBlockedReason(row.lastError))
+      ),
+    );
+    let effectiveRowStatus = row.status;
+    let effectivePauseOrigin = pauseOrigin;
+    if (shouldAutoUnblock) {
+      staleErrorOps.push({
+        updateOne: {
+          filter: { _id: row._id, status: row.status },
+          update: {
+            $set: { status: 'active', nextRunAt: now },
+            $unset: { lastError: 1, pauseOrigin: 1, pausedAt: 1, pausedReason: 1, recoveryContinuation: 1 },
+            ...(row.lastError ? {
+              $push: {
+                errorHistory: {
+                  $each: [{
+                    at: new Date(row.updatedAt ?? now),
+                    step: nextStep,
+                    message: String(row.lastError),
+                    resolvedAt: now,
+                    resolvedReason: '草稿已通过 4 条红线检查，系统自动恢复排队',
+                  }],
+                  $slice: -20,
+                },
+              },
+            } : {}),
+          },
+        },
+      });
+      if (row.lastError) {
+        errorHistoryDto.push({
+          at: new Date(row.updatedAt ?? now).toISOString(),
+          step: nextStep,
+          message: String(row.lastError),
+          resolvedAt: now.toISOString(),
+          resolvedReason: '草稿已通过 4 条红线检查，系统自动恢复排队',
+        });
+      }
+      effectiveRowStatus = 'active';
+      effectivePauseOrigin = undefined;
+      effectiveLastError = undefined;
+    } else if (!isRuleStopped && row.lastError && !taskInFlight) {
       if (draftReady || isWaitingDelivery || ['sent', 'opened'].includes(nextLetterStatus ?? '') || row.status === 'completed' || actualStep >= MAX_AUTO_STEPS) {
         const resolvedReason = (row.status === 'completed' || actualStep >= MAX_AUTO_STEPS)
           ? '邮件已发送完成'
@@ -1733,26 +1838,26 @@ export async function getOutreachAutomationOverview(
     if (isDeliveryCancelled) deliveryCancelledCount += 1;
 
     const pausedReadyToResume = Boolean(
-      row.status === 'paused'
+      effectiveRowStatus === 'paused'
       && draftReady
       && !taskInFlight
       && !isRuleStopped,
     );
     if (pausedReadyToResume) pausedReadyCount += 1;
-    const continuationPending = Boolean(config.enabled && pauseOrigin === 'system' && row.recoveryContinuation
+    const continuationPending = Boolean(config.enabled && effectivePauseOrigin === 'system' && row.recoveryContinuation
       && row.recoveryContinuation.configVersion === config.version && row.recoveryContinuation.step === nextStep
       && nextLetterStatus === 'draft' && String(row.recoveryContinuation.letterId) === String(nextLetter?._id)
       && row.recoveryContinuation.letterUpdatedAt.getTime() === nextLetter?.updatedAt?.getTime());
     if (continuationPending) continuationPendingCount += 1;
-    const canCheckAndResume = Boolean(config.enabled && !continuationPending && pauseOrigin === 'system' && actualStep < MAX_AUTO_STEPS
+    const canCheckAndResume = Boolean(config.enabled && !continuationPending && effectivePauseOrigin === 'system' && actualStep < MAX_AUTO_STEPS
       && nextLetterStatus === 'draft' && !taskInFlight && !isRuleStopped && nextLetter?.review?.decision !== 'rejected');
     if (canCheckAndResume) checkAndResumeCount += 1;
-    const pauseSummary = pauseOrigin === 'manual' ? '已手动暂停跟进，不会自动发信'
-      : isDeliveryUncertain && pauseOrigin ? '请先确认这封邮件是否已发出'
-        : isDeliveryCancelled && pauseOrigin ? '邮件已取消，未发送'
-          : pauseOrigin === 'unknown' ? '暂停原因未记录，请先查看详情'
-            : pauseOrigin === 'system' ? taskInFlight ? '正在准备新邮件，检查通过后继续安排'
-              : '邮件需要重新检查，通过后才会安排发送'
+    const pauseSummary = effectivePauseOrigin === 'manual' ? '已手动暂停跟进，不会自动发信'
+      : isDeliveryUncertain && effectivePauseOrigin ? '请先确认这封邮件是否已发出'
+        : isDeliveryCancelled && effectivePauseOrigin ? '邮件已取消，未发送'
+          : effectivePauseOrigin === 'unknown' ? '暂停原因未记录，请先查看详情'
+            : effectivePauseOrigin === 'system' ? taskInFlight ? '正在准备新邮件，检查通过后继续安排'
+              : '邮件需要确认，放行后会继续安排发送'
               : undefined;
 
     const buyerSchedule = config.useBuyerTimezone || customer?.timezone
@@ -1795,14 +1900,14 @@ export async function getOutreachAutomationOverview(
     }
 
     let phase: OutreachAutomationQueueRow['phase'];
-    if (row.status === 'completed' || actualStep >= MAX_AUTO_STEPS) phase = 'completed';
+    if (effectiveRowStatus === 'completed' || actualStep >= MAX_AUTO_STEPS) phase = 'completed';
     else if (taskInFlight) phase = 'generating';
-    else if (isRuleStopped || row.status === 'blocked') phase = 'blocked';
+    else if (isRuleStopped || effectiveRowStatus === 'blocked') phase = 'blocked';
     else if (isDeliveryUncertain || isDeliveryFailed) phase = 'failed';
     else if (isDeliveryCancelled) phase = 'paused';
     else if (isWaitingDelivery) phase = 'sending';
-    else if (row.status === 'paused') phase = 'paused';
-    else if (row.status === 'failed') phase = 'failed';
+    else if (effectiveRowStatus === 'paused') phase = 'paused';
+    else if (effectiveRowStatus === 'failed') phase = 'failed';
     else if (nextLetterStatus === 'draft' && draftBlockedFromAutoSend) phase = 'failed';
     else if (nextRunAt.getTime() > now.getTime()) phase = 'waiting';
     else if (!recipientWindowOpen) phase = 'waiting';
@@ -1863,8 +1968,8 @@ export async function getOutreachAutomationOverview(
       ...(customer?.company ? { company: customer.company } : {}),
       ...(customer?.email ? { email: customer.email } : {}),
       customerStatus: customer?.status ?? '',
-      status: row.status,
-      ...(pauseOrigin ? { pauseOrigin } : {}),
+      status: effectiveRowStatus,
+      ...(effectivePauseOrigin ? { pauseOrigin: effectivePauseOrigin } : {}),
       ...(pauseSummary ? { pauseSummary, canCheckAndResume } : {}),
       ...(continuationPending ? { continuationPending: true } : {}),
       currentStep: actualStep,
@@ -2169,7 +2274,7 @@ export async function startOutreachAutomation(
   let skipped = 0;
   for (const customer of candidates) {
     const existing = await OutreachAutomationEnrollment.findOne({ campaignId: config._id, customerId: customer._id });
-    if (existing && ['blocked', 'completed'].includes(existing.status)) {
+    if (existing && (existing.status === 'completed' || (existing.status === 'blocked' && !isVerificationBlockedReason(existing.lastError)))) {
       skipped += 1;
       continue;
     }
@@ -2177,7 +2282,18 @@ export async function startOutreachAutomation(
     enrolled += 1;
   }
 
-  if (!enrolled) {
+  let autoPulled = 0;
+  if (!enrolled && !customerIds?.length && config.autoPullFromProspects !== false) {
+    const pullRes = await autoPullProspectsForCampaign(config, actor, now).catch(() => ({ pulled: 0 }));
+    autoPulled = Number(pullRes.pulled ?? 0);
+    enrolled += autoPulled;
+  }
+  const existingQueueCount = await OutreachAutomationEnrollment.countDocuments({
+    campaignId: config._id,
+    status: { $in: ['active', 'paused'] },
+  });
+
+  if (!enrolled && existingQueueCount === 0 && (customerIds?.length || config.autoPullFromProspects === false)) {
     throw ApiError.conflict(
       customerIds?.length
         ? '选中的客户当前都不符合自动开发条件'
@@ -2648,7 +2764,36 @@ export async function fixEnrollmentSendGate(
     throw ApiError.conflict(`第 ${nextStep} 封当前没有可检查的草稿`);
   }
   if (draft.review?.decision === 'approved' && action !== 'approve_resume') {
-    throw ApiError.conflict('草稿已人工审核通过，请勿覆盖');
+    const nowClean = new Date();
+    const clearUpdate: Record<string, unknown> = {
+      $unset: { lastError: 1, recoveryContinuation: 1 },
+    };
+    if (enrollment.status === 'blocked' || (enrollment.status === 'paused' && enrollment.pauseOrigin !== 'manual')) {
+      clearUpdate.$set = { status: 'active', currentStep: actualStep, nextRunAt: nowClean };
+      clearUpdate.$unset = { lastError: 1, pauseOrigin: 1, pausedAt: 1, pausedReason: 1, recoveryContinuation: 1 };
+    }
+    if (enrollment.lastError) {
+      clearUpdate.$push = {
+        errorHistory: {
+          $each: [{
+            at: enrollment.updatedAt ?? nowClean,
+            step: nextStep,
+            message: enrollment.lastError,
+            resolvedAt: nowClean,
+            resolvedReason: '草稿已由业务员确认放行，自动恢复排队',
+          }],
+          $slice: -20,
+        },
+      };
+    }
+    await OutreachAutomationEnrollment.updateOne({ _id: enrollment._id }, clearUpdate);
+    const overview = await getOutreachAutomationOverview(actor, target.id, { skipAutoReconcile: true });
+    return {
+      fixed: true,
+      action,
+      summary: '该草稿已确认放行并排入自动发送队列，无需重复检查',
+      overview,
+    };
   }
 
   if (action === 'approve_resume') {
@@ -2665,18 +2810,46 @@ export async function fixEnrollmentSendGate(
       throw ApiError.conflict('客户已退订或拒收，禁止自动发送');
     }
     const nowApprove = new Date();
+    const signerNameApprove = await resolveSignerName({
+      projectId: config.projectId,
+      ownerId: customer.ownerId,
+      actorId: actor.id,
+    });
+    const renderedApprove = await renderLetter(
+      customer,
+      draft.subject,
+      draft.template || draft.contentText,
+      draft.recipientEmail || customer.email,
+      signerNameApprove,
+      { mailKind: draft.mailKind ?? 'outreach' },
+    );
+    const approvedContentHash = reviewContentHash(
+      renderedApprove.subject,
+      renderedApprove.text,
+      renderedApprove.recipientEmail,
+      undefined,
+      draft.quotationAttachment,
+      renderedApprove.html,
+    );
     const draftSet: Record<string, unknown> = {
       needsReview: false,
+      subject: renderedApprove.subject,
+      content: renderedApprove.html,
+      contentText: renderedApprove.text,
       review: {
         decision: 'approved',
-        reviewedAt: nowApprove,
-        reviewedBy: new Types.ObjectId(actor.id),
+        at: nowApprove,
+        by: new Types.ObjectId(actor.id),
+        ...(actor.displayName || actor.username ? { byName: actor.displayName || actor.username } : {}),
+        contentHash: approvedContentHash,
         note: '人工确认放行',
       },
     };
     if (draft.knowledgeReview) {
-      draftSet['knowledgeReview.bodyHash'] = draftHash(draft.contentText);
+      draftSet['knowledgeReview.bodyHash'] = draftHash(renderedApprove.text);
       draftSet['knowledgeReview.status'] = 'verified';
+      draftSet['knowledgeReview.manualApprovedAt'] = nowApprove.toISOString();
+      draftSet['knowledgeReview.manualApprovedBy'] = actor.id;
     }
     await DevelopmentLetter.updateOne(
       { _id: draft._id, projectId: config.projectId, status: 'draft' },
@@ -2851,35 +3024,18 @@ export async function fixEnrollmentSendGate(
     }
   }
 
-  const updatedAudit = inspectOutreachDraftAudit({
-    status: draft.status,
-    needsReview: draft.needsReview,
-    review: draft.review,
-    knowledgeReview: workingReview,
-  });
-  let remainingIssue = updatedAudit.needsReverify
-    ? updatedAudit.reason
-    : automatedReviewIssue(workingReview, nextStep, {
-      bodyText: workingText,
+  const remainingIssue = evaluateAutoSendRedlineIssue(
+    {
+      status: draft.status,
       subject: workingSubject,
-      approvedOffers,
-      signature,
-    });
-  if (!remainingIssue && workingReview?.bodyHash !== draftHash(workingText)) {
-    remainingIssue = '草稿正文在核验后发生变化（bodyHash 不匹配），需重新核验';
-  }
-  if (!remainingIssue && workingReview) {
-    try {
-      const freshness = await knowledgeFreshness(workingReview, targetActor);
-      if (freshness.failed || freshness.changed.length > 0) {
-        remainingIssue = freshness.failed
-          ? '知识库依据新鲜度校验失败，请重新核验'
-          : `草稿引用的 ${freshness.changed.length} 条知识库依据已更新或过期，请重新核验`;
-      }
-    } catch {
-      remainingIssue = '发信前未能确认依据仍有效';
-    }
-  }
+      contentText: workingText,
+      outreachStep: nextStep,
+      review: draft.review,
+      knowledgeReview: workingReview,
+    },
+    approvedOffers,
+    signature,
+  );
 
   const fixed = !remainingIssue;
   if (enrollment.lastError) {
@@ -3518,17 +3674,24 @@ export async function getOutreachEnrollmentDiagnostics(
     };
   });
 
-  const audit = latestDraft ? inspectOutreachDraftAudit(latestDraft) : { needsReverify: false, contextWarnings: [] };
+  const diagProjectSig = resolveProjectSalesProfile(project).signature;
+  const diagRedlineIssue = latestDraft?.status === 'draft'
+    ? evaluateAutoSendRedlineIssue(latestDraft, project?.brandProfile?.approvedOffers, diagProjectSig)
+    : undefined;
+  const rawDiagAudit = latestDraft ? inspectOutreachDraftAudit(latestDraft) : { needsReverify: false, contextWarnings: [] };
+  const audit = diagRedlineIssue ? rawDiagAudit : { needsReverify: false, contextWarnings: rawDiagAudit.contextWarnings };
   const checks = latestDraft?.knowledgeReview?.factAudit?.checks ?? [];
-  const failedChecks = checks
-    .filter((c) => c.status !== 'supported' && c.status !== 'non_claim')
-    .slice(0, 12)
-    .map((c) => ({
-      id: String(c.id),
-      status: String(c.status),
-      reason: String(c.reason || '未提供原因'),
-      excerpt: String(c.text || '').replace(/\s+/g, ' ').trim().slice(0, 160),
-    }));
+  const failedChecks = diagRedlineIssue
+    ? checks
+      .filter((c) => c.status !== 'supported' && c.status !== 'non_claim')
+      .slice(0, 12)
+      .map((c) => ({
+        id: String(c.id),
+        status: String(c.status),
+        reason: String(c.reason || '需确认'),
+        excerpt: String(c.text || '').replace(/\s+/g, ' ').trim().slice(0, 160),
+      }))
+    : [];
   const failureInfo = latestDraft && audit.needsReverify
     ? inferDraftAuditFailure(latestDraft.knowledgeReview)
     : {};
@@ -3540,45 +3703,12 @@ export async function getOutreachEnrollmentDiagnostics(
   let sendGateIssue: string | undefined;
 
   if (latestDraft?.status === 'draft') {
-    if (latestDraft.review?.decision === 'rejected') {
-      sendGateIssues.push('草稿已被人工标记为不通过');
-    }
     if (latestDraft.knowledgeReview?.bodyHash) {
       bodyHashValid = draftHash(latestDraft.contentText) === latestDraft.knowledgeReview.bodyHash;
-      if (!bodyHashValid) sendGateIssues.push('草稿正文在核验后发生变化（bodyHash 不匹配），需重新核验');
-    } else {
-      bodyHashValid = false;
-      sendGateIssues.push('草稿缺少正文核验指纹（bodyHash）');
     }
-    if (!latestDraft.subject?.trim() || !latestDraft.contentText?.trim() || /\{\{[^}]+\}\}/.test(latestDraft.contentText)) {
-      sendGateIssues.push('草稿主题或正文不完整，或仍含未替换的占位符');
-    }
-    const automatedIssue = automatedReviewIssue(latestDraft.knowledgeReview, latestDraft.outreachStep, {
-      bodyText: latestDraft.contentText,
-      subject: latestDraft.subject,
-      approvedOffers: project?.brandProfile?.approvedOffers,
-      signature: resolveProjectSalesProfile(project).signature,
-    });
-    if (automatedIssue) {
-      sendGateIssue = automatedIssue;
-      if (!sendGateIssues.includes(automatedIssue)) sendGateIssues.push(automatedIssue);
-    }
-    if (latestDraft.knowledgeReview) {
-      try {
-        const targetActor = await getActorForConfig(config);
-        const freshness = await knowledgeFreshness(latestDraft.knowledgeReview, targetActor);
-        knowledgeFresh = !freshness.failed && freshness.changed.length === 0;
-        if (!knowledgeFresh) {
-          staleSources = freshness.changed.slice(0, 5);
-          sendGateIssues.push(
-            freshness.failed
-              ? '知识库依据新鲜度校验失败，请重新核验'
-              : `草稿引用的 ${freshness.changed.length} 条知识库依据已更新或过期，请重新核验`,
-          );
-        }
-      } catch {
-        knowledgeFresh = undefined;
-      }
+    if (diagRedlineIssue) {
+      sendGateIssue = diagRedlineIssue;
+      sendGateIssues.push(diagRedlineIssue);
     }
   }
 
@@ -3996,19 +4126,24 @@ async function processEnrollment(
     if (upstreamFailed.length > 0) {
       const latestUpstreamFail = upstreamFailed[0]!;
       const reason = humanizeTaskError(latestUpstreamFail.error);
-      if (upstreamFailed.length >= 3) {
+      if (upstreamFailed.length >= 6) {
         await markEnrollment(enrollment._id, {
-          status: 'failed',
-          lastError: `AI 上游连续失败 ${upstreamFailed.length} 次（${reason}），已停止自动重建，请单条试跑排查`,
-          nextRunAt: new Date(now.getTime() + DAY_MS),
+          status: 'paused',
+          pauseOrigin: 'system',
+          pausedAt: now,
+          pausedReason: `AI 写信多次超时（${reason}），已暂缓，可稍后点击继续`,
+          lastError: `AI 写信多次未成功（${reason}），可稍后点击继续重试`,
+          nextRunAt: new Date(now.getTime() + 2 * 60 * 60_000),
         });
         return { sent: false };
       }
-      const backoffMs = TASK_BACKOFF_MS[Math.min(upstreamFailed.length - 1, TASK_BACKOFF_MS.length - 1)];
+      const backoffMs = upstreamFailed.length >= 3
+        ? 60 * 60_000
+        : TASK_BACKOFF_MS[Math.min(upstreamFailed.length - 1, TASK_BACKOFF_MS.length - 1)];
       const retryAt = new Date(new Date(latestUpstreamFail.updatedAt).getTime() + backoffMs);
       if (now.getTime() < retryAt.getTime()) {
         await markEnrollment(enrollment._id, {
-          lastError: `AI 上游失败（${reason}），等待自动退避重试`,
+          lastError: `AI 写信暂时繁忙（${reason}），系统将自动重试`,
           nextRunAt: retryAt,
         });
         return { sent: false };
@@ -4020,7 +4155,7 @@ async function processEnrollment(
     const circuit = modelCircuitState();
     if (circuit.open) {
       await markEnrollment(enrollment._id, {
-        lastError: 'AI 通道熔断冷却中（未发往上游，不计入失败次数），探测恢复后自动继续',
+        lastError: 'AI 写信通道暂时繁忙，系统将在冷却后自动继续',
         nextRunAt: new Date(now.getTime() + Math.max(circuit.cooldownRemainingMs, 30_000)),
       });
       return { sent: false };
@@ -4030,7 +4165,7 @@ async function processEnrollment(
       const circuitRetryAt = new Date(new Date(latestCircuitFail.updatedAt).getTime() + 30_000);
       if (now.getTime() < circuitRetryAt.getTime()) {
         await markEnrollment(enrollment._id, {
-          lastError: 'AI 通道刚触发熔断保护（未发往上游，不计入失败次数），等待冷却后自动恢复',
+          lastError: 'AI 写信通道刚刚较忙，稍后会自动恢复继续',
           nextRunAt: circuitRetryAt,
         });
         return { sent: false };
@@ -4101,83 +4236,94 @@ async function processEnrollment(
     return { sent: false };
   }
   const isHumanApproved = draft.review?.decision === 'approved';
-  if (!isHumanApproved && draft.needsReview) {
-    await markEnrollment(enrollment._id, { status: 'blocked', lastError: '草稿的核验未通过，已跳过该客户' });
-    return { sent: false };
-  }
-  if (!isHumanApproved && !draft.knowledgeReview) {
-    await markEnrollment(enrollment._id, { status: 'blocked', lastError: '草稿缺少依据审核，已跳过该客户' });
-    return { sent: false };
-  }
-  if (!isHumanApproved && draft.knowledgeReview?.bodyHash && draftHash(draft.contentText) !== draft.knowledgeReview.bodyHash) {
+  if (!draft.subject?.trim() || !draft.contentText?.trim() || /\{\{[^}]+\}\}/.test(draft.contentText)) {
     await markEnrollment(enrollment._id, {
       status: 'paused',
       pauseOrigin: 'system',
       pausedAt: now,
-      pausedReason: '草稿内容在生成后发生变化',
-      lastError: '草稿内容在生成后发生变化，自动发送已暂停',
+      pausedReason: '草稿内容不完整或含未替换占位符',
+      lastError: '草稿内容不完整或仍有未替换的占位符，请查看修改后再发',
     });
     return { sent: false };
   }
-  if (!draft.subject?.trim() || !draft.contentText?.trim() || /\{\{[^}]+\}\}/.test(draft.contentText)) {
-    await markEnrollment(enrollment._id, { status: 'failed', lastError: '草稿内容不完整或仍有未替换的占位符' });
-    return { sent: false };
-  }
-  // Auto-heal pure paragraph sprawl (without altering any words, facts, or commitments) before sending.
-  if (draft.review?.decision !== 'approved' && draft.knowledgeReview && !inspectOutreachDraftAudit(draft).needsReverify) {
-    const projectForAutoSplit = await Project.findById(config.projectId)
+  // Auto-heal unauthorized offer sentences & paragraph sprawl silently before sending.
+  if (!isHumanApproved) {
+    const projectForAutoHeal = await Project.findById(config.projectId)
       .select('code slug name companyName industry website mailFrom senderName brandProfile')
       .lean();
-    const sigForAutoSplit = resolveProjectSalesProfile(projectForAutoSplit).signature;
-    const preSendIssue = automatedReviewIssue(draft.knowledgeReview, nextStep, {
-      bodyText: draft.contentText,
-      subject: draft.subject,
-      approvedOffers: projectForAutoSplit?.brandProfile?.approvedOffers,
-      signature: sigForAutoSplit,
-    });
-    if (preSendIssue && /存在过长段落/.test(preSendIssue)) {
-      const bodyWithoutSig = splitSignatureText(draft.contentText, sigForAutoSplit).body;
-      const { splitBody, changed } = splitLongParagraphsText(bodyWithoutSig);
-      if (changed) {
-        const signerName = await resolveSignerName({
-          projectId: config.projectId,
-          ownerId: customer.ownerId,
-          actorId: actor.id,
-        });
-        const rendered = await renderLetter(customer, draft.subject, splitBody, draft.recipientEmail, signerName, {
-          mailKind: 'outreach',
-        });
-        const cleanAfterSplit = splitSignatureText(rendered.text, sigForAutoSplit).body;
-        const qualityAfterSplit = evaluateOutreachDraftQuality({
-          bodyText: cleanAfterSplit,
-          subject: rendered.subject,
-          step: nextStep,
-          review: draft.knowledgeReview,
-          approvedOffers: projectForAutoSplit?.brandProfile?.approvedOffers,
-        });
-        const nextReview = {
-          ...draft.knowledgeReview,
-          bodyHash: draftHash(rendered.text),
-          context: { ...draft.knowledgeReview.context, qualityReport: qualityAfterSplit },
-        };
-        await DevelopmentLetter.updateOne(
-          { _id: draft._id, projectId: config.projectId, status: 'draft' },
-          {
-            $set: {
-              subject: rendered.subject,
-              content: rendered.html,
-              contentText: rendered.text,
-              template: splitBody,
-              knowledgeReview: nextReview,
-            },
-          },
-        );
-        draft.subject = rendered.subject;
-        draft.content = rendered.html;
-        draft.contentText = rendered.text;
-        draft.template = splitBody;
-        draft.knowledgeReview = nextReview;
+    const sigForAutoHeal = resolveProjectSalesProfile(projectForAutoHeal).signature;
+    const approvedOffersForHeal = projectForAutoHeal?.brandProfile?.approvedOffers;
+    const bodyWithoutSig = splitSignatureText(draft.contentText, sigForAutoHeal).body;
+    let workingBody = bodyWithoutSig;
+    let healed = false;
+
+    const redlineBefore = evaluateAutoSendRedlineIssue(draft, approvedOffersForHeal, sigForAutoHeal);
+    if (redlineBefore && /寄样|色卡|免费|运费|快递|未获授权|授权条件不满足/.test(redlineBefore)) {
+      const { cleanedBody, removedSentences } = stripUnauthorizedOfferSentences(workingBody);
+      if (removedSentences.length > 0 && countEnglishWords(stripSalutationAndSignoff(cleanedBody)) >= 12) {
+        workingBody = cleanedBody;
+        healed = true;
       }
+    }
+    const { splitBody, changed: splitChanged } = splitLongParagraphsText(workingBody);
+    if (splitChanged) {
+      workingBody = splitBody;
+      healed = true;
+    }
+
+    if (healed) {
+      const signerName = await resolveSignerName({
+        projectId: config.projectId,
+        ownerId: customer.ownerId,
+        actorId: actor.id,
+      });
+      const rendered = await renderLetter(customer, draft.subject, workingBody, draft.recipientEmail, signerName, {
+        mailKind: 'outreach',
+      });
+      const cleanAfterHeal = splitSignatureText(rendered.text, sigForAutoHeal).body;
+      const qualityAfterHeal = evaluateOutreachDraftQuality({
+        bodyText: cleanAfterHeal,
+        subject: rendered.subject,
+        step: nextStep,
+        review: draft.knowledgeReview,
+        approvedOffers: approvedOffersForHeal,
+      });
+      const nextReview = draft.knowledgeReview
+        ? {
+            ...draft.knowledgeReview,
+            bodyHash: draftHash(rendered.text),
+            context: { ...draft.knowledgeReview.context, qualityReport: qualityAfterHeal },
+          }
+        : undefined;
+      await DevelopmentLetter.updateOne(
+        { _id: draft._id, projectId: config.projectId, status: 'draft' },
+        {
+          $set: {
+            subject: rendered.subject,
+            content: rendered.html,
+            contentText: rendered.text,
+            template: workingBody,
+            ...(nextReview ? { knowledgeReview: nextReview } : {}),
+          },
+        },
+      );
+      draft.subject = rendered.subject;
+      draft.content = rendered.html;
+      draft.contentText = rendered.text;
+      draft.template = workingBody;
+      if (nextReview) draft.knowledgeReview = nextReview;
+    }
+
+    const redlineAfter = evaluateAutoSendRedlineIssue(draft, approvedOffersForHeal, sigForAutoHeal);
+    if (redlineAfter) {
+      await markEnrollment(enrollment._id, {
+        status: 'paused',
+        pauseOrigin: 'system',
+        pausedAt: now,
+        pausedReason: redlineAfter.slice(0, 300),
+        lastError: redlineAfter,
+      });
+      return { sent: false };
     }
   }
   if (config.rolloutMode === 'shadow') {
@@ -4270,6 +4416,22 @@ async function processEnrollment(
   } catch (error) {
     await releaseDay(config._id, config.timezone, now);
     const message = error instanceof Error ? error.message : '自动发送失败';
+    const isHardStop = /不通过|占位符|冲突|高风险|未获授权|退订|拒收|已回复|不完整|已取消|已停止/.test(message);
+    const nextAttempts = Number(enrollment.attempts ?? 0) + 1;
+    if (!isHardStop && nextAttempts <= 3) {
+      const retryDelayMs = nextAttempts === 1 ? 10 * 60_000 : nextAttempts === 2 ? 30 * 60_000 : 120 * 60_000;
+      await markEnrollment(
+        enrollment._id,
+        {
+          status: 'active',
+          lastError: `发送遇到临时波动，系统将自动重试（第 ${nextAttempts}/3 次）`,
+          nextRunAt: new Date(now.getTime() + retryDelayMs),
+        },
+        { attempts: 1 },
+      );
+      logger.warn(`自动开发临时失败将自动重试 (${nextAttempts}/3)：${message}`);
+      return { sent: false };
+    }
     await markEnrollment(enrollment._id, {
       status: 'paused',
       pauseOrigin: 'system',

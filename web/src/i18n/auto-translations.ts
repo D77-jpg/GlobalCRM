@@ -669,7 +669,7 @@ const BASE_AUTO_TRANSLATIONS: Record<string, string> = {
   '密码已重置': 'Password reset',
   '请使用新密码重新登录': 'Sign in again with the new password.',
   '密码重置失败，链接可能已过期': 'Password reset failed. The link may have expired.',
-  '重置链接缺少 token，请从邮件中的完整链接重新打开。': 'The reset link is missing its token. Open the complete link from the email again.',
+  '重置链接缺少 token，请从邮件中的完整链接重新打开。': 'The reset link is incomplete. Open the complete link from the email again.',
   '重置链接 30 分钟内有效，仅可使用一次': 'The reset link is valid for 30 minutes and can be used once.',
   '至少 10 位，大小写/数字/符号': 'At least 10 characters with upper/lowercase letters, numbers or symbols',
   '10-72 位，需包含大小写字母、数字、符号中的至少三类': '10–72 characters with at least three of: uppercase, lowercase, numbers, symbols',

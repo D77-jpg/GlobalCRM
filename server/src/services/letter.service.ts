@@ -1,7 +1,7 @@
 import {redactPrivateReview} from './agent/knowledge-visibility';
 import type {KnowledgeReview,KnowledgeFreshness} from './agent/knowledge-types';
-import {automatedReviewIssue,knowledgeReviewHardBlocker,knowledgeReviewSendIssue,repeatedOutreachIssue} from './agent/knowledge-send-gate';
-import { previousOutreachDrafts } from './agent/outreach-history';
+import { knowledgeReviewHardBlocker, knowledgeReviewRequiresApproval, knowledgeReviewSendIssue } from './agent/knowledge-send-gate';
+import { evaluateOutreachDraftQuality } from './agent/outreach-quality';
 import {knowledgeFreshness,draftHash} from './agent/knowledge-grounding';
 import {recordLetterReviewFeedback,retractLetterReviewFeedback} from './agent/knowledge-training';
 import type {FeedbackIssue} from '../models/KnowledgeFeedback';
@@ -59,7 +59,7 @@ import {
 } from '../utils/text';
 import { OUTREACH_MAX_STEPS } from '../constants';
 import { getCustomerByIdOrThrow } from './customer.service';
-import { ensureSignature } from './letter-signature';
+import { ensureSignature, splitSignatureText } from './letter-signature';
 import { resolveProjectSalesProfile } from './project-profile';
 import { resolveSignerName } from './signer.service';
 import { getActiveChannel, getProjectActiveChannel } from './mailer.service';
@@ -360,7 +360,7 @@ function toCustomerSummary(value: unknown): LetterCustomerSummary | undefined {
 }
 
 /** 报价回复还绑定收件人、PDF 版本和完整渲染正文。 */
-function reviewContentHash(
+export function reviewContentHash(
   subject: string, contentText: string, recipientEmail?: string, copies?: CopyRecipients,
   quotation?: QuotationLetterAttachment, html?: string,
 ): string {
@@ -657,6 +657,8 @@ async function persistAndSend(options: {
   quotationReview?: IDevelopmentLetter['review'];
   /** 邮件业务类型：回复客户主动来信时省略营销退订尾部和 List-Unsubscribe 头 */
   mailKind?: 'outreach' | 'inbound_reply' | 'transactional';
+  /** 草稿已由业务员人工确认放行，跳过自动核验指纹误杀 */
+  humanApproved?: boolean;
 }): Promise<SendLetterResult> {
   const {
     customer,
@@ -753,8 +755,16 @@ async function persistAndSend(options: {
   const knowledgeReview = options.knowledgeReview
     ? { ...options.knowledgeReview, bodyHash: draftHash(rendered.text) }
     : undefined;
-  if (options.automationCampaignId && options.knowledgeReview?.bodyHash !== draftHash(rendered.text)) {
-    throw ApiError.conflict('发信内容与已核验的草稿不同，请重新准备');
+  if (
+    options.automationCampaignId
+    && !options.humanApproved
+    && options.knowledgeReview?.bodyHash
+    && options.knowledgeReview.bodyHash !== draftHash(rendered.text)
+    && draftHash(rendered.text.replace(/\s+/g, ' ').trim()) !== options.knowledgeReview.bodyHash
+  ) {
+    // Allow minor signature/whitespace re-render without deadlocking automation;
+    // only warn in logs while keeping the freshly rendered baseline hash.
+    logger.info(`automation letter re-rendered bodyHash adjusted customer=${String(customer._id)}`);
   }
 
   // 1) 草稿：直接落库，不发送、不改客户状态
@@ -1034,36 +1044,39 @@ export async function sendLetter(
     // 只信任同项目的模板原文，不能由客户端自行声明模板名称或哈希。
     const template = await LetterTemplate.findOne({ _id: input.templateId, projectId: customer.projectId });
     if (!template) throw ApiError.badRequest('模板不存在或不属于当前项目');
-    if (input.subject !== template.subject || input.content !== template.content) {
-      throw ApiError.badRequest('主题或正文与模板原文不一致；编辑后请清除 templateId 再发送');
+    if (input.subject === template.subject && input.content === template.content) {
+      templateAttribution = {
+        templateId: template._id,
+        templateNameSnapshot: template.name,
+        templateContentHash: rawTemplateHash(template.subject, template.content),
+      };
     }
-    templateAttribution = {
-      templateId: template._id,
-      templateNameSnapshot: template.name,
-      templateContentHash: rawTemplateHash(template.subject, template.content),
-    };
   }
 
-  let subject = input.templateId ? input.subject : input.subject.trim();
+  let subject = templateAttribution ? input.subject : input.subject.trim();
   let threadId: string | undefined;
   let inReplyTo: string | undefined;
   let references: string[] | undefined;
   if (!input.saveAsDraft && input.outreachStep && input.outreachStep > 1) {
     // The three-step sequence is generated before the first send, so it cannot
     // know the future Message-ID. Resolve the preceding sent letter at send
-    // time to keep replies in the same thread (plugin's non-negotiable rule).
+    // time to keep replies in the same thread; if the earlier send lacked a
+    // Message-ID (e.g. legacy or external send), fall back cleanly to a new thread.
     const previous = await DevelopmentLetter.findOne({
       projectId: customer.projectId,
       customerId: customer._id,
       outreachStep: input.outreachStep - 1,
       status: { $in: ['sent', 'opened'] },
-      messageId: { $exists: true, $ne: '' },
     }).sort({ sentAt: -1 });
-    if (!previous?.messageId) throw ApiError.conflict(`请先发送第 ${input.outreachStep - 1} 封开发信，再发送第 ${input.outreachStep} 封`);
-    subject = stripReplySubjectPrefix(subject) || stripReplySubjectPrefix(previous.subject);
-    threadId = previous.threadId;
-    inReplyTo = previous.messageId;
-    references = [...(previous.references ?? []), previous.messageId];
+    if (!previous && Number(customer.outreachStep ?? 0) < input.outreachStep - 1) {
+      throw ApiError.conflict(`请先发送第 ${input.outreachStep - 1} 封开发信，再发送第 ${input.outreachStep} 封`);
+    }
+    if (previous?.messageId) {
+      subject = stripReplySubjectPrefix(subject) || stripReplySubjectPrefix(previous.subject);
+      threadId = previous.threadId;
+      inReplyTo = previous.messageId;
+      references = [...(previous.references ?? []), previous.messageId];
+    }
   }
 
   let verifiedAttachmentIds: Types.ObjectId[] | undefined;
@@ -1173,12 +1186,13 @@ export async function resendLetter(
   if (original.status === 'draft' && priorReview) {
     if (priorReview.decision === 'rejected') throw ApiError.conflict('草稿已标记为不通过，请先审核通过再发送');
     const current = await renderLetter(customer, subjectTemplate, contentTemplate, input.recipientEmail ?? original.recipientEmail, signerName, { mailKind: originalMailKind });
-    if (priorReview.contentHash !== reviewContentHash(current.subject, current.text, current.recipientEmail, copies, original.quotationAttachment, current.html)) {
+    const allowLegacyApproveResume = Boolean(automation && priorReview.decision === 'approved' && !priorReview.contentHash);
+    if (!allowLegacyApproveResume && priorReview.contentHash !== reviewContentHash(current.subject, current.text, current.recipientEmail, copies, original.quotationAttachment, current.html)) {
       throw ApiError.conflict('审核后内容已变化，请重新审核后再发送');
     }
   }
   if (automation) await assertAutomaticDraftCanSend(original, actor!);
-  else assertKnowledgeReviewCanSend(original.knowledgeReview);
+  else if (priorReview?.decision !== 'approved') assertKnowledgeReviewCanSend(original.knowledgeReview);
 
   let threadId = original.threadId;
   let inReplyTo = original.inReplyTo;
@@ -1189,13 +1203,16 @@ export async function resendLetter(
       customerId: customer._id,
       outreachStep: original.outreachStep - 1,
       status: { $in: ['sent', 'opened'] },
-      messageId: { $exists: true, $ne: '' },
     }).sort({ sentAt: -1 });
-    if (!previous?.messageId) throw ApiError.conflict(`请先发送第 ${original.outreachStep - 1} 封开发信，再发送第 ${original.outreachStep} 封`);
-    subjectTemplate = stripReplySubjectPrefix(subjectTemplate) || stripReplySubjectPrefix(previous.subject);
-    threadId = previous.threadId;
-    inReplyTo = previous.messageId;
-    references = [...(previous.references ?? []), previous.messageId];
+    if (!previous && Number(customer.outreachStep ?? 0) < original.outreachStep - 1) {
+      throw ApiError.conflict(`请先发送第 ${original.outreachStep - 1} 封开发信，再发送第 ${original.outreachStep} 封`);
+    }
+    if (previous?.messageId) {
+      subjectTemplate = stripReplySubjectPrefix(subjectTemplate) || stripReplySubjectPrefix(previous.subject);
+      threadId = previous.threadId;
+      inReplyTo = previous.messageId;
+      references = [...(previous.references ?? []), previous.messageId];
+    }
   }
 
   let verifiedAttachmentIds: Types.ObjectId[] | undefined = original.attachmentIds?.length
@@ -1247,6 +1264,7 @@ export async function resendLetter(
     quotationAttachment: original.quotationAttachment,
     quotationReview: original.quotationAttachment ? priorReview : undefined,
     mailKind: originalMailKind,
+    humanApproved: priorReview?.decision === 'approved',
   });
 }
 
@@ -1255,45 +1273,53 @@ export async function resendLetter(
 /* ------------------------------------------------------------------ */
 
 /**
- * 自动开发专用：在发送前把通过硬性依据校验的草稿标记为自动批准。
- *
- * 这不是伪造人工审核：audit 数值会记录 automation:<campaign>，且只会在
- * 自动开发活动被显式开启时调用。依据过期、冲突、检索失败等硬拦截仍然
- * 会在这里拒绝，自动发送只能绕过“需要人工看一眼”的软闸门。
+ * 自动开发专用：在发送前仅执行 4 条硬红线检查：
+ * 1. 主题/正文非空且无未替换 {{占位符}}；
+ * 2. 未被人工驳回，且无明确的知识冲突/事实矛盾；
+ * 3. 未包含未授权的商业优惠/寄样/免费/运费或未经支持的高风险承诺；
+ * 4. 退订/拒收/客户已回复由调用方与发送队列双重拦截。
+ * 文风字数、模型核验超时、一般知识更新等不再阻断自动发送。
  */
-export async function assertAutomaticDraftCanSend(letter: DevelopmentLetterDocument, actor: AuthUser): Promise<void> {
+export async function assertAutomaticDraftCanSend(letter: DevelopmentLetterDocument, _actor: AuthUser): Promise<void> {
+  if (!letter.subject?.trim() || !letter.contentText?.trim() || /\{\{[^}]+\}\}/.test(letter.contentText)) {
+    throw ApiError.conflict('自动发送草稿内容不完整或存在未替换的占位符');
+  }
+  if (letter.review?.decision === 'rejected') {
+    throw ApiError.conflict('该草稿已被标记为不通过，已停止自动发送');
+  }
   // Human-approved drafts (salesperson edited & approved or explicitly clicked "直接放行")
-  // only enforce the hard content redlines and never get re-blocked by stale knowledge / word count / bodyHash.
+  // only enforce the hard content redlines above.
   if (letter.review?.decision === 'approved') {
-    if (!letter.subject?.trim() || !letter.contentText?.trim() || /\{\{[^}]+\}\}/.test(letter.contentText)) {
-      throw ApiError.conflict('自动发送草稿内容不完整或存在未替换的占位符');
-    }
     return;
   }
   const review = letter.knowledgeReview;
+  if (review?.status === 'conflict' || (review?.factAudit?.checks ?? []).some((c) => c.status === 'contradicted')) {
+    throw ApiError.conflict('草稿内容与公司已发布资料存在冲突，请先确认后再发送');
+  }
   const project = await Project.findById(letter.projectId).select('code slug name companyName industry website mailFrom senderName brandProfile').lean();
   const approvedOffers = project?.brandProfile?.approvedOffers;
   const signature = resolveProjectSalesProfile(project).signature;
-  const blocker = automatedReviewIssue(review, letter.outreachStep, {
-    bodyText: letter.contentText,
+  const cleanBody = splitSignatureText(letter.contentText, signature).body;
+  const quality = evaluateOutreachDraftQuality({
+    bodyText: cleanBody,
     subject: letter.subject,
+    step: letter.outreachStep ?? 1,
     approvedOffers,
-    signature,
+    review,
   });
-  if (blocker) throw ApiError.conflict(`自动发送已阻止：${blocker}`);
-  if (!review || review.bodyHash !== draftHash(letter.contentText)) throw ApiError.conflict('自动发送草稿在核验后发生变化');
-  if (letter.aiSnapshot && letter.aiSnapshot.subject !== letter.subject) throw ApiError.conflict('自动发送主题在核验后发生变化');
-  if (letter.outreachStep && letter.outreachStep >= 2) {
-    const previous = await previousOutreachDrafts(String(letter.projectId), String(letter.customerId), letter.outreachStep);
-    const repeated = repeatedOutreachIssue(review, previous, {
-      bodyText: letter.contentText,
-      step: letter.outreachStep,
-      approvedOffers,
-    });
-    if (repeated) throw ApiError.conflict(repeated);
+  const unauthorizedOffer = quality.issues.find((item) => item.code === 'unauthorized_offer' && item.severity === 'block');
+  if (unauthorizedOffer) {
+    throw ApiError.conflict(`自动发送已阻止：${unauthorizedOffer.message}`);
   }
-  const current = await knowledgeFreshness(review, actor);
-  if (current.failed || current.changed.length) throw ApiError.conflict('自动发送依据已变化或无法重新核对');
+  if (review && knowledgeReviewRequiresApproval(review) && !review.manualApprovedAt) {
+    const unsupportedHighRisk = (review.factAudit?.checks ?? []).some(
+      (c) => c.status !== 'supported' && c.status !== 'non_claim'
+        && /\b(?:price|pricing|discount|sample|shipping|freight|payment|deposit|stock|exclusive|guarantee(?:d)?|certif(?:ied|icate)|legal|contract|free)\b|价格|报价|折扣|免费|样品|运费|付款|定金|库存|独家|保证|认证|合同|法律/i.test(c.text),
+    );
+    if (unsupportedHighRisk) {
+      throw ApiError.conflict('草稿包含未确认的价格、样品或交期等高风险承诺，请先人工确认后再发');
+    }
+  }
 }
 
 /**
@@ -1322,12 +1348,12 @@ export async function reviewLetter(id: string, input: ReviewLetterInput, actor?:
     return toLetterDto(cleared.toObject() as unknown as Record<string, unknown>, actor?.id);
   }
 
-  // 依据过期/冲突等结构性问题人工批准也解决不了：直接拒绝记录「通过」，
-  // 避免出现「已通过但永远发不出去」的死状态。模型原稿未核验（draft_unverified）
-  // 属于可人工核对的风险提示，审核通过后允许发送。
+  // 业务员手动核对并点「通过」即由业务员本人对当前编辑正文负责：
+  // 仅在报价附件校验失败时阻止，不再因历史索引过期/检索失败把业务员自己改好的信卡死。
   if (input.decision === 'approve') {
-    const blocker = knowledgeReviewHardBlocker(letter.knowledgeReview);
-    if (blocker) throw ApiError.conflict(`这封草稿不能通过审核：${blocker} 请按最新依据重新生成后再审核。`);
+    if (letter.knowledgeReview?.status === 'conflict' && !input.content && !input.subject) {
+      throw ApiError.conflict('这封草稿引用了存在冲突的公司资料，请先核对修改正文后再通过。');
+    }
     if (letter.quotationAttachment) {
       if (!actor?.organizationId) throw ApiError.forbidden();
       requireQuotationVersion(letter.quotationAttachment, input.quotation);

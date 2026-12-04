@@ -548,17 +548,20 @@ export function SendLetterDialog({
     [englishBody, activeLetter?.outreachStep, initialDraft?.outreachStep],
   );
   const resolvedFlaggedExcerpts = React.useMemo<FlaggedExcerptItem[]>(() => {
+    const isNoiseReason = (reason?: string) => Boolean(
+      reason && /核验模型调用超时|语义核验暂时失败|核验暂时失败|timeout|unavailable/i.test(reason),
+    );
     const manual = (highlightExcerpts ?? [])
       .map((item) => (typeof item === 'string' ? { text: item } : item))
-      .filter((item) => Boolean(item.text?.trim()));
+      .filter((item) => Boolean(item.text?.trim()) && !isNoiseReason(item.reason));
     if (manual.length > 0) return manual;
     const checks = activeLetter?.knowledgeReview?.factAudit?.checks ?? [];
     return checks
-      .filter((c) => c.status !== 'supported' && c.status !== 'non_claim' && Boolean(c.text?.trim()))
+      .filter((c) => c.status === 'contradicted' && Boolean(c.text?.trim()) && !isNoiseReason(c.reason))
       .slice(0, 5)
       .map((c) => ({
         text: c.text.trim(),
-        reason: c.reason || (c.status === 'contradicted' ? '与公司资料不一致' : '缺少对应依据'),
+        reason: c.reason || '与公司资料不一致',
         status: c.status,
       }));
   }, [highlightExcerpts, activeLetter?.knowledgeReview?.factAudit?.checks]);
@@ -952,7 +955,7 @@ export function SendLetterDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <DialogBody ref={bodyRef} className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_21rem]">
+        <DialogBody ref={bodyRef} className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_17.5rem]">
           {/* ---------------- 左栏：核对要发给客户的内容 ---------------- */}
           <div className="min-w-0 space-y-4">
             {activeLetter?.quotationAttachment && <div className="flex flex-wrap items-center gap-2 rounded-md border p-3">
@@ -1001,7 +1004,7 @@ export function SendLetterDialog({
                   邮件内容
                 </h3>
                 <div className="flex items-center gap-2">
-                  {isDraftReview ? <Badge variant="muted">未发送草稿</Badge> : null}
+                  {isDraftReview ? <Badge variant={statusView.variant}>{statusView.label}</Badge> : null}
                   <span className="text-2xs tabular-nums text-muted-foreground">
                     {contentLength > 0 ? `${contentLength.toLocaleString('zh-CN')} 字` : '尚未填写正文'}
                   </span>
@@ -1306,20 +1309,19 @@ export function SendLetterDialog({
               </section>
           </div>
 
-          {/* ---------------- 右栏：依据核对 → 审核结论 → 发送设置 ---------------- */}
-          <aside className="min-w-0 space-y-4 lg:sticky lg:top-0">
+          {/* ---------------- 右栏：精简发送设置 + 折叠式重写与参考 ---------------- */}
+          <aside className="min-w-0 space-y-3 lg:sticky lg:top-0">
             {activeLetter?.knowledgeReview?.context.playbook?.selectionReason ? (
-              <section className="space-y-2.5 rounded-lg border border-border bg-card p-3 text-sm">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="flex items-center gap-1.5 font-semibold">
-                    <Sparkles className="h-4 w-4 text-primary" aria-hidden />
-                    开发切入点与一键重写
-                  </h3>
-                  {activeLetter.knowledgeReview.context.playbook.segmentName ? (
-                    <Badge variant="outline" className="text-[11px]">{activeLetter.knowledgeReview.context.playbook.segmentName}</Badge>
-                  ) : null}
-                </div>
-                <p className="break-words text-xs leading-5 text-muted-foreground">{activeLetter.knowledgeReview.context.playbook.selectionReason}</p>
+              <details className="group rounded-lg border border-border bg-card p-3 text-sm">
+                <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-semibold text-foreground">
+                  <span className="flex items-center gap-1.5">
+                    <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden />
+                    AI 换角度重写
+                  </span>
+                  <ChevronRight className="h-3.5 w-3.5 text-muted-foreground transition-transform group-open:rotate-90" aria-hidden />
+                </summary>
+                <div className="mt-2.5 space-y-2 border-t pt-2.5">
+                  <p className="break-words text-xs leading-5 text-muted-foreground">{activeLetter.knowledgeReview.context.playbook.selectionReason}</p>
                 {activeLetter.knowledgeReview.context.playbook.matchedClues?.length ? (
                   <div className="flex flex-wrap gap-1">
                     {activeLetter.knowledgeReview.context.playbook.matchedClues.slice(0, 6).map((clue) => (
@@ -1342,7 +1344,7 @@ export function SendLetterDialog({
                     <Input
                       value={rewriteInstruction}
                       onChange={(e) => setRewriteInstruction(e.target.value)}
-                      placeholder="可选补充要求（如：更偏采购视角、压短到 90 词）"
+                      placeholder="可选补充要求（如：更偏采购视角、更简短）"
                       className="h-8 text-xs"
                       disabled={Boolean(regeneratingAngle) || sending || reviewBusy}
                     />
@@ -1365,7 +1367,6 @@ export function SendLetterDialog({
                             <li key={option.code} className="rounded-md border border-border/70 bg-muted/20 p-2 text-xs">
                               <p className="font-medium text-foreground">{option.name}</p>
                               <p className="mt-0.5 break-words text-[11px] text-muted-foreground">{option.angle}</p>
-                              {option.reason ? <p className="mt-0.5 text-[11px] text-muted-foreground/80">暂不首选：{option.reason}</p> : null}
                               <Button
                                 type="button"
                                 variant="secondary"
@@ -1393,35 +1394,17 @@ export function SendLetterDialog({
                     </ul>
                   </details>
                 ) : null}
-              </section>
-            ) : null}
-            {isDraftReview ? (
-              <section className="rounded-lg border border-border bg-card">
-                <div className="flex items-center justify-between gap-2 border-b bg-muted/30 px-3 py-2">
-                  <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-                    <ShieldCheck className="h-4 w-4 text-primary" aria-hidden />
-                    审核结论
-                  </h3>
-                  <Badge variant={statusView.variant}>{statusView.label}</Badge>
                 </div>
-                <div className="space-y-2 p-3">
-                  <p className="text-xs leading-5 text-muted-foreground">{statusView.description}</p>
-                  <p className="text-2xs leading-5 text-muted-foreground">
-                    通过后才会真正发给客户；标记不通过不会发送。签名和 logo 已在正文末尾，可直接核对。
-                  </p>
-                </div>
-              </section>
+              </details>
             ) : null}
 
             {activeLetter?.id || initialDraft?.analysisId ? (
-            <section className="rounded-lg border border-border bg-card p-3">
               <KnowledgeReviewPanel
                 letterId={activeLetter?.id}
                 analysisId={initialDraft?.analysisId}
                 currentBody={htmlToPlainText(content ?? '')}
                 currentSubject={subject}
               />
-            </section>
             ) : null}
 
             <section className="rounded-lg border border-border bg-card p-3">

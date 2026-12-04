@@ -4,11 +4,13 @@ import {Input} from '@/components/ui/input';
 import {Label} from '@/components/ui/label';
 import {Textarea} from '@/components/ui/textarea';
 import {apiGet,apiPost,toErrorMessage} from '@/lib/api';
+import {useAuthStore} from '@/store/auth.store';
 import {createClientId} from '@/lib/utils';
 import type {AgentTask} from './agent-tasks';
 interface Batch {id:string;goal:string;status:'proposed'|'active'|'paused'|'cancelled';version:number;totalTokenBudget:number;budgetCharged:number;ready:number;failed:number;rows:{customerId:string;name:string;company?:string;taskId?:string;status:string;draftId?:string;error?:string;summary?:string}[]}
 const statusNames:Record<string,string>={queued:'待执行',running:'处理中',waiting_input:'需补资料',awaiting_review:'草稿待审核',completed:'已发送',failed:'失败',cancelled:'已取消',paused:'已暂停',unavailable:'无权访问'};
 export function AgentBatches({selectedIds,onClearSelection,onTask,onDraft}:{selectedIds:string[];onClearSelection:()=>void;onTask:(id:string)=>void;onDraft:(task:AgentTask)=>void}){
+ const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
  const [rows,setRows]=React.useState<Batch[]>([]);const [error,setError]=React.useState('');const [busy,setBusy]=React.useState('');const [goal,setGoal]=React.useState('为每位客户准备一封简洁的英文开发信，结合客户需求介绍合适产品；不确定的价格与交期先询问确认，保存草稿供我审核。');
  const [query,setQuery]=React.useState('');const [count,setCount]=React.useState(5);const [high,setHigh]=React.useState(false);const [details,setDetails]=React.useState<Record<string,boolean>>({});
  const [knowledge,setKnowledge]=React.useState<{id:string;approvedVersion:number;archived:boolean;effective:boolean;revisions:{version:number;title:string}[]}[]>([]);const [knowledgeIds,setKnowledgeIds]=React.useState<string[]>([]);
@@ -57,7 +59,7 @@ export function AgentBatches({selectedIds,onClearSelection,onTask,onDraft}:{sele
      <span>{batch.status==='proposed'?'等待确认名单':batch.status==='paused'?'批次已暂停':batch.status==='cancelled'?'批次已取消':'草稿就绪 '+batch.ready+' / '+batch.rows.length}</span>
      {batch.failed>0&&<span className="text-destructive">{batch.failed} 位客户需要处理</span>}
     </div>
-    <details className="text-xs text-muted-foreground"><summary className="w-fit cursor-pointer py-1 leading-5">查看 AI 用量</summary><p className="mt-2 leading-5">本批用量上限 {batch.totalTokenBudget.toLocaleString()} tokens，已预留 {batch.budgetCharged.toLocaleString()}。预留包含每次调用的输入与最大输出。</p></details>
+    {isAdmin && <details className="text-xs text-muted-foreground"><summary className="w-fit cursor-pointer py-1 leading-5">查看 AI 用量（管理员）</summary><p className="mt-2 leading-5">本批用量上限 {batch.totalTokenBudget.toLocaleString()} tokens，已预留 {batch.budgetCharged.toLocaleString()}。预留包含每次调用的输入与最大输出。</p></details>}
     <div className="divide-y rounded-lg border">{batch.rows.map(row=><div key={row.customerId} className="space-y-3 p-4">
      <div className="flex flex-wrap items-start justify-between gap-2">
       <div className="min-w-0 flex-1 basis-36"><p className="break-words text-sm font-semibold leading-6">{row.name}</p>{row.company&&<p className="mt-1 break-words text-xs leading-5 text-muted-foreground">{row.company}</p>}</div>

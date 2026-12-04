@@ -71,7 +71,7 @@ const STATUS_LABELS: Record<ConversationStatus, string> = {
 const DELIVERY_LABELS: Record<ChannelMessageDto['deliveryStatus'], string> = {
   received: '已收到',
   logged_manual: '已记档',
-  sent_api: 'API 已发',
+  sent_api: '官方通道已发',
   delivered: '已送达',
   read: '已读',
   failed: '发送失败',
@@ -527,7 +527,7 @@ export function ChannelsPage(): React.JSX.Element {
             variant="outline"
             size="sm"
             className="h-8 text-xs"
-            onClick={() => (canManage ? setCfgOpen(true) : toast.info('请联系管理员配置 WhatsApp Cloud API'))}
+            onClick={() => (canManage ? setCfgOpen(true) : toast.info('请联系管理员开通 WhatsApp 官方渠道'))}
           >
             {stats.whatsappConnected ? (
               <><Wifi className="h-3.5 w-3.5 text-emerald-600" />WhatsApp 已连接</>
@@ -618,7 +618,7 @@ export function ChannelsPage(): React.JSX.Element {
               <div className="p-6 text-center text-xs text-muted-foreground">
                 <p className="font-medium text-foreground">暂无会话</p>
                 <p className="mt-1 leading-relaxed">
-                  点右上角「新建会话 / 录入询盘」开始记录 WhatsApp、阿里或 IG 客户对话，或配置 Meta 官方 API 自动接收。
+                  点右上角「新建会话 / 录入询盘」开始记录 WhatsApp、阿里或 IG 客户对话，或联系管理员开启官方渠道自动收信。
                 </p>
                 <Button size="sm" variant="outline" className="mt-3 h-7 text-xs" onClick={() => setNewOpen(true)}>
                   <MessageSquarePlus className="h-3.5 w-3.5" />新建第一条会话
@@ -956,7 +956,7 @@ export function ChannelsPage(): React.JSX.Element {
                             <Copy className="h-3.5 w-3.5" />仅记录并复制
                           </Button>
                           <Button size="sm" className="h-8 text-xs" loading={sending} onClick={() => void submitMessage({ sendViaApi: true })}>
-                            <Send className="h-3.5 w-3.5" />通过 WhatsApp API 发送
+                            <Send className="h-3.5 w-3.5" />通过 WhatsApp 发送
                           </Button>
                         </>
                       ) : (

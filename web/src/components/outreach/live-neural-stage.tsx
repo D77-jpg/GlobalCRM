@@ -451,52 +451,52 @@ export function LiveNeuralStage({
       detail: '起草开发信时自动调用已审批工艺、交期与产品卖点，确保专业可信。',
     },
     scout: {
-      title: 'Scout 自动领客引擎',
+      title: '智能自动领客',
       subtitle: autoPull ? `自动领客运行中（≥${minScore}分）` : '自动领客已关闭（点击上方可开启）',
-      detail: `当在跑队列低于每日配额时，Scout 自动从线索池抓取 ≥${minScore} 分高潜线索并排入第 1 封。`,
+      detail: `当在跑队列低于每日配额时，系统自动从线索池领取 ≥${minScore} 分高潜线索并排入第 1 封。`,
       queueFilter: 'all',
       filterLabel: '查看全部队列',
     },
     drafter: {
-      title: 'Drafter 个性化起草引擎',
+      title: 'AI 个性化写信',
       subtitle: `就绪草稿 ${pipe?.readyToSend ?? 0} 封 · 正在起草 ${pipe?.drafting ?? 0} 封`,
-      detail: '基于买家官网信号与知识库定制 3 轮递进开发信（首封破冰 / 3天跟进 / 7天收尾）。',
+      detail: '结合客户背景与公司资料定制 3 轮递进开发信（首封破冰 / 3天跟进 / 7天收尾）。',
       queueFilter: 'all',
       filterLabel: '定位到在跑队列',
     },
     scheduler: {
-      title: 'Scheduler 时区错峰发信',
+      title: '按买方时段发信',
       subtitle: `今日已发 ${pipe?.sentToday ?? 0}/${pipe?.dailyLimit ?? 15} 封 · 窗口 ${telemetry?.config.windowStart ?? '09:30'}–${telemetry?.config.windowEnd ?? '17:30'}`,
-      detail: '按买方当地时间工作日随机错峰投递，自动执行单域名限流与邮箱预热保护。',
+      detail: '按买方当地工作日随机错峰发信，自动保护邮箱送达率。',
       queueFilter: 'all',
       filterLabel: '查看排程队列',
     },
     daily15: {
       title: '今日工作 15 客协同',
-      subtitle: `在跑序列 ${pipe?.activeCount ?? 0} 位 · 社媒 + 邮件双线推进`,
+      subtitle: `在跑客户 ${pipe?.activeCount ?? 0} 位 · 社媒 + 邮件双线推进`,
       detail: '邮件自动开发跑在前，业务员在「今日工作」补社媒破冰、推进报价与收单。',
     },
     guard: {
-      title: '4 红线护栏（极简放行）',
+      title: '4 条红线安全保护',
       subtitle: `待人工确认 ${totalNeedsAttention} 位（其中暂停 ${pausedCount} 位）`,
-      detail: '已解除知识更新/字数过严卡死：仅守 4 条真红线（已回复 / 退订黑名单 / 缺邮箱或占位符 / 人工拒绝）。',
+      detail: '只拦截 4 类硬红线（已回复 / 退订拒收 / 缺邮箱或占位符 / 高风险未授权承诺），常规信件自动流转。',
       queueFilter: totalNeedsAttention > 0 ? 'action_needed' : 'paused',
       filterLabel: `筛选待处理 (${totalNeedsAttention})`,
     },
     sentinel: {
-      title: 'Sentinel 回信熔断哨兵',
+      title: '回信监测与自动停发',
       subtitle: `7天已发 ${pipe?.sent7d ?? 0} · 打开 ${pipe?.opened7d ?? 0} · 回信 ${pipe?.replied7d ?? 0}`,
-      detail: '每 15 秒扫描收件箱；一旦捕捉客户回信或退订，毫秒级熔断自动发信并推送至邮件中心。',
+      detail: '持续监测收件箱；一旦收到客户回信或退订，立刻停止后续自动发信并提醒人工跟进。',
     },
     smtp: {
-      title: '自有邮箱 SMTP 直发',
+      title: '个人邮箱直发',
       subtitle: mailboxEmail ? `${mailboxEmail}（${mailboxReady ? '已就绪' : '未就绪'}）` : '尚未配置个人发件邮箱',
-      detail: '使用业务员本人已验证邮箱投递，自带 RFC 2369 退订头，高送达率且回复直达本人收件箱。',
+      detail: '使用业务员本人已验证邮箱投递，自带合规退订保护，客户回复直达本人收件箱。',
     },
     bilingual: {
-      title: '邮件中心 0-Token 中英双语',
-      subtitle: '来信实时左右双语对照 + 同步滚动 AI 副驾驶',
-      detail: '客户回信后自动进入邮件中心，免 Token 实时中英对照，业务员划词批注 10 秒成稿。',
+      title: '邮件中英双语辅助',
+      subtitle: '来信实时中英对照 + AI 快速起草回复',
+      detail: '客户回信后自动进入邮件中心，自带中文参考译文，划词批注即可快速改稿回复。',
     },
     crm: {
       title: '客户全息台账同步',
@@ -1135,22 +1135,22 @@ export function LiveNeuralStage({
       <div className="relative z-10 flex flex-1 flex-col justify-center px-5 py-4">
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
           <div className="flex flex-wrap items-center gap-2">
-            <span className={`inline-flex items-center gap-1.5 font-mono text-[10px] font-bold tracking-widest ${isDark ? 'text-cyan-300' : 'text-sky-700'}`}>
+            <span className={`inline-flex items-center gap-1.5 text-[11px] font-semibold ${isDark ? 'text-cyan-300' : 'text-sky-700'}`}>
               <span className="h-2 w-2 animate-pulse rounded-full bg-gradient-to-r from-cyan-400 to-violet-500" />
-              12 NEURAL NODES · 45 BRAIDED OPTICAL FIBERS
+              全链路自动开发流程
             </span>
             <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${isDark ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-300' : 'border-emerald-200 bg-emerald-50 text-emerald-700'}`}>
-              L1 全自动运转
+              自动领客写信
             </span>
             <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${isDark ? 'border-amber-400/30 bg-amber-500/10 text-amber-200' : 'border-amber-200 bg-amber-50 text-amber-800'}`}>
-              L2 回复瞬停交人工
+              回信立刻停发交人工
             </span>
             <span className={`rounded-full border px-2 py-0.5 text-[10px] font-medium ${isDark ? 'border-rose-400/30 bg-rose-500/10 text-rose-200' : 'border-rose-200 bg-rose-50 text-rose-700'}`}>
-              L3 仅 4 红线硬拦截
+              仅 4 条红线拦截
             </span>
           </div>
           <span className={`text-[10px] ${isDark ? 'text-slate-400' : 'text-zinc-500'}`}>
-            悬停节点可激增关联光缆亮度 · 点击节点联动筛选下方队列
+            点击任意环节可筛选下方对应客户
           </span>
         </div>
 
@@ -1304,20 +1304,20 @@ export function LiveNeuralStage({
                 {renderNodeCard({
                   id: 'intel',
                   title: '官网洞察',
-                  tag: 'INTEL',
+                  tag: '自动',
                   accent: 'indigo',
                   m1Label: '时区',
                   m1Val: telemetry?.config.useBuyerTimezone ? '买方' : '默认',
                   m1Pct: telemetry?.config.useBuyerTimezone ? 92 : 55,
                   m2Label: '模式',
-                  m2Val: telemetry?.config.rolloutMode ?? 'active',
+                  m2Val: telemetry?.config.rolloutMode === 'shadow' ? '模拟' : telemetry?.config.rolloutMode === 'pilot' ? '试发' : '正式',
                   m2Pct: 80,
                   foot: '自动提取业务线索与工作日',
                 })}
                 {renderNodeCard({
                   id: 'kb',
-                  title: '知识库点',
-                  tag: 'KB',
+                  title: '公司资料库',
+                  tag: '已审',
                   accent: 'emerald',
                   m1Label: '口径',
                   m1Val: '就绪',
@@ -1331,12 +1331,12 @@ export function LiveNeuralStage({
 
               <div />
 
-              {/* Column 2: Scout + Daily 15 Synergy */}
+              {/* Column 2: Auto-Pull + Daily 15 Synergy */}
               <div className="space-y-12 pt-1">
                 {renderNodeCard({
                   id: 'scout',
-                  title: 'Scout 领客',
-                  tag: autoPull ? 'LIVE' : 'MANUAL',
+                  title: '智能领客',
+                  tag: autoPull ? '运行中' : '手动',
                   accent: 'cyan',
                   m1Label: '最低分',
                   m1Val: `${minScore}分`,
@@ -1351,7 +1351,7 @@ export function LiveNeuralStage({
                 {renderNodeCard({
                   id: 'daily15',
                   title: '今日 15 客',
-                  tag: 'HUMAN',
+                  tag: '协同',
                   accent: 'indigo',
                   m1Label: '在跑',
                   m1Val: String(pipe?.activeCount ?? 0),
@@ -1369,7 +1369,7 @@ export function LiveNeuralStage({
               <div className="space-y-12 pt-1">
                 {renderNodeCard({
                   id: 'drafter',
-                  title: 'Drafter 起草',
+                  title: '自动写信',
                   tag: 'AI',
                   accent: 'violet',
                   m1Label: '就绪',
@@ -1385,7 +1385,7 @@ export function LiveNeuralStage({
                 {renderNodeCard({
                   id: 'guard',
                   title: '4 红线护栏',
-                  tag: totalNeedsAttention > 0 ? `${totalNeedsAttention} 待看` : 'L3 SAFE',
+                  tag: totalNeedsAttention > 0 ? `${totalNeedsAttention} 待看` : '正常',
                   accent: 'rose',
                   m1Label: '待确认',
                   m1Val: String(totalNeedsAttention),
@@ -1405,8 +1405,8 @@ export function LiveNeuralStage({
               <div className="space-y-12 pt-1">
                 {renderNodeCard({
                   id: 'scheduler',
-                  title: 'Scheduler 发信',
-                  tag: 'PACING',
+                  title: '定时发信',
+                  tag: '错峰',
                   accent: 'amber',
                   m1Label: '今日',
                   m1Val: `${pipe?.sentToday ?? 0}/${pipe?.dailyLimit ?? 15}`,
@@ -1420,8 +1420,8 @@ export function LiveNeuralStage({
                 })}
                 {renderNodeCard({
                   id: 'sentinel',
-                  title: 'Sentinel 哨兵',
-                  tag: '15s',
+                  title: '回信监测',
+                  tag: '实时',
                   accent: 'emerald',
                   m1Label: '7天回信',
                   m1Val: String(pipe?.replied7d ?? 0),
@@ -1429,7 +1429,7 @@ export function LiveNeuralStage({
                   m2Label: '已完结',
                   m2Val: String(pipe?.completedCount ?? 0),
                   m2Pct: Math.min(100, (pipe?.completedCount ?? 0) * 8 + 12),
-                  foot: '回信退订毫秒级熔断停发',
+                  foot: '收到回信或退订自动停发',
                   engine: true,
                   pulse: true,
                 })}
@@ -1442,7 +1442,7 @@ export function LiveNeuralStage({
                 {renderNodeCard({
                   id: 'smtp',
                   title: '邮箱直发',
-                  tag: mailboxReady ? 'SMTP' : '待配',
+                  tag: mailboxReady ? '就绪' : '待配',
                   accent: 'amber',
                   m1Label: '状态',
                   m1Val: mailboxReady ? '就绪' : '未配',
@@ -1450,12 +1450,12 @@ export function LiveNeuralStage({
                   m2Label: '7天发',
                   m2Val: String(pipe?.sent7d ?? 0),
                   m2Pct: Math.min(100, (pipe?.sent7d ?? 0) * 5 + 12),
-                  foot: '带 RFC 2369 退订保护',
+                  foot: '自带合规退订保护',
                 })}
                 {renderNodeCard({
                   id: 'bilingual',
                   title: '邮件双语',
-                  tag: '0-TOKEN',
+                  tag: '辅助',
                   accent: 'emerald',
                   m1Label: '回信',
                   m1Val: String(pipe?.replied7d ?? 0),
@@ -1463,12 +1463,12 @@ export function LiveNeuralStage({
                   m2Label: '对照',
                   m2Val: '同步滚',
                   m2Pct: 100,
-                  foot: '来信免Token对照 + AI副驾驶',
+                  foot: '来信中英对照 + AI 快速回信',
                 })}
                 {renderNodeCard({
                   id: 'crm',
                   title: '跟进台账',
-                  tag: 'SYNC',
+                  tag: '同步',
                   accent: 'cyan',
                   m1Label: '同步',
                   m1Val: '实时',

@@ -49,18 +49,6 @@ import type {
 
 type SendGateFixAction = 'recheck' | 'strip_offer' | 'split_paragraphs' | 'approve_resume';
 
-interface ReverifyBatchResult {
-  scanned: number;
-  queued: number;
-  skipped: number;
-  skippedDetails?: { customerId: string; customerName: string; reason: string }[];
-  skippedReasons?: { reason: string; count: number }[];
-  remainingUnverified?: number;
-  remainingSendGateBlocked?: number;
-  pausedReadyCount?: number;
-  remainingDetails?: { customerId: string; customerName: string; category: 'audit_failed' | 'send_gate'; reason: string }[];
-}
-
 interface CheckAndResumeResult {
   resumed: number;
   requeued: number;
@@ -81,20 +69,6 @@ function pauseSummary(row: OutreachAutomationQueueRow): string {
   if (row.pauseOrigin === 'manual') return '业务员暂停了跟进，不会自动发信。';
   if (row.pauseOrigin === 'system') return '这封邮件需要重新检查，目前不会自动发信。';
   return '旧记录未注明暂停原因，目前不会自动发信。';
-}
-
-interface AutoFixSendGatesResult {
-  scanned: number;
-  fixed: number;
-  requeued: number;
-  skipped: number;
-  details: {
-    customerId: string;
-    customerName: string;
-    action: 'split_paragraphs' | 'strip_offer' | 'regenerate' | 'recheck' | 'skip';
-    outcome: 'fixed' | 'requeued' | 'skipped';
-    message: string;
-  }[];
 }
 
 function isActionNeededRow(row: OutreachAutomationQueueRow): boolean {
@@ -229,14 +203,6 @@ interface EnrollmentDiagnosticsDto {
   } | null;
 }
 
-const CHECK_STATUS_LABELS: Record<string, string> = {
-  supported: '已核对',
-  non_claim: '常规表达',
-  unsupported: '缺少依据',
-  contradicted: '与资料冲突',
-  unverifiable: '待人工确认',
-};
-
 const TZ_SOURCE_LABELS: Record<'explicit' | 'country' | 'fallback', string> = {
   explicit: '客户时区',
   country: '按国家匹配',
@@ -350,21 +316,21 @@ function nextActionLabel(row: OutreachAutomationQueueRow, windowOpen: boolean, w
     return '正在排队准备新草稿，无需操作';
   }
   if (row.draftStage === 'send_gate_blocked') {
-    return row.sendGateDetail?.guidance || '点「查看并修改」调整内容后再检查';
+    return row.sendGateDetail?.guidance || '点右侧「查看修改」调整，或确认无误后点「直接放行」';
   }
   if (row.draftStage === 'draft_audit_failed') {
-    return '点「查看并修改」定位到需要调整的句子，修改后再发送';
+    return '点右侧「查看修改」核对正文，或确认无误后点「直接放行」';
   }
   if (row.draftStage === 'task_failed') {
     return row.taskRetryAt
-      ? `预计自动重试：${formatDateTime(row.taskRetryAt)}`
-      : '点「重新生成」重试，或点「查看详情」了解原因';
+      ? `系统将在 ${formatDateTime(row.taskRetryAt)} 自动重试`
+      : '点右侧「重新生成」重试，或点「详情」查看';
   }
   if (row.status === 'paused') {
-    if (row.continuationPending) return '系统会接着检查，通过后安排发送；无需再点';
-    if (row.canCheckAndResume) return '通过检查后，才会排回发送队列';
-    if (row.pauseOrigin === 'manual') return '如需继续，请点「继续跟进」';
-    return '请查看暂停原因，未确认前不会自动发信';
+    if (row.continuationPending) return '系统正在自动恢复排队，无需操作';
+    if (row.canCheckAndResume) return '点右侧「直接放行」或「检查继续」恢复发送';
+    if (row.pauseOrigin === 'manual') return '如需继续，请点右侧「继续」';
+    return '请点右侧「详情」查看后决定是否放行';
   }
   if (!effectiveOpen && ['due', 'ready', 'sending', 'waiting'].includes(row.phase)) {
     return `${row.nextSendLocalLabel || `预计当地工作日 ${windowText} 发送`} · 无需操作`;
@@ -452,8 +418,6 @@ export function OutreachAutomationPage(): React.JSX.Element {
   const [editDraftCustomer, setEditDraftCustomer] = React.useState<Customer | null>(null);
   const [editDraftLetter, setEditDraftLetter] = React.useState<DevelopmentLetter | null>(null);
   const [editDraftHighlights, setEditDraftHighlights] = React.useState<FlaggedExcerptItem[]>([]);
-  const [lastReverifyResult, setLastReverifyResult] = React.useState<ReverifyBatchResult | null>(null);
-  const [lastAutoFixResult, setLastAutoFixResult] = React.useState<AutoFixSendGatesResult | null>(null);
   const [error, setError] = React.useState('');
   const dirtyRef = React.useRef(false);
   const ownerTouchedRef = React.useRef(false);
@@ -587,8 +551,6 @@ export function OutreachAutomationPage(): React.JSX.Element {
     setDirty(false);
     setForm(null);
     setOverview(null);
-    setLastReverifyResult(null);
-    setLastAutoFixResult(null);
   }, [ownerId]);
 
   React.useEffect(() => {
@@ -738,50 +700,6 @@ export function OutreachAutomationPage(): React.JSX.Element {
     }
   };
 
-  const reverifyAllUnverified = async (): Promise<void> => {
-    setBusy(true);
-    setError('');
-    try {
-      const res = await apiPost<ReverifyBatchResult & { overview: OutreachAutomationOverview }>(
-        scoped('/outreach-automation/reverify-unverified'),
-        {},
-      );
-      setOverview(res.overview);
-      setForm(res.overview.config);
-      setLastReverifyResult({
-        scanned: res.scanned,
-        queued: res.queued,
-        skipped: res.skipped,
-        skippedDetails: res.skippedDetails,
-        skippedReasons: res.skippedReasons,
-        remainingUnverified: res.remainingUnverified,
-        remainingSendGateBlocked: res.remainingSendGateBlocked,
-        pausedReadyCount: res.pausedReadyCount,
-        remainingDetails: res.remainingDetails,
-      });
-      const skipSummary = res.skippedReasons?.length
-        ? `；跳过原因：${res.skippedReasons.map((r) => `${r.reason}（${r.count}）`).join('，')}`
-        : '';
-      if (res.queued > 0) {
-        toast.success(`重建结果：入队 ${res.queued} 封，跳过 ${res.skipped} 封`, {
-          description: `${res.overview.config.enabled
-            ? '新草稿将在后台用当前模型完成逐项核验后按节奏发送'
-            : '正式发送仍保持暂停；等待核验完成后确认无待核验项再恢复发送'}${skipSummary}`,
-        });
-      } else if (res.skipped > 0) {
-        toast.info(`已扫描 ${res.scanned} 封：入队 0 封，跳过 ${res.skipped} 封`, {
-          description: skipSummary.replace(/^；/, '') || '请查看横幅下方跳过明细',
-        });
-      } else {
-        toast.info('当前没有可重建的未核验草稿（其余拦截请按各自入口处理）');
-      }
-    } catch (caught) {
-      setError(toErrorMessage(caught, '批量重建未核验草稿失败'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const fixSendGate = async (enrollmentId: string, action: SendGateFixAction, refreshDiag = false): Promise<void> => {
     setBusy(true);
     setError('');
@@ -807,40 +725,7 @@ export function OutreachAutomationPage(): React.JSX.Element {
         setDiagData(updatedDiag);
       }
     } catch (caught) {
-      toast.error(toErrorMessage(caught, '发送检查处理失败'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const autoFixAllSendGates = async (): Promise<void> => {
-    setBusy(true);
-    setError('');
-    try {
-      const res = await apiPost<AutoFixSendGatesResult & { overview: OutreachAutomationOverview }>(
-        scoped('/outreach-automation/auto-fix-send-gates'),
-        {},
-      );
-      setOverview(res.overview);
-      setForm(res.overview.config);
-      setLastAutoFixResult({
-        scanned: res.scanned,
-        fixed: res.fixed,
-        requeued: res.requeued,
-        skipped: res.skipped,
-        details: res.details,
-      });
-      if (res.fixed > 0 || res.requeued > 0) {
-        toast.success(`已处理 ${res.fixed + res.requeued} 封：直接修复 ${res.fixed} 封，重新生成 ${res.requeued} 封`, {
-          description: res.overview.config.enabled
-            ? '通过检查的草稿将按客户当地时段发送。'
-            : '自动发送仍保持暂停，确认无误后再手动恢复。',
-        });
-      } else {
-        toast.info('当前没有可自动修复的草稿，请查看下方跳过说明');
-      }
-    } catch (caught) {
-      toast.error(toErrorMessage(caught, '批量修复失败'));
+      toast.error(toErrorMessage(caught, '操作失败，请稍后重试'));
     } finally {
       setBusy(false);
     }
@@ -857,64 +742,13 @@ export function OutreachAutomationPage(): React.JSX.Element {
       }>(scoped(`/outreach-automation/enrollments/${row.id}/regenerate`), {});
       setOverview(res.overview);
       setForm(res.overview.config);
-      toast.success(`已为 ${row.customerName} 提交重新生成第 ${row.nextStep} 封草稿`, {
+      toast.success(`已为 ${row.customerName} 重新生成第 ${row.nextStep} 封草稿`, {
         description: res.overview.config.enabled
-          ? '核对通过后将按客户当地工作日时段发送。'
-          : '自动发送仍保持暂停；可点「查看详情」跟踪生成与核对进度。',
+          ? '生成完成后将按买家当地工作日时段自动发送。'
+          : '自动发送当前处于暂停状态，开启后将自动发出。',
       });
     } catch (caught) {
       setError(toErrorMessage(caught, '重新生成草稿失败'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const drainQueuedTasks = async (): Promise<void> => {
-    setBusy(true);
-    setError('');
-    try {
-      const res = await apiPost<{ cancelled: number; overview: OutreachAutomationOverview }>(
-        scoped('/outreach-automation/drain-queued-tasks'),
-        {},
-      );
-      setOverview(res.overview);
-      setForm(res.overview.config);
-      toast.success(`已清理 ${res.cancelled} 条排队中的生成任务`, {
-        description: '正在处理的任务和已保存草稿不受影响；需要时可对单个客户点「重新生成」。',
-      });
-    } catch (caught) {
-      setError(toErrorMessage(caught, '清理排队任务失败'));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const recoverCircuitFailed = async (includeUpstreamAiFailures = false): Promise<void> => {
-    setBusy(true);
-    setError('');
-    try {
-      const res = await apiPost<{ scanned: number; recovered: number; skipped: number; overview: OutreachAutomationOverview }>(
-        scoped('/outreach-automation/recover-circuit-failed'),
-        includeUpstreamAiFailures ? { includeUpstreamAiFailures: true } : {},
-      );
-      setOverview(res.overview);
-      setForm(res.overview.config);
-      if (res.recovered > 0) {
-        toast.success(
-          includeUpstreamAiFailures
-            ? `已重新安排 ${res.recovered} 位之前未生成成功的客户`
-            : `已恢复 ${res.recovered} 位因 AI 服务繁忙暂停的客户`,
-          {
-            description: res.overview.config.enabled
-              ? '系统将分批错峰继续准备草稿；发信失败和按规则停止的客户不受影响。'
-              : '已重置为待确认状态，开启总开关前不会自动发信；发信失败和按规则停止的客户不受影响。',
-          },
-        );
-      } else {
-        toast.info('当前没有需要恢复的客户');
-      }
-    } catch (caught) {
-      setError(toErrorMessage(caught, '恢复失败客户失败'));
     } finally {
       setBusy(false);
     }
@@ -977,34 +811,11 @@ export function OutreachAutomationPage(): React.JSX.Element {
     setCheckSelection({ projectId: activeProjectId, ownerId, enrollmentIds: enrollmentIds.slice(0, 100) });
   };
   const unverifiedCount = overview?.stats.unverifiedDrafts ?? 0;
-  const rebuildableCount = overview?.stats.rebuildableUnverifiedDrafts ?? unverifiedCount;
   const sendGateBlockedCount = overview?.stats.sendGateBlockedDrafts ?? 0;
   const deliveryUncertainCount = overview?.stats.deliveryUncertainCount ?? 0;
   const uncertainLetterId = deliveryUncertainCount === 1
     ? overview?.queue.find((row) => row.draftStage === 'delivery_uncertain')?.failedLetterId
     : undefined;
-  const deliveryFailedCount = overview?.stats.deliveryFailedCount ?? 0;
-  const deliveryCancelledCount = overview?.stats.deliveryCancelledCount ?? 0;
-  const circuitFailedCount = overview?.stats.circuitFailed ?? 0;
-  const aiFailedCount = overview?.stats.aiFailed ?? 0;
-  const circuitOpen = Boolean(overview?.circuit?.open);
-  const circuitCooldownSec = Math.ceil((overview?.circuit?.cooldownRemainingMs ?? 0) / 1000);
-  const queuedTasksCount = overview?.stats.queuedTasks ?? 0;
-  const runningTasksCount = overview?.stats.runningTasks ?? 0;
-  const retryingTasksCount = overview?.stats.retryingTasks
-    ?? (overview?.queue.filter((r) => r.draftStage === 'task_failed' && Boolean(r.taskRetryAt)).length ?? 0);
-  const failedTasksCount = overview?.stats.failedTasks ?? 0;
-  const historicalFailedTasksCount = overview?.stats.historicalFailedTasks ?? 0;
-  const sendGateCounts = React.useMemo(() => {
-    const rows = (overview?.queue ?? []).filter(
-      (r) => (r.draftStage === 'send_gate_blocked' || r.draftStage === 'draft_audit_failed') && r.sendGateDetail,
-    );
-    return {
-      missingEvidence: rows.filter((r) => r.sendGateDetail?.code === 'missing_supplier_evidence').length,
-      offerMismatch: rows.filter((r) => r.sendGateDetail?.code === 'offer_unauthorized' || r.sendGateDetail?.code === 'offer_condition_unmet').length,
-      layoutOrLength: rows.filter((r) => ['paragraph_too_long', 'word_count', 'cta_count'].includes(r.sendGateDetail?.code ?? '')).length,
-    };
-  }, [overview?.queue]);
 
   return (
     <div className="workspace-page !space-y-0">
@@ -1077,85 +888,23 @@ export function OutreachAutomationPage(): React.JSX.Element {
           />
 
           <div className="mx-auto w-full max-w-[var(--workspace-content-width)] space-y-4 px-4 py-4 sm:px-6 lg:px-7 xl:px-8">
-          {/* Compact Actionable Alert Strip — Only Renders When Action Is Truly Needed */}
+          {/* Compact Actionable Alert Strip — Max 1 Concise Bar When Human Action Is Truly Needed */}
           {(!mailbox?.canSend
-            || circuitOpen
-            || circuitFailedCount > 0
-            || aiFailedCount > 0
             || deliveryUncertainCount > 0
-            || unverifiedCount > 0
-            || sendGateBlockedCount > 0
-            || Boolean(lastReverifyResult)
-            || Boolean(lastAutoFixResult)
-            || (overview.config.enabled && overview.stats.remainingToday === 0)
-            || (queuedTasksCount > 0 || runningTasksCount > 0 || retryingTasksCount > 0 || failedTasksCount > 0)) ? (
+            || (unverifiedCount + sendGateBlockedCount) > 0
+            || (overview.config.enabled && overview.stats.remainingToday === 0)) ? (
             <div className="space-y-2">
               {!mailbox?.canSend ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200/80 bg-amber-50/75 px-3.5 py-2 text-xs text-amber-900 dark:border-amber-400/25 dark:bg-amber-500/10 dark:text-amber-200">
                   <span className="flex items-center gap-2">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                    {mailbox?.reason || '还没有可用的个人发件邮箱，自动开发不会发送任何邮件。'}
+                    {mailbox?.reason || '还没有可用的个人发件邮箱，自动开发暂不会对外发信。'}
                   </span>
-                  {isAdmin ? (
-                    <Link to="/users" className="font-semibold underline underline-offset-2">
-                      去用户管理配置 →
-                    </Link>
-                  ) : (
-                    <span className="font-medium">请联系管理员配置发件邮箱</span>
-                  )}
+                  <Link to={isAdmin ? '/users' : '/mail'} className="font-semibold underline underline-offset-2">
+                    {isAdmin ? '去用户管理配置 →' : '去邮件中心配置我的邮箱 →'}
+                  </Link>
                 </div>
-              ) : null}
-
-              {overview.config.enabled && overview.stats.remainingToday === 0 ? (
-                <p className="rounded-xl border border-border/80 bg-card px-3.5 py-2 text-xs text-muted-foreground">
-                  今天该邮箱的 {overview.config.dailyLimit} 封额度已用完，明天买方工作日发送时段将自动续跑。
-                </p>
-              ) : null}
-
-              {(queuedTasksCount > 0 || runningTasksCount > 0 || retryingTasksCount > 0 || failedTasksCount > 0) ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-card px-3.5 py-2 text-xs">
-                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-muted-foreground">
-                    <span className="font-medium text-foreground">AI 备稿进度：</span>
-                    <span>排队中 <strong className="tabular-nums text-foreground">{queuedTasksCount}</strong></span>
-                    <span>· 生成中 <strong className="tabular-nums text-foreground">{runningTasksCount}</strong></span>
-                    {retryingTasksCount > 0 ? <span>· 重试中 <strong className="tabular-nums text-foreground">{retryingTasksCount}</strong></span> : null}
-                    {failedTasksCount > 0 ? <span>· 未完成 <strong className="tabular-nums text-destructive">{failedTasksCount}</strong></span> : null}
-                    {isAdmin && historicalFailedTasksCount > 0 ? <span className="text-[11px]">（历史 {historicalFailedTasksCount}）</span> : null}
-                  </div>
-                  {queuedTasksCount > 0 ? (
-                    <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" disabled={busy} onClick={() => void drainQueuedTasks()}>
-                      清空排队（{queuedTasksCount}）
-                    </Button>
-                  ) : null}
-                </div>
-              ) : null}
-
-              {circuitOpen || circuitFailedCount > 0 || aiFailedCount > 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/5 px-3.5 py-2 text-xs text-destructive">
-                  <span className="flex items-center gap-2 font-medium">
-                    <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                    {circuitOpen
-                      ? `AI 服务暂时繁忙，约 ${circuitCooldownSec} 秒后自动恢复`
-                      : circuitFailedCount > 0
-                        ? `有 ${circuitFailedCount} 位客户因 AI 服务繁忙暂停生成`
-                        : `有 ${aiFailedCount} 位客户草稿暂未生成成功，可一键分批重试`}
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {circuitFailedCount > 0 ? (
-                      <Button type="button" size="sm" variant="outline" className="h-7 border-destructive/40 bg-background text-xs text-destructive" disabled={busy} onClick={() => void recoverCircuitFailed(false)}>
-                        恢复繁忙暂停（{circuitFailedCount}）
-                      </Button>
-                    ) : null}
-                    {aiFailedCount > 0 ? (
-                      <Button type="button" size="sm" variant="outline" className="h-7 border-destructive/40 bg-background text-xs text-destructive" disabled={busy} onClick={() => void recoverCircuitFailed(true)}>
-                        重试未生成客户（{aiFailedCount}）
-                      </Button>
-                    ) : null}
-                  </div>
-                </div>
-              ) : null}
-
-              {deliveryUncertainCount > 0 ? (
+              ) : deliveryUncertainCount > 0 ? (
                 <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-destructive/40 bg-destructive/5 px-3.5 py-2 text-xs text-destructive">
                   <span className="flex items-center gap-2 font-medium">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
@@ -1167,61 +916,26 @@ export function OutreachAutomationPage(): React.JSX.Element {
                     </Link>
                   </Button>
                 </div>
-              ) : null}
-
-              {unverifiedCount > 0 ? (
+              ) : (unverifiedCount + sendGateBlockedCount) > 0 ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/75 px-3.5 py-2 text-xs text-amber-900 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-200">
                   <span className="flex items-center gap-2">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                    <strong>{unverifiedCount} 封草稿待确认</strong>（可直接点下方「查看并修改 / 查看详情 → 直接放行」或一键重新生成 {rebuildableCount} 封）
+                    <strong>{unverifiedCount + sendGateBlockedCount} 封草稿含价格/寄样等需确认内容</strong>，可直接点下方「查看修改」或「直接放行」
                   </span>
-                  <Button type="button" size="sm" variant="outline" className="h-7 shrink-0 border-amber-400/70 bg-background text-xs text-amber-900 hover:bg-amber-100" disabled={busy || rebuildableCount === 0} onClick={() => void reverifyAllUnverified()}>
-                    {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RefreshCw className="h-3.5 w-3.5" aria-hidden />}
-                    一键重新生成（{rebuildableCount}）
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7 shrink-0 border-amber-400/70 bg-background text-xs text-amber-900 hover:bg-amber-100"
+                    onClick={() => { setQueueFilter('action_needed'); setQueuePage(1); }}
+                  >
+                    只看待确认（{unverifiedCount + sendGateBlockedCount}）
                   </Button>
                 </div>
-              ) : null}
-
-              {sendGateBlockedCount > 0 ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-300/70 bg-sky-50/75 px-3.5 py-2 text-xs text-sky-900 dark:border-sky-400/30 dark:bg-sky-400/10 dark:text-sky-200">
-                  <span>
-                    <strong>{sendGateBlockedCount} 封草稿需微调</strong>：
-                    {[
-                      sendGateCounts.missingEvidence > 0 ? `缺能力介绍 ${sendGateCounts.missingEvidence} 封` : '',
-                      sendGateCounts.offerMismatch > 0 ? `含寄样/运费提议 ${sendGateCounts.offerMismatch} 封` : '',
-                      sendGateCounts.layoutOrLength > 0 ? `段落/字数待调 ${sendGateCounts.layoutOrLength} 封` : '',
-                    ].filter(Boolean).join(' · ') || '可一键自动修复或在下方直接放行'}
-                  </span>
-                  <Button type="button" size="sm" variant="outline" className="h-7 shrink-0 border-sky-400/70 bg-background text-xs text-sky-900 hover:bg-sky-100" disabled={busy} onClick={() => void autoFixAllSendGates()}>
-                    {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden /> : <RefreshCw className="h-3.5 w-3.5" aria-hidden />}
-                    一键自动修复（{sendGateBlockedCount}）
-                  </Button>
-                </div>
-              ) : null}
-
-              {lastReverifyResult ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-2 text-xs">
-                  <span>
-                    批量重新生成：扫描 {lastReverifyResult.scanned} 封 · 已加入生成 <strong className="text-emerald-600">{lastReverifyResult.queued}</strong> 封 · 跳过 <strong>{lastReverifyResult.skipped}</strong> 封
-                  </span>
-                  <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setLastReverifyResult(null)}>收起</Button>
-                </div>
-              ) : null}
-
-              {lastAutoFixResult ? (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-card px-3.5 py-2 text-xs">
-                  <span>
-                    自动修复完成：扫描 {lastAutoFixResult.scanned} 封 · 直接通过 <strong className="text-emerald-600">{lastAutoFixResult.fixed}</strong> 封 · 重新生成 <strong>{lastAutoFixResult.requeued}</strong> 封
-                  </span>
-                  <Button type="button" size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => setLastAutoFixResult(null)}>收起</Button>
-                </div>
-              ) : null}
-
-              {deliveryCancelledCount > 0 || deliveryFailedCount > 0 ? (
-                <div className="flex flex-wrap items-center gap-4 rounded-xl border border-border/70 bg-card px-3.5 py-1.5 text-xs text-muted-foreground">
-                  {deliveryCancelledCount > 0 ? <span>已取消未发送 <strong className="text-foreground">{deliveryCancelledCount}</strong> 位</span> : null}
-                  {deliveryFailedCount > 0 ? <span>邮件未发出 <strong className="text-destructive">{deliveryFailedCount}</strong> 位</span> : null}
-                </div>
+              ) : overview.config.enabled && overview.stats.remainingToday === 0 ? (
+                <p className="rounded-xl border border-border/80 bg-card px-3.5 py-2 text-xs text-muted-foreground">
+                  今天该邮箱的 {overview.config.dailyLimit} 封额度已用完，明天买方工作日发送时段将自动续跑。
+                </p>
               ) : null}
             </div>
           ) : null}
@@ -1838,7 +1552,7 @@ export function OutreachAutomationPage(): React.JSX.Element {
             ) : diagData ? (
               <>
                 {diagData.sendReadiness ? (
-                  <div className={`rounded-md border p-3 space-y-1.5 ${
+                  <div className={`rounded-md border p-3.5 space-y-2 ${
                     diagData.sendReadiness.status === 'ready_to_send' || diagData.sendReadiness.status === 'waiting_buyer_window' || diagData.sendReadiness.status === 'waiting_delivery' || diagData.sendReadiness.status === 'completed'
                       ? 'border-emerald-300/70 bg-emerald-50/60 dark:border-emerald-500/30 dark:bg-emerald-500/10'
                       : diagData.sendReadiness.status === 'delivery_cancelled'
@@ -1847,7 +1561,7 @@ export function OutreachAutomationPage(): React.JSX.Element {
                           ? 'border-destructive/40 bg-destructive/5'
                           : 'bg-muted/20'
                   }`}>
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
                       <Badge variant={
                         diagData.sendReadiness.status === 'ready_to_send' || diagData.sendReadiness.status === 'waiting_buyer_window' || diagData.sendReadiness.status === 'waiting_delivery' || diagData.sendReadiness.status === 'completed'
                           ? 'developed'
@@ -1859,80 +1573,74 @@ export function OutreachAutomationPage(): React.JSX.Element {
                       }>
                         {diagData.sendReadiness.label}
                       </Badge>
-                      <span className="text-[11px] text-muted-foreground">
-                        内容核对：{diagData.sendReadiness.auditPassed ? '已通过' : '待核对'}
-                        {' · '}发前检查：{diagData.sendReadiness.sendGatePassed ? '已通过' : '待调整'}
-                        {diagData.sendReadiness.knowledgeFresh === false ? ' · 引用资料已更新' : ''}
-                      </span>
                     </div>
                     <p className="leading-5 text-foreground">{diagData.sendReadiness.detail}</p>
-                    {diagData.sendReadiness.sendGateDetail ? (
-                      <div className="space-y-1.5 rounded border border-border/70 bg-background/80 p-2">
-                        <p className="font-medium text-foreground">处理建议：{diagData.sendReadiness.sendGateDetail.guidance}</p>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {diagData.sendReadiness.sendGateDetail.canStripOffer ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              className="h-7 px-2 text-xs"
-                              disabled={busy}
-                              onClick={() => void fixSendGate(diagData.enrollmentId, 'strip_offer', true)}
-                            >
-                              删除提议后重检
-                            </Button>
-                          ) : null}
-                          {diagData.sendReadiness.sendGateDetail.canSplitParagraphs ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              className="h-7 px-2 text-xs"
-                              disabled={busy}
-                              onClick={() => void fixSendGate(diagData.enrollmentId, 'split_paragraphs', true)}
-                            >
-                              拆段并重检
-                            </Button>
-                          ) : null}
+                    {(diagData.sendReadiness.status === 'blocked_by_send_gate' || diagData.sendReadiness.status === 'blocked_by_audit' || diagData.sendReadiness.status === 'paused_ready_to_resume') ? (
+                      <div className="flex flex-wrap items-center gap-2 pt-1">
+                        <Button
+                          type="button"
+                          size="sm"
+                          className="h-7 px-3 text-xs"
+                          disabled={busy}
+                          onClick={() => void fixSendGate(diagData.enrollmentId, 'approve_resume', true)}
+                        >
+                          <ShieldCheck className="mr-1 h-3.5 w-3.5" aria-hidden />
+                          直接放行并恢复发送
+                        </Button>
+                        {diagData.sendReadiness.sendGateDetail?.canStripOffer ? (
                           <Button
                             type="button"
                             size="sm"
+                            variant="outline"
                             className="h-7 px-2.5 text-xs"
                             disabled={busy}
-                            onClick={() => void fixSendGate(diagData.enrollmentId, 'approve_resume', true)}
+                            onClick={() => void fixSendGate(diagData.enrollmentId, 'strip_offer', true)}
                           >
-                            <ShieldCheck className="mr-1 h-3.5 w-3.5" aria-hidden />
-                            直接放行并恢复发送
+                            去掉寄样/优惠句并继续
                           </Button>
-                          {diagData.sendReadiness.sendGateDetail.canRecheck ? (
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              className="h-7 px-2 text-xs"
-                              disabled={busy}
-                              onClick={() => void fixSendGate(diagData.enrollmentId, 'recheck', true)}
-                            >
-                              重新检查
-                            </Button>
-                          ) : null}
-                        </div>
+                        ) : null}
                       </div>
-                    ) : null}
-                    {diagData.sendReadiness.sendGateIssues.length > 0 ? (
-                      <ul className="list-disc pl-4 text-destructive">
-                        {diagData.sendReadiness.sendGateIssues.map((msg, idx) => (
-                          <li key={idx}>{msg}</li>
-                        ))}
-                      </ul>
                     ) : null}
                   </div>
                 ) : null}
 
-                {diagData.errorHistory && diagData.errorHistory.length > 0 ? (
-                  <div className="rounded-md border bg-muted/20 p-3 space-y-1.5">
-                    <p className="font-semibold text-foreground">历史处理记录（{diagData.errorHistory.length}）</p>
-                    <ul className="space-y-1 text-[11px] text-muted-foreground">
+                <div className="rounded-md border bg-muted/20 p-3 space-y-1">
+                  <p className="font-semibold text-foreground">预计发送时段（第 {diagData.nextStep} 封）</p>
+                  <p className="text-muted-foreground">
+                    买家时区：<strong className="text-foreground">{diagData.timezone.effectiveTimezone}</strong>（{TZ_SOURCE_LABELS[diagData.timezone.source]}）
+                    · 工作日 {diagData.timezone.windowStart}–{diagData.timezone.windowEnd}
+                    · {diagData.timezone.windowOpen ? '当前处于可发送时段' : `预计发送时间：${formatDateTime(diagData.timezone.nextSendAt)}`}
+                  </p>
+                </div>
+
+                <div className="rounded-md border p-3 space-y-1.5">
+                  <p className="font-semibold text-foreground">当前草稿信息</p>
+                  {diagData.latestDraft ? (
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge variant={diagData.latestDraft.needsReverify || diagData.latestDraft.sendGateIssue ? 'warning' : 'developed'}>
+                          {diagData.latestDraft.needsReverify || diagData.latestDraft.sendGateIssue ? '需确认后放行' : '草稿已就绪'}
+                        </Badge>
+                        <span className="text-muted-foreground">
+                          第 {diagData.latestDraft.outreachStep ?? '—'} 封 · 更新于 {formatDateTime(diagData.latestDraft.updatedAt)}
+                        </span>
+                      </div>
+                      <p className="text-foreground">主题：{diagData.latestDraft.subject}</p>
+                      {diagData.latestDraft.sendGateIssue ? (
+                        <p className="text-amber-800 dark:text-amber-300">待确认事项：{diagData.latestDraft.sendGateIssue}</p>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <p className="text-muted-foreground">当前第 {diagData.nextStep} 封尚未生成新草稿，系统将自动起草。</p>
+                  )}
+                </div>
+
+                {isAdmin && diagData.errorHistory && diagData.errorHistory.length > 0 ? (
+                  <details className="rounded-md border bg-muted/10 p-3">
+                    <summary className="cursor-pointer font-medium text-muted-foreground hover:text-foreground">
+                      展开历史处理记录（仅管理员 · {diagData.errorHistory.length}）
+                    </summary>
+                    <ul className="mt-2 space-y-1 text-[11px] text-muted-foreground">
                       {diagData.errorHistory.slice().reverse().map((item, idx) => (
                         <li key={`${item.at}-${idx}`} className="rounded bg-background px-2 py-1">
                           <span className="font-medium text-foreground">
@@ -1943,78 +1651,8 @@ export function OutreachAutomationPage(): React.JSX.Element {
                         </li>
                       ))}
                     </ul>
-                  </div>
+                  </details>
                 ) : null}
-
-                <div className="rounded-md border bg-muted/20 p-3 space-y-1">
-                  <p className="font-semibold text-foreground">客户发送时段（第 {diagData.nextStep} 封）</p>
-                  <p className="text-muted-foreground">
-                    发送时区：<strong className="text-foreground">{diagData.timezone.effectiveTimezone}</strong>（{TZ_SOURCE_LABELS[diagData.timezone.source]}）
-                    · 工作日 {diagData.timezone.windowStart}–{diagData.timezone.windowEnd}
-                    · {diagData.timezone.windowOpen ? '当前处于可发送时段' : `预计发送时间：${formatDateTime(diagData.timezone.nextSendAt)}`}
-                  </p>
-                </div>
-
-                <div className="rounded-md border p-3 space-y-2">
-                  <p className="font-semibold text-foreground">当前草稿核对情况</p>
-                  {diagData.latestDraft ? (
-                    <div className="space-y-1.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <Badge variant={diagData.latestDraft.needsReverify || diagData.latestDraft.sendGateIssue ? 'failed' : 'developed'}>
-                          {diagData.latestDraft.needsReverify
-                            ? (diagData.latestDraft.failureCategoryLabel ? `待核对 · ${diagData.latestDraft.failureCategoryLabel}` : '正文内容待核对')
-                            : diagData.latestDraft.sendGateIssue
-                              ? '正文已通过 · 待按提示微调'
-                              : '草稿已通过核对'}
-                        </Badge>
-                        <span className="text-muted-foreground">
-                          第 {diagData.latestDraft.outreachStep ?? '—'} 封 · 更新于 {formatDateTime(diagData.latestDraft.updatedAt)}
-                        </span>
-                      </div>
-                      <p className="text-foreground">主题：{diagData.latestDraft.subject}</p>
-                      <p className="text-muted-foreground">
-                        已逐句核对 {diagData.latestDraft.checksTotal} 处：通过 {diagData.latestDraft.checksSupported + diagData.latestDraft.checksNonClaim} 处
-                        {diagData.latestDraft.checksFailed > 0 ? ` · 待确认 ${diagData.latestDraft.checksFailed} 处` : ''}
-                      </p>
-                      {diagData.latestDraft.failureDetail ? (
-                        <p className="rounded bg-amber-50/70 px-2 py-1 text-amber-900 dark:bg-amber-400/10 dark:text-amber-200">
-                          原因说明：{diagData.latestDraft.failureDetail}
-                        </p>
-                      ) : null}
-                      {diagData.latestDraft.failedChecks && diagData.latestDraft.failedChecks.length > 0 ? (
-                        <div className="space-y-1 rounded border bg-muted/20 p-2">
-                          <p className="font-medium text-foreground">需要修改或核对的句子（{diagData.latestDraft.failedChecks.length} 处）：</p>
-                          <ul className="space-y-1.5">
-                            {diagData.latestDraft.failedChecks.map((chk, idx) => (
-                              <li key={`${chk.id}-${idx}`} className="rounded bg-background p-1.5 text-[11px]">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <Badge variant="failed" className="px-1.5 py-0 text-[10px]">{CHECK_STATUS_LABELS[chk.status] ?? '待核对'}</Badge>
-                                  <span className="font-medium text-destructive">{chk.reason}</span>
-                                </div>
-                                {chk.excerpt ? <p className="mt-1 text-muted-foreground">原文：{chk.excerpt}</p> : null}
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ) : null}
-                      {diagData.latestDraft.sendGateIssue ? (
-                        <p className="text-destructive">发送前检查提示：{diagData.latestDraft.sendGateIssue}</p>
-                      ) : null}
-                      {diagData.latestDraft.contextWarnings && diagData.latestDraft.contextWarnings.length > 0 ? (
-                        <div className="rounded bg-muted/40 p-2 text-[11px] text-muted-foreground">
-                          <p className="font-medium text-foreground">部分官网资料未读取，不影响这封邮件发送</p>
-                          <ul className="mt-0.5 list-disc pl-4">
-                            {diagData.latestDraft.contextWarnings.map((w, idx) => (
-                              <li key={idx}>{w.message}</li>
-                            ))}
-                          </ul>
-                        </div>
-                      ) : null}
-                    </div>
-                  ) : (
-                    <p className="text-muted-foreground">当前第 {diagData.nextStep} 封尚未生成新草稿。</p>
-                  )}
-                </div>
 
                 {isAdmin && diagData.latestTask ? (
                   <details className="rounded-md border bg-muted/10 p-3">

@@ -40,6 +40,19 @@ const SOCIAL_CONFIG = {
   },
 };
 
+const APP_ICON_PATH = path.join(__dirname, '..', 'assets', 'icon.png');
+const BRAND_LOGO_SVG = `<svg viewBox="0 0 112 104" width="24" height="24" fill="none"><line x1="18" y1="30" x2="10" y2="24" stroke="#6B5BFF" stroke-width="5.8" stroke-linecap="round"/><line x1="28" y1="21" x2="22" y2="12" stroke="#6B5BFF" stroke-width="5.8" stroke-linecap="round"/><line x1="40" y1="18" x2="39" y2="8" stroke="#6B5BFF" stroke-width="5.8" stroke-linecap="round"/><circle cx="80" cy="43" r="23" fill="#FF8A6B"/><rect x="76.5" y="35" width="4.8" height="11" rx="2.4" fill="#FFFFFF"/><rect x="86.5" y="35" width="4.8" height="11" rx="2.4" fill="#FFFFFF"/><path d="M49 28C68 28 81 42 83 62C85 82 70 97 47 97H27C14 97 8.5 89 11 76L15 53C19 37 32 28 49 28Z" fill="#6B5BFF"/><ellipse cx="45" cy="61" rx="7.5" ry="11.2" fill="#FFFFFF"/><ellipse cx="64.5" cy="61" rx="7.5" ry="11.2" fill="#FFFFFF"/><ellipse cx="48.5" cy="62.5" rx="3.4" ry="5" fill="#1F1738"/><ellipse cx="68" cy="62.5" rx="3.4" ry="5" fill="#1F1738"/></svg>`;
+
+function humanizeLoadError(errorDescription) {
+  const code = String(errorDescription || '').toUpperCase();
+  if (code.includes('TIMED_OUT')) return '网络连接超时，请检查当前网络或代理设置后重试';
+  if (code.includes('NAME_NOT_RESOLVED') || code.includes('INTERNET_DISCONNECTED')) return '当前无法访问网络，请检查网络连接后重试';
+  if (code.includes('CONNECTION_REFUSED')) return '服务正在启动或暂未连接，请稍候点击刷新';
+  if (code.includes('PROXY')) return '网络代理异常，请检查本机代理设置后重试';
+  if (code.includes('SSL') || code.includes('CERT')) return '安全连接校验失败，请检查系统时间或网络环境';
+  return '当前网络暂无法打开该页面，请检查网络后重试';
+}
+
 function configPath() {
   return path.join(app.getPath('userData'), 'globalcrm-desktop.json');
 }
@@ -190,12 +203,12 @@ function ensureSocialView(platform) {
     mainWindow?.webContents.send('social:view-status', { platform, state: 'ready' });
   });
 
-  wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
+  wc.on('did-fail-load', (_event, errorCode, errorDescription, _validatedURL, isMainFrame) => {
     if (!isMainFrame || errorCode === -3) return;
     mainWindow?.webContents.send('social:view-status', {
       platform,
       state: 'error',
-      detail: `${errorDescription} (${validatedURL})`,
+      detail: humanizeLoadError(errorDescription),
     });
   });
 
@@ -311,20 +324,20 @@ function openProgressWindow({ title, subtitle, initialMessage, cancellable = fal
 
   const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title><style>
     *{box-sizing:border-box}
-    body{margin:0;height:100vh;background:#faf8f5;color:#1c1917;font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;border:${cancellable ? '0' : '1px solid #e7e1d7'}}
+    body{margin:0;height:100vh;background:linear-gradient(180deg,#F8F6FF 0%,#FFFFFF 45%);color:#1F1738;font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;border:${cancellable ? '0' : '1px solid #E8E4F8'}}
     .box{width:100%;padding:26px 32px;text-align:left}
-    .brand{display:flex;align-items:center;gap:10px;margin-bottom:14px}
-    .badge{width:32px;height:32px;border-radius:9px;background:linear-gradient(135deg,#292524,#1c1917);color:#fff;font-weight:800;font-size:15px;display:flex;align-items:center;justify-content:center}
-    h1{margin:0;font-size:16px;font-weight:700}
-    .sub{font-size:12px;color:#78716c;margin-top:2px}
-    #msg{font-size:13px;color:#44403c;margin:14px 0 8px;min-height:20px}
-    .bar-bg{height:7px;width:100%;border-radius:999px;background:#ebe5dc;overflow:hidden}
-    #bar{height:100%;width:10%;border-radius:999px;background:linear-gradient(90deg,#d97706,#92400e);transition:width .2s ease}
-    #meta{margin-top:10px;font-size:12px;color:#78716c;min-height:18px}
-    .tip{margin-top:10px;font-size:11.5px;color:#a8a29e}
+    .brand{display:flex;align-items:center;gap:12px;margin-bottom:14px}
+    .badge{width:38px;height:38px;border-radius:12px;background:#FFFFFF;border:1px solid #ECE9FF;box-shadow:0 4px 12px rgba(107,91,255,.14);display:flex;align-items:center;justify-content:center}
+    h1{margin:0;font-size:16px;font-weight:800;color:#1F1738}
+    .sub{font-size:12px;color:#6E678A;margin-top:2px}
+    #msg{font-size:13px;color:#362E54;margin:14px 0 8px;min-height:20px}
+    .bar-bg{height:8px;width:100%;border-radius:999px;background:#EAE6FF;overflow:hidden}
+    #bar{height:100%;width:10%;border-radius:999px;background:linear-gradient(90deg,#6B5BFF,#FF8A6B);transition:width .2s ease}
+    #meta{margin-top:10px;font-size:12px;color:#6E678A;min-height:18px}
+    .tip{margin-top:10px;font-size:11.5px;color:#8D86A8}
   </style></head><body><div class="box">
     <div class="brand">
-      <div class="badge">G</div>
+      <div class="badge">${BRAND_LOGO_SVG}</div>
       <div><h1>${escapeHtml(title)}</h1><div class="sub">${escapeHtml(subtitle || '请稍候，完成后将自动继续')}</div></div>
     </div>
     <div id="msg">${escapeHtml(initialMessage || '正在处理…')}</div>
@@ -533,15 +546,98 @@ async function handleImportBusinessBundle() {
   }
 }
 
+let updaterWindow = null;
+
+function closeUpdaterWindow() {
+  if (updaterWindow && !updaterWindow.isDestroyed()) {
+    const win = updaterWindow;
+    updaterWindow = null;
+    win.destroy();
+  }
+}
+
+function openUpdaterWindow(initialState) {
+  if (updaterWindow && !updaterWindow.isDestroyed()) {
+    updaterWindow.focus();
+    updaterWindow.webContents.send('updater:state', initialState);
+    return updaterWindow;
+  }
+  updaterWindow = new BrowserWindow({
+    width: 500,
+    height: 430,
+    resizable: false,
+    minimizable: false,
+    maximizable: false,
+    frame: false,
+    backgroundColor: '#FFFFFF',
+    icon: fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined,
+    show: false,
+    center: true,
+    parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+    modal: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible()),
+    webPreferences: {
+      preload: path.join(__dirname, 'updater-preload.cjs'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+    },
+  });
+  updaterWindow.setMenuBarVisibility(false);
+  updaterWindow.once('ready-to-show', () => {
+    if (updaterWindow && !updaterWindow.isDestroyed()) {
+      updaterWindow.show();
+      updaterWindow.webContents.send('updater:state', initialState);
+    }
+  });
+  updaterWindow.on('closed', () => {
+    updaterWindow = null;
+    if (activeDownloadAbort) {
+      try { activeDownloadAbort.abort(); } catch { /* ignore */ }
+    }
+  });
+  void updaterWindow.loadFile(path.join(__dirname, 'updater-window.html'));
+  return updaterWindow;
+}
+
+function sendUpdaterState(state) {
+  if (updaterWindow && !updaterWindow.isDestroyed()) {
+    updaterWindow.webContents.send('updater:state', state);
+  }
+}
+
+function waitForUpdaterAction(validActions) {
+  return new Promise((resolve) => {
+    const onAction = (_event, payload) => {
+      const action = payload && payload.action;
+      if (validActions.includes(action)) {
+        cleanup();
+        resolve(action);
+      }
+    };
+    const onClosed = () => {
+      cleanup();
+      resolve('close');
+    };
+    const cleanup = () => {
+      ipcMain.removeListener('updater:action', onAction);
+      if (updaterWindow && !updaterWindow.isDestroyed()) {
+        updaterWindow.removeListener('closed', onClosed);
+      }
+    };
+    ipcMain.on('updater:action', onAction);
+    if (updaterWindow && !updaterWindow.isDestroyed()) {
+      updaterWindow.once('closed', onClosed);
+    } else {
+      cleanup();
+      resolve('close');
+    }
+  });
+}
+
 async function handleCheckForUpdates({ silent = false } = {}) {
   if (isImportingBundle || isCheckingOrUpdating) {
-    if (!silent) {
-      dialog.showMessageBoxSync(mainWindow || undefined, {
-        type: 'info',
-        title: '检查更新',
-        message: '当前正在检查更新或执行数据导入，请稍候。',
-        buttons: ['知道了'],
-      });
+    if (!silent && updaterWindow && !updaterWindow.isDestroyed()) {
+      updaterWindow.focus();
     }
     return;
   }
@@ -554,6 +650,10 @@ async function handleCheckForUpdates({ silent = false } = {}) {
   const allowLoopback = apiBaseUrl.startsWith('http://127.0.0.1') || apiBaseUrl.startsWith('http://localhost');
   const fetchFn = (...args) => net.fetch(...args);
 
+  if (!silent) {
+    openUpdaterWindow({ phase: 'checking', currentVersion });
+  }
+
   try {
     const result = await checkForUpdates({
       currentVersion,
@@ -564,31 +664,25 @@ async function handleCheckForUpdates({ silent = false } = {}) {
 
     if (result.status === 'up-to-date') {
       if (!silent) {
-        await dialog.showMessageBox(mainWindow || undefined, {
-          type: 'info',
-          title: '检查更新',
-          message: `当前已是最新版本（v${currentVersion}）`,
-          detail: `更新源：GitHub Releases（${updateRepo}）`,
-          buttons: ['知道了'],
-        });
+        openUpdaterWindow({ phase: 'up-to-date', currentVersion });
+        await waitForUpdaterAction(['close']);
+        closeUpdaterWindow();
       }
       return;
     }
 
     if (result.status === 'no-installer-asset') {
       if (!silent) {
-        const res = await dialog.showMessageBox(mainWindow || undefined, {
-          type: 'info',
-          title: '发现新版本标签',
-          message: `GitHub 上已有新版本 v${result.latestVersion}（当前 v${currentVersion}）`,
-          detail: '该版本尚未上传 Windows 安装包（.exe），您可以稍后再试或前往发布页查看。',
-          buttons: ['前往 GitHub 发布页', '关闭'],
-          defaultId: 0,
-          cancelId: 1,
+        openUpdaterWindow({
+          phase: 'no-asset',
+          currentVersion,
+          latestVersion: result.latestVersion,
         });
-        if (res.response === 0 && isSafeHttpUrl(result.releaseUrl)) {
+        const act = await waitForUpdaterAction(['open-release', 'close']);
+        if (act === 'open-release' && isSafeHttpUrl(result.releaseUrl)) {
           void shell.openExternal(result.releaseUrl);
         }
+        closeUpdaterWindow();
       }
       return;
     }
@@ -597,101 +691,104 @@ async function handleCheckForUpdates({ silent = false } = {}) {
       return;
     }
 
-    const notesClean = result.releaseNotes
-      ? `\n更新说明：\n${result.releaseNotes.slice(0, 420)}${result.releaseNotes.length > 420 ? '…' : ''}\n`
-      : '\n';
-    const sizeText = result.asset.size > 0 ? formatBytes(result.asset.size) : '未知大小';
-    const shaNote = result.asset.expectedSha256 ? '（支持 SHA-256 完整性校验）' : '';
-
-    const choice = await dialog.showMessageBox(mainWindow || undefined, {
-      type: 'info',
-      title: '发现 GlobalCRM 新版本',
-      message: `发现新版本 v${result.latestVersion}（当前 v${currentVersion}）`,
-      detail:
-        `安装包：${result.asset.name}（${sizeText}）${shaNote}` +
-        `${notesClean}\n` +
-        '升级仅更新程序本身，本机客户数据、知识库与 WhatsApp 等社媒登录状态全部完整保留。',
-      buttons: ['立即下载并安装', '稍后提醒', '跳过此版本'],
-      defaultId: 0,
-      cancelId: 1,
+    const sizeText = result.asset.size > 0 ? formatBytes(result.asset.size) : '';
+    openUpdaterWindow({
+      phase: 'available',
+      currentVersion,
+      latestVersion: result.latestVersion,
+      releaseNotes: result.releaseNotes,
+      sizeText,
     });
 
-    if (choice.response === 2) {
+    const choice = await waitForUpdaterAction(['download', 'skip', 'close']);
+    if (choice === 'skip') {
       saveConfig({ skippedUpdateVersion: result.latestVersion });
+      closeUpdaterWindow();
       return;
     }
-    if (choice.response !== 0) return;
+    if (choice !== 'download') {
+      closeUpdaterWindow();
+      return;
+    }
 
     const downloadDir = path.join(os.tmpdir(), 'GlobalCRM-Updates');
     const abortController = new AbortController();
     activeDownloadAbort = abortController;
 
-    openProgressWindow({
-      title: `正在下载 GlobalCRM v${result.latestVersion}`,
-      subtitle: '正在从 GitHub Releases 下载安装包并进行完整性校验',
-      initialMessage: `正在连接并下载 ${result.asset.name}…`,
-      cancellable: true,
-      onCancel: () => {
-        try {
-          abortController.abort();
-        } catch {
-          // Ignore
-        }
-      },
+    const cancelHandler = (_event, payload) => {
+      if (payload && payload.action === 'cancel-download') {
+        try { abortController.abort(); } catch { /* ignore */ }
+      }
+    };
+    ipcMain.on('updater:action', cancelHandler);
+
+    sendUpdaterState({
+      phase: 'downloading',
+      currentVersion,
+      latestVersion: result.latestVersion,
+      percent: 2,
+      speedText: '正在连接…',
+      bytesText: `准备下载 ${result.asset.name}`,
     });
 
-    const downloaded = await downloadInstaller({
-      downloadUrl: result.asset.downloadUrl,
-      fileName: result.asset.name,
-      expectedSize: result.asset.size,
-      expectedSha256: result.asset.expectedSha256,
-      destDir: downloadDir,
-      signal: abortController.signal,
-      fetchFn,
-      allowLoopback,
-      onProgress: ({ receivedBytes, totalBytes, percent, bytesPerSec }) => {
-        const speedText = bytesPerSec > 0 ? ` · ${formatBytes(bytesPerSec)}/s` : '';
-        const progressMeta = totalBytes > 0
-          ? `已下载 ${formatBytes(receivedBytes)} / ${formatBytes(totalBytes)}（${percent}%）${speedText}`
-          : `已下载 ${formatBytes(receivedBytes)}${speedText}`;
-        updateProgressWindow(`正在下载 ${result.asset.name}…`, percent, progressMeta);
-      },
+    let downloaded;
+    try {
+      downloaded = await downloadInstaller({
+        downloadUrl: result.asset.downloadUrl,
+        fileName: result.asset.name,
+        expectedSize: result.asset.size,
+        expectedSha256: result.asset.expectedSha256,
+        destDir: downloadDir,
+        signal: abortController.signal,
+        fetchFn,
+        allowLoopback,
+        onProgress: ({ receivedBytes, totalBytes, percent, bytesPerSec }) => {
+          sendUpdaterState({
+            phase: 'downloading',
+            currentVersion,
+            latestVersion: result.latestVersion,
+            percent,
+            speedText: bytesPerSec > 0 ? `${formatBytes(bytesPerSec)}/s` : '下载中…',
+            bytesText: totalBytes > 0
+              ? `${formatBytes(receivedBytes)} / ${formatBytes(totalBytes)}`
+              : formatBytes(receivedBytes),
+          });
+        },
+      });
+    } finally {
+      ipcMain.removeListener('updater:action', cancelHandler);
+      activeDownloadAbort = null;
+    }
+
+    openUpdaterWindow({
+      phase: 'ready',
+      currentVersion,
+      latestVersion: result.latestVersion,
     });
 
-    activeDownloadAbort = null;
-    closeProgressWindow();
-
-    const installConfirm = await dialog.showMessageBox(mainWindow || undefined, {
-      type: 'info',
-      title: '新版本已就绪',
-      message: `GlobalCRM v${result.latestVersion} 已下载并校验完成`,
-      detail:
-        `安装包路径：${downloaded.filePath}\n` +
-        '点击「立即关闭并安装」后，软件会先安全停止本机数据库服务，再自动启动新版安装向导。\n' +
-        '安装覆盖完成后打开软件即可继续使用，所有本机数据自动保留。',
-      buttons: ['立即关闭并安装', '打开安装包位置', '稍后手动安装'],
-      defaultId: 0,
-      cancelId: 2,
-    });
-
-    if (installConfirm.response === 1) {
+    const installAct = await waitForUpdaterAction(['install', 'reveal', 'close']);
+    if (installAct === 'reveal') {
       shell.showItemInFolder(downloaded.filePath);
+      closeUpdaterWindow();
       return;
     }
-    if (installConfirm.response !== 0) return;
+    if (installAct !== 'install') {
+      closeUpdaterWindow();
+      return;
+    }
+
+    sendUpdaterState({
+      phase: 'installing',
+      currentVersion,
+      latestVersion: result.latestVersion,
+    });
 
     bypassBeforeUnload = true;
     destroyAllSocialViews();
     if (standaloneManager) {
-      openProgressWindow({
-        title: '正在准备安装新版',
-        subtitle: '正在安全保存并停止本机数据库服务',
-        initialMessage: '正在停止本机服务…',
-      });
-      updateProgressWindow('正在安全停止本机服务…', 70);
       await standaloneManager.stop().catch(() => {});
-      closeProgressWindow();
     }
+    closeUpdaterWindow();
 
     const installerChild = spawn(downloaded.filePath, [], {
       detached: true,
@@ -703,19 +800,23 @@ async function handleCheckForUpdates({ silent = false } = {}) {
     app.exit(0);
   } catch (err) {
     activeDownloadAbort = null;
-    closeProgressWindow();
     if (err && err.name === 'AbortError') {
+      closeUpdaterWindow();
       return;
     }
     if (!silent) {
-      const detail = err && err.message ? err.message : String(err);
-      await dialog.showMessageBox(mainWindow || undefined, {
-        type: 'warning',
-        title: '检查或下载更新失败',
-        message: '未能完成软件更新检查或下载',
-        detail: `${detail}\n\n您也可以稍后重试，或直接访问 https://github.com/${updateRepo}/releases 下载最新安装包。`,
-        buttons: ['知道了'],
+      openUpdaterWindow({
+        phase: 'error',
+        currentVersion,
+        message: '检查或下载更新遇到网络波动，请检查网络或代理设置后重试。',
       });
+      const errAct = await waitForUpdaterAction(['retry', 'close']);
+      closeUpdaterWindow();
+      if (errAct === 'retry') {
+        isCheckingOrUpdating = false;
+        void handleCheckForUpdates({ silent: false });
+        return;
+      }
     }
   } finally {
     activeDownloadAbort = null;
@@ -840,7 +941,8 @@ function createSplashWindow() {
     minimizable: false,
     maximizable: false,
     frame: false,
-    backgroundColor: '#faf8f5',
+    backgroundColor: '#FFFFFF',
+    icon: fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined,
     show: true,
     center: true,
     webPreferences: {
@@ -851,24 +953,24 @@ function createSplashWindow() {
   });
   const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><style>
     *{box-sizing:border-box}
-    body{margin:0;height:100vh;background:#faf8f5;color:#1c1917;font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;border:1px solid #e7e1d7}
-    .box{width:100%;padding:32px 36px;text-align:left}
-    .brand{display:flex;align-items:center;gap:10px;margin-bottom:18px}
-    .badge{width:34px;height:34px;border-radius:10px;background:linear-gradient(135deg,#292524,#1c1917);color:#fff;font-weight:800;font-size:17px;display:flex;align-items:center;justify-content:center}
-    h1{margin:0;font-size:18px;font-weight:700;letter-spacing:-.01em}
-    .sub{font-size:12px;color:#78716c;margin-top:2px}
-    #msg{font-size:13px;color:#44403c;margin:16px 0 10px;min-height:20px}
-    .bar-bg{height:6px;width:100%;border-radius:999px;background:#ebe5dc;overflow:hidden}
-    #bar{height:100%;width:12%;border-radius:999px;background:linear-gradient(90deg,#d97706,#92400e);transition:width .25s ease}
-    .tip{margin-top:16px;font-size:11.5px;color:#a8a29e}
+    body{margin:0;height:100vh;background:linear-gradient(180deg,#F8F6FF 0%,#FFFFFF 45%);color:#1F1738;font-family:"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;display:flex;align-items:center;justify-content:center;border:1px solid #E8E4F8}
+    .box{width:100%;padding:30px 34px;text-align:left}
+    .brand{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+    .badge{width:40px;height:40px;border-radius:12px;background:#FFFFFF;border:1px solid #ECE9FF;box-shadow:0 4px 12px rgba(107,91,255,.15);display:flex;align-items:center;justify-content:center}
+    h1{margin:0;font-size:18px;font-weight:800;letter-spacing:-.01em;color:#1F1738}
+    .sub{font-size:12px;color:#6E678A;margin-top:2px}
+    #msg{font-size:13px;color:#362E54;margin:16px 0 10px;min-height:20px}
+    .bar-bg{height:7px;width:100%;border-radius:999px;background:#EAE6FF;overflow:hidden}
+    #bar{height:100%;width:12%;border-radius:999px;background:linear-gradient(90deg,#6B5BFF,#FF8A6B);transition:width .25s ease}
+    .tip{margin-top:16px;font-size:11.5px;color:#8D86A8}
   </style></head><body><div class="box">
     <div class="brand">
-      <div class="badge">G</div>
-      <div><h1>GlobalCRM 3.0</h1><div class="sub">单机全功能外贸工作台</div></div>
+      <div class="badge">${BRAND_LOGO_SVG}</div>
+      <div><h1>GlobalCRM</h1><div class="sub">AI 驱动外贸销售工作台</div></div>
     </div>
     <div id="msg">正在准备本机运行环境…</div>
     <div class="bar-bg"><div id="bar"></div></div>
-    <div class="tip">首次启动需要初始化本机数据库与知识库引擎，请稍候</div>
+    <div class="tip">首次启动需要初始化本机数据与助手引擎，请稍候</div>
   </div></body></html>`;
   void splashWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
 }
@@ -901,6 +1003,7 @@ function createMainWindow(overrideUrl) {
     minWidth: 1080,
     minHeight: 680,
     backgroundColor: '#faf8f5',
+    icon: fs.existsSync(APP_ICON_PATH) ? APP_ICON_PATH : undefined,
     show: false,
     webPreferences: {
       partition: 'persist:globalcrm-app',
@@ -991,19 +1094,20 @@ function createMainWindow(overrideUrl) {
     if (!isMainFrame || errorCode === -3 || !mainWindow || mainWindow.isDestroyed()) return;
     hideAllSocialViews();
     const safeUrl = String(validatedURL || crmUrl).replace(/[<>&"']/g, '');
-    const safeErr = String(errorDescription || errorCode).replace(/[<>&"']/g, '');
-    const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>GlobalCRM 桌面端</title><style>
-      body{margin:0;font-family:"Segoe UI","Microsoft YaHei",sans-serif;background:#faf8f5;color:#1f2937;display:flex;align-items:center;justify-content:center;min-height:100vh}
-      .card{max-width:440px;background:#fff;border:1px solid #e5e7eb;border-radius:16px;padding:28px;box-shadow:0 10px 30px rgba(0,0,0,.06);text-align:center}
-      h2{margin:0 0 10px;font-size:18px}
-      p{margin:0 0 14px;font-size:13px;line-height:1.6;color:#6b7280}
-      code{display:inline-block;background:#f3f4f6;padding:3px 8px;border-radius:6px;font-size:12px;color:#111827}
-      button{margin-top:8px;background:#111827;color:#fff;border:0;border-radius:10px;padding:9px 20px;font-size:13px;font-weight:600;cursor:pointer}
-      button:hover{opacity:.9}
+    const friendlyReason = escapeHtml(humanizeLoadError(errorDescription));
+    const html = `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>GlobalCRM 桌面工作台</title><style>
+      body{margin:0;font-family:"Segoe UI","Microsoft YaHei",sans-serif;background:linear-gradient(180deg,#F8F6FF 0%,#FFFFFF 45%);color:#1F1738;display:flex;align-items:center;justify-content:center;min-height:100vh}
+      .card{max-width:440px;background:#fff;border:1px solid #E8E4F8;border-radius:18px;padding:30px;box-shadow:0 12px 32px rgba(107,91,255,.10);text-align:center}
+      .logo{width:48px;height:48px;margin:0 auto 14px;border-radius:14px;background:#F5F3FF;display:flex;align-items:center;justify-content:center}
+      h2{margin:0 0 10px;font-size:18px;font-weight:800}
+      p{margin:0 0 14px;font-size:13px;line-height:1.65;color:#6E678A}
+      button{margin-top:6px;background:linear-gradient(135deg,#6B5BFF,#5746F0);color:#fff;border:0;border-radius:10px;padding:10px 24px;font-size:13px;font-weight:700;cursor:pointer;box-shadow:0 4px 12px rgba(107,91,255,.28)}
+      button:hover{opacity:.93}
     </style></head><body><div class="card">
-      <h2>暂时无法连接到 GlobalCRM 服务</h2>
-      <p>目标地址：<code>${safeUrl}</code><br/>原因：${safeErr}</p>
-      <p>如果电脑刚刚重启，请确认本机服务已启动，然后点击下方重试。</p>
+      <div class="logo">${BRAND_LOGO_SVG}</div>
+      <h2>暂时无法连接到工作台</h2>
+      <p>${friendlyReason}</p>
+      <p>如果电脑刚刚重启，请稍等几秒后点击下方按钮重新连接。</p>
       <button onclick="location.href='${safeUrl}'">重新连接</button>
     </div></body></html>`;
     void mainWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);

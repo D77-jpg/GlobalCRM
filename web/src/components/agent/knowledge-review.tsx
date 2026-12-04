@@ -337,26 +337,48 @@ export function KnowledgeReviewPanel({
     });
   }
 
+  const hasConflict = Boolean(
+    value && (value.status === 'conflict' || (value.factAudit?.checks ?? []).some((c) => c.status === 'contradicted')),
+  );
   const clean = todos.length === 0;
 
   return (
-    <section className="space-y-2.5" aria-label="发送前检查">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-          <ShieldCheck className="h-4 w-4 text-primary" aria-hidden />
-          发送前检查
-        </h3>
-        {value ? (
-          clean ? (
-            <Badge variant="developed">
-              <CheckCircle2 className="h-3 w-3" aria-hidden />
-              可以发
-            </Badge>
+    <details
+      open={hasConflict}
+      className="group rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-xs"
+      aria-label="参考资料与依据"
+    >
+      <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-muted-foreground hover:text-foreground">
+        <span className="flex items-center gap-1.5">
+          {hasConflict ? (
+            <TriangleAlert className="h-3.5 w-3.5 shrink-0 text-amber-600" aria-hidden />
           ) : (
-            <Badge variant="outline">{todos.length} 项要确认</Badge>
-          )
-        ) : null}
-      </div>
+            <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-primary/80" aria-hidden />
+          )}
+          <span className={hasConflict ? 'text-amber-800 dark:text-amber-300' : undefined}>
+            {hasConflict
+              ? '部分内容与公司资料存在冲突，建议核对后再发'
+              : sourceCount > 0
+                ? `已参考 ${sourceCount} 条公司资料起草`
+                : '查看参考资料与依据'}
+          </span>
+        </span>
+        <ChevronRight className="h-3.5 w-3.5 shrink-0 transition-transform group-open:rotate-90" aria-hidden />
+      </summary>
+      <section className="mt-2.5 space-y-2.5 border-t border-border/60 pt-2.5" aria-label="发送前检查">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[11px] font-medium text-muted-foreground">参考依据明细</span>
+          {value ? (
+            clean ? (
+              <Badge variant="developed">
+                <CheckCircle2 className="h-3 w-3" aria-hidden />
+                可以发
+              </Badge>
+            ) : (
+              <Badge variant="outline">可参考核对</Badge>
+            )
+          ) : null}
+        </div>
 
       {value?.context?.playbook ? (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-border/60 bg-muted/40 px-3 py-2 text-xs leading-5 text-muted-foreground">
@@ -624,5 +646,6 @@ export function KnowledgeReviewPanel({
         </>
       ) : null}
     </section>
+    </details>
   );
 }

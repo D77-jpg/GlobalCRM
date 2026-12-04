@@ -419,7 +419,7 @@ function CopilotEditor({
         zh: zhTranslation?.body || undefined,
       });
     } catch (e) {
-      toast.error(toErrorMessage(e, '核验失败，请稍后重试'));
+      toast.error(toErrorMessage(e, '内容检查失败，请稍后重试'));
     } finally {
       setApplying(false);
     }
@@ -884,7 +884,7 @@ function CopilotEditor({
                       中文实时对照
                       {zhTranslation?.provider === 'free' || zhTranslation?.provider === 'cache' ? (
                         <span className="rounded-full border border-border bg-background px-1.5 py-0.2 text-[10px] font-normal text-muted-foreground">
-                          0 Token
+                          即时翻译
                         </span>
                       ) : null}
                     </span>

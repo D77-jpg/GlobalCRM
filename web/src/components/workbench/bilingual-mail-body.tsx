@@ -314,7 +314,7 @@ export function BilingualMailBody({
               </span>
             ) : translation?.provider === 'free' || translation?.provider === 'cache' ? (
               <span className="text-[10.5px] text-muted-foreground/80">
-                {translation.provider === 'cache' ? '已缓存' : '免 Token'}
+                中文参考译文
               </span>
             ) : null}
           </div>

@@ -64,7 +64,7 @@ const zh = {
   'mail.copy': '抄送',
   'mail.replyAll': '回复全部',
   'mail.copyHint': '使用逗号分隔邮箱地址，每栏最多 20 个',
-  'mail.partialDelivery': '部分投递 · SMTP 接受 {accepted} 人，拒收 {rejected} 人。请核对发件回执。',
+  'mail.partialDelivery': '部分送达 · 已送达 {accepted} 位，拒收 {rejected} 位。请核对发件回执。',
   ...oauthZh,
   ...webhookZh,
   ...integrationsZh,

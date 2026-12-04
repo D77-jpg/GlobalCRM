@@ -20,7 +20,7 @@ export function publicIpv4(address:string):boolean {
 export async function publicTarget(raw:string,resolver:(hostname:string,options:{all:true;family:4})=>Promise<{address:string;family:number}[]>=lookup){
  const url=websiteUrl(raw);
  let addresses;try{addresses=await resolver(url.hostname,{all:true,family:4});}catch{throw new WebsiteError('dns_failed','官网域名暂时无法解析，请检查网址或稍后重试');}
- if(!addresses.length||addresses.some(item=>!publicIpv4(item.address)))throw new WebsiteError('private_address','该域名解析到受限地址，已停止采集');
+ if(!addresses.length||addresses.some(item=>!publicIpv4(item.address)))throw new WebsiteError('private_address','该官网暂无法公开访问，已跳过（不影响正常发信）');
  return {url,address:addresses[0].address};
 }
 export interface WebResponse {url:string;text:string;status:number;/** 归档快照时间（ISO）；实时抓取为空 */archivedAt?:string}

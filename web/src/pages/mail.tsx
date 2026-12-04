@@ -626,7 +626,7 @@ export function MailPage(): React.JSX.Element {
                   activeMailTranslating && !activeMailTranslation ? (
                     <div className="flex items-center gap-2 py-6 text-xs text-muted-foreground">
                       <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-                      正在生成免 Token 中文参考译文…
+                      正在生成中文参考译文…
                     </div>
                   ) : activeMailTranslation?.body ? (
                     <div className="space-y-3">

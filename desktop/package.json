@@ -1,6 +1,6 @@
 {
   "name": "globalcrm-desktop",
-  "version": "3.2.0",
+  "version": "3.2.1",
   "author": "GlobalCRM",
   "description": "GlobalCRM Windows 单机全功能工作台（内置本机数据库、知识库向量检索与社媒实时翻译）",
   "private": true,
@@ -26,6 +26,7 @@
     },
     "files": [
       "src/**/*",
+      "assets/**/*",
       "package.json"
     ],
     "asarUnpack": [
@@ -46,6 +47,7 @@
       }
     ],
     "win": {
+      "icon": "assets/icon.ico",
       "signAndEditExecutable": false,
       "artifactName": "GlobalCRM-Standalone-Setup-${version}-x64.${ext}",
       "target": [
@@ -61,6 +63,9 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
+      "installerIcon": "assets/icon.ico",
+      "uninstallerIcon": "assets/icon.ico",
+      "installerHeaderIcon": "assets/icon.ico",
       "shortcutName": "GlobalCRM 桌面工作台",
       "uninstallDisplayName": "GlobalCRM 桌面工作台"
     }

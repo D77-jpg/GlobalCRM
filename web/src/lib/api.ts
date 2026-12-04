@@ -301,10 +301,31 @@ export async function apiDownload(url: string, config?: AxiosRequestConfig): Pro
   return { blob, filename: parseFilename(typeof raw === 'string' ? raw : undefined) };
 }
 
+function humanizeRawErrorMessage(raw: string, fallback: string): string {
+  const text = raw.trim();
+  if (!text) return fallback;
+  if (/^(failed to fetch|network error|load failed|networkerror|err_network)/i.test(text)) {
+    return '网络连接中断或服务暂时繁忙，请稍后重试';
+  }
+  if (/timeout of \d+ms exceeded|econnaborted|etimedout|request timed out/i.test(text)) {
+    return '请求响应超时，请稍后重试';
+  }
+  if (/request failed with status code 5\d\d|502 bad gateway|503 service unavailable|504 gateway/i.test(text)) {
+    return '服务暂时繁忙，请稍后重试';
+  }
+  if (/request failed with status code 429/i.test(text)) {
+    return '当前操作过于频繁，请稍后重试';
+  }
+  if (/unexpected token ['"<]|is not valid json/i.test(text)) {
+    return '服务正在重启或暂时不可用，请稍后刷新重试';
+  }
+  return text;
+}
+
 /** 把错误对象转换成给用户看的中文提示 */
 export function toErrorMessage(error: unknown, fallback = '操作失败，请稍后重试'): string {
-  if (error instanceof ApiClientError) return error.message || fallback;
-  if (error instanceof Error) return error.message || fallback;
-  if (typeof error === 'string' && error.length > 0) return error;
+  if (error instanceof ApiClientError) return humanizeRawErrorMessage(error.message || '', fallback);
+  if (error instanceof Error) return humanizeRawErrorMessage(error.message || '', fallback);
+  if (typeof error === 'string' && error.length > 0) return humanizeRawErrorMessage(error, fallback);
   return fallback;
 }
