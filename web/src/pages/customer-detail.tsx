@@ -343,7 +343,7 @@ export function CustomerDetailPage(): React.JSX.Element {
       const letter=await apiGet<DevelopmentLetter>(`/letters/${draftId}`);
       if(!active)return;
       if(letter.customerId!==customer.id || letter.status!=='draft') throw new Error('草稿状态已变化，请刷新任务');
-      if(!task.draftId&&task.staleDraftId)toast.warning('这份草稿写于资料变更之前',{description:'发送前请重新核对依据，或回到任务里重新准备。'});
+      if(!task.draftId&&task.staleDraftId)toast.warning('这份草稿写于资料更新之前',{description:'发送前可顺手确认下正文数字和条款。'});
       setComposeDraft(null);setResendTarget(letter);setSendOpen(true);
       setSearchParams(current=>{const next=new URLSearchParams(current);next.delete('outreachTask');return next;},{replace:true});
     }).catch(error=>{if(active)toast.error('任务草稿无法打开',{description:toErrorMessage(error,'请检查权限与草稿状态')});});
@@ -430,7 +430,7 @@ export function CustomerDetailPage(): React.JSX.Element {
         const draftId = current.draftId ?? current.staleDraftId;
         if (current.status === 'awaiting_review' && draftId) {
           if (!current.draftId && current.staleDraftId) {
-            toast.warning('草稿基于较早资料生成', { description: '发送前请重新核对依据' });
+            toast.warning('公司资料近期有更新', { description: '发信前可顺手确认正文数字和条款' });
           }
           const letter = await apiGet<DevelopmentLetter>(`/letters/${draftId}`, { signal: controller.signal });
           if (controller.signal.aborted) return;

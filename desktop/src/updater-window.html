@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>GlobalCRM 软件更新</title>
+<style>
+  :root {
+    --brand-ink: #1F1738;
+    --brand-primary: #6B5BFF;
+    --brand-accent: #FF8A6B;
+    --brand-soft: #F5F3FF;
+    --border: #E8E4F8;
+    --muted: #6E678A;
+  }
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    background: #FFFFFF;
+    color: var(--brand-ink);
+    font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", -apple-system, sans-serif;
+    overflow: hidden;
+  }
+  .shell {
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    border: 1px solid var(--border);
+    background: linear-gradient(180deg, #F8F6FF 0%, #FFFFFF 36%, #FFFFFF 100%);
+  }
+  .titlebar {
+    -webkit-app-region: drag;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 18px 10px;
+  }
+  .brand-row {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .logo-box {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+    background: #FFFFFF;
+    border: 1px solid #ECE9FF;
+    box-shadow: 0 4px 14px rgba(107, 91, 255, 0.14);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+  }
+  .brand-title {
+    font-size: 15px;
+    font-weight: 800;
+    letter-spacing: -0.01em;
+    color: var(--brand-ink);
+    line-height: 1.2;
+  }
+  .brand-sub {
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-top: 2px;
+  }
+  .close-btn {
+    -webkit-app-region: no-drag;
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    border: none;
+    background: transparent;
+    color: var(--muted);
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: background .15s, color .15s;
+  }
+  .close-btn:hover { background: #EFEBFD; color: var(--brand-ink); }
+  .content {
+    flex: 1;
+    padding: 8px 22px 14px;
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .hero {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 12px;
+  }
+  .hero h2 {
+    margin: 0;
+    font-size: 18px;
+    font-weight: 800;
+    color: var(--brand-ink);
+  }
+  .ver-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 12px;
+    font-weight: 700;
+    background: var(--brand-soft);
+    color: var(--brand-primary);
+    border: 1px solid #DDD7FF;
+    white-space: nowrap;
+  }
+  .ver-pill .arrow { color: var(--brand-accent); }
+  .notes-card {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: #FCFBFF;
+    padding: 12px 14px;
+    font-size: 12.5px;
+    line-height: 1.65;
+    color: #362E54;
+    user-select: text;
+  }
+  .notes-card::-webkit-scrollbar { width: 6px; }
+  .notes-card::-webkit-scrollbar-thumb { background: #D8D2F2; border-radius: 99px; }
+  .notes-card ul { margin: 4px 0 0; padding-left: 18px; }
+  .notes-card li { margin: 4px 0; }
+  .notes-card .sec-title { font-weight: 700; color: var(--brand-ink); margin: 6px 0 4px; }
+  .trust-strip {
+    margin-top: 10px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: #F4F1FF;
+    border: 1px solid #E3DCFF;
+    font-size: 11.5px;
+    color: #463A74;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    line-height: 1.45;
+  }
+  .center-stage {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    padding: 8px 10px;
+  }
+  .ring-wrap {
+    position: relative;
+    width: 76px;
+    height: 76px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-bottom: 16px;
+  }
+  .spinner-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    border: 3px solid #EAE6FF;
+    border-top-color: var(--brand-primary);
+    border-right-color: var(--brand-accent);
+    animation: spin 1.05s linear infinite;
+  }
+  .ok-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: #ECFDF5;
+    border: 2px solid #A7F3D0;
+  }
+  .warn-ring {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: #FFF7ED;
+    border: 2px solid #FED7AA;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .stage-title { font-size: 17px; font-weight: 800; color: var(--brand-ink); margin: 0 0 6px; }
+  .stage-desc { font-size: 12.5px; color: var(--muted); line-height: 1.6; max-width: 380px; margin: 0; user-select: text; }
+  .progress-card {
+    width: 100%;
+    margin-top: 18px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: #FAF9FF;
+  }
+  .progress-top {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    margin-bottom: 8px;
+  }
+  .progress-pct {
+    font-size: 22px;
+    font-weight: 800;
+    color: var(--brand-primary);
+    font-variant-numeric: tabular-nums;
+  }
+  .progress-speed {
+    font-size: 12px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .bar-track {
+    height: 10px;
+    width: 100%;
+    border-radius: 999px;
+    background: #E8E3FB;
+    overflow: hidden;
+  }
+  .bar-fill {
+    height: 100%;
+    width: 6%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #6B5BFF 0%, #8A7BFF 55%, #FF8A6B 100%);
+    transition: width .22s ease;
+  }
+  .progress-meta {
+    margin-top: 8px;
+    font-size: 11.5px;
+    color: var(--muted);
+    display: flex;
+    justify-content: space-between;
+  }
+  .footer {
+    padding: 12px 22px 16px;
+    border-top: 1px solid #F0EDFA;
+    background: #FFFFFF;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .footer-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+  button.btn {
+    border-radius: 10px;
+    font-size: 13px;
+    font-weight: 600;
+    padding: 8px 16px;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: transform .1s, opacity .15s, background .15s, box-shadow .15s;
+  }
+  button.btn:active { transform: scale(0.98); }
+  button.btn-primary {
+    background: linear-gradient(135deg, #6B5BFF 0%, #5746F0 100%);
+    color: #FFFFFF;
+    box-shadow: 0 4px 12px rgba(107, 91, 255, 0.28);
+  }
+  button.btn-primary:hover { opacity: 0.94; }
+  button.btn-outline {
+    background: #FFFFFF;
+    color: var(--brand-ink);
+    border-color: #DCD6F4;
+  }
+  button.btn-outline:hover { background: var(--brand-soft); }
+  button.btn-ghost {
+    background: transparent;
+    color: var(--muted);
+    padding: 8px 8px;
+    font-size: 12px;
+  }
+  button.btn-ghost:hover { color: var(--brand-ink); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <div class="titlebar">
+    <div class="brand-row">
+      <div class="logo-box" aria-hidden="true">
+        <svg viewBox="0 0 112 104" width="28" height="28" fill="none">
+          <line x1="18" y1="30" x2="10" y2="24" stroke="#6B5BFF" stroke-width="5.8" stroke-linecap="round"/>
+          <line x1="28" y1="21" x2="22" y2="12" stroke="#6B5BFF" stroke-width="5.8" stroke-linecap="round"/>
+          <line x1="40" y1="18" x2="39" y2="8" stroke="#6B5BFF" stroke-width="5.8" stroke-linecap="round"/>
+          <circle cx="80" cy="43" r="23" fill="#FF8A6B"/>
+          <rect x="76.5" y="35" width="4.8" height="11" rx="2.4" fill="#FFFFFF"/>
+          <rect x="86.5" y="35" width="4.8" height="11" rx="2.4" fill="#FFFFFF"/>
+          <path d="M49 28C68 28 81 42 83 62C85 82 70 97 47 97H27C14 97 8.5 89 11 76L15 53C19 37 32 28 49 28Z" fill="#6B5BFF"/>
+          <ellipse cx="45" cy="61" rx="7.5" ry="11.2" fill="#FFFFFF"/>
+          <ellipse cx="64.5" cy="61" rx="7.5" ry="11.2" fill="#FFFFFF"/>
+          <ellipse cx="48.5" cy="62.5" rx="3.4" ry="5" fill="#1F1738"/>
+          <ellipse cx="68" cy="62.5" rx="3.4" ry="5" fill="#1F1738"/>
+        </svg>
+      </div>
+      <div>
+        <div class="brand-title">GlobalCRM 软件更新</div>
+        <div class="brand-sub" id="sub-version">AI 驱动外贸销售工作台</div>
+      </div>
+    </div>
+    <button class="close-btn" id="btn-close-x" title="关闭">&times;</button>
+  </div>
+  <div class="content" id="content"></div>
+  <div class="footer" id="footer"></div>
+</div>
+<script>
+  const contentEl = document.getElementById('content');
+  const footerEl = document.getElementById('footer');
+  const subEl = document.getElementById('sub-version');
+  const closeX = document.getElementById('btn-close-x');
+  let currentPhase = 'checking';
+
+  const LOGO_SVG = `<svg viewBox="0 0 112 104" width="42" height="42" fill="none">
+    <line x1="18" y1="30" x2="10" y2="24" stroke="#6B5BFF" stroke-width="5.8" stroke-linecap="round"/>
+    <line x1="28" y1="21" x2="22" y2="12" stroke="#6B5BFF" stroke-width="5.8" stroke-linecap="round"/>
+    <line x1="40" y1="18" x2="39" y2="8" stroke="#6B5BFF" stroke-width="5.8" stroke-linecap="round"/>
+    <circle cx="80" cy="43" r="23" fill="#FF8A6B"/>
+    <rect x="76.5" y="35" width="4.8" height="11" rx="2.4" fill="#FFFFFF"/>
+    <rect x="86.5" y="35" width="4.8" height="11" rx="2.4" fill="#FFFFFF"/>
+    <path d="M49 28C68 28 81 42 83 62C85 82 70 97 47 97H27C14 97 8.5 89 11 76L15 53C19 37 32 28 49 28Z" fill="#6B5BFF"/>
+    <ellipse cx="45" cy="61" rx="7.5" ry="11.2" fill="#FFFFFF"/>
+    <ellipse cx="64.5" cy="61" rx="7.5" ry="11.2" fill="#FFFFFF"/>
+    <ellipse cx="48.5" cy="62.5" rx="3.4" ry="5" fill="#1F1738"/>
+    <ellipse cx="68" cy="62.5" rx="3.4" ry="5" fill="#1F1738"/>
+  </svg>`;
+
+  function esc(s) {
+    return String(s || '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  }
+
+  function renderNotes(raw) {
+    const text = String(raw || '').trim();
+    if (!text) return '<p style="margin:0;color:#6E678A;">包含性能提升、体验优化与问题修复。</p>';
+    const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 18);
+    let html = '';
+    let inList = false;
+    for (const line of lines) {
+      if (/^#{1,4}\s+/.test(line)) {
+        if (inList) { html += '</ul>'; inList = false; }
+        html += `<div class="sec-title">${esc(line.replace(/^#{1,4}\s+/, ''))}</div>`;
+      } else if (/^[-*•]\s+/.test(line)) {
+        if (!inList) { html += '<ul>'; inList = true; }
+        const clean = line.replace(/^[-*•]\s+/, '').replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>').replace(/`([^`]+)`/g, '$1');
+        html += `<li>${clean}</li>`;
+      } else {
+        if (inList) { html += '</ul>'; inList = false; }
+        html += `<p style="margin:4px 0;">${esc(line).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')}</p>`;
+      }
+    }
+    if (inList) html += '</ul>';
+    return html;
+  }
+
+  function act(action, payload) {
+    window.globalcrmUpdater.sendAction(action, payload);
+  }
+
+  closeX.addEventListener('click', () => {
+    if (currentPhase === 'downloading') act('cancel-download');
+    else if (currentPhase !== 'installing') act('close');
+  });
+
+  function render(state) {
+    currentPhase = state.phase || 'checking';
+    subEl.textContent = state.currentVersion ? `当前版本 v${state.currentVersion}` : 'AI 驱动外贸销售工作台';
+    closeX.style.visibility = currentPhase === 'installing' ? 'hidden' : 'visible';
+
+    if (currentPhase === 'checking') {
+      contentEl.innerHTML = `<div class="center-stage">
+        <div class="ring-wrap"><div class="spinner-ring"></div>${LOGO_SVG}</div>
+        <h2 class="stage-title">正在检查新版本…</h2>
+        <p class="stage-desc">正在连接更新服务器，请稍候片刻。</p>
+      </div>`;
+      footerEl.innerHTML = `<div class="footer-right"><button class="btn btn-outline" id="act-close">后台等待</button></div>`;
+      document.getElementById('act-close').onclick = () => act('close');
+      return;
+    }
+
+    if (currentPhase === 'up-to-date') {
+      contentEl.innerHTML = `<div class="center-stage">
+        <div class="ring-wrap"><div class="ok-ring"></div>${LOGO_SVG}</div>
+        <h2 class="stage-title">当前已是最新版本</h2>
+        <p class="stage-desc">您正在使用 GlobalCRM <strong>v${esc(state.currentVersion)}</strong>，无需更新。</p>
+      </div>`;
+      footerEl.innerHTML = `<div class="footer-right"><button class="btn btn-primary" id="act-close">知道了</button></div>`;
+      document.getElementById('act-close').onclick = () => act('close');
+      return;
+    }
+
+    if (currentPhase === 'available') {
+      contentEl.innerHTML = `
+        <div class="hero">
+          <h2>发现全新版本</h2>
+          <span class="ver-pill">v${esc(state.currentVersion)} <span class="arrow">→</span> v${esc(state.latestVersion)}</span>
+        </div>
+        <div class="notes-card">${renderNotes(state.releaseNotes)}</div>
+        <div class="trust-strip">
+          <span>🛡️</span>
+          <span>仅更新客户端程序（${esc(state.sizeText || '')}），本机客户数据、知识库与社媒登录态全部完整保留。</span>
+        </div>`;
+      footerEl.innerHTML = `
+        <button class="btn btn-ghost" id="act-skip">跳过此版本</button>
+        <div class="footer-right">
+          <button class="btn btn-outline" id="act-later">稍后提醒</button>
+          <button class="btn btn-primary" id="act-download">立即下载并安装</button>
+        </div>`;
+      document.getElementById('act-skip').onclick = () => act('skip');
+      document.getElementById('act-later').onclick = () => act('close');
+      document.getElementById('act-download').onclick = () => act('download');
+      return;
+    }
+
+    if (currentPhase === 'downloading') {
+      const pct = Math.max(2, Math.min(100, Number(state.percent) || 0));
+      contentEl.innerHTML = `<div class="center-stage">
+        <div class="ring-wrap"><div class="spinner-ring"></div>${LOGO_SVG}</div>
+        <h2 class="stage-title">正在下载 GlobalCRM v${esc(state.latestVersion)}</h2>
+        <p class="stage-desc">下载完成后将自动校验文件完整性，期间可正常使用其他软件。</p>
+        <div class="progress-card">
+          <div class="progress-top">
+            <span class="progress-pct">${pct}%</span>
+            <span class="progress-speed">${esc(state.speedText || '连接中…')}</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+          <div class="progress-meta">
+            <span>${esc(state.bytesText || '准备下载…')}</span>
+            <span>数据安全保护中</span>
+          </div>
+        </div>
+      </div>`;
+      footerEl.innerHTML = `<div class="footer-right"><button class="btn btn-outline" id="act-cancel">取消下载</button></div>`;
+      document.getElementById('act-cancel').onclick = () => act('cancel-download');
+      return;
+    }
+
+    if (currentPhase === 'ready') {
+      contentEl.innerHTML = `<div class="center-stage">
+        <div class="ring-wrap"><div class="ok-ring"></div>${LOGO_SVG}</div>
+        <h2 class="stage-title">v${esc(state.latestVersion)} 已下载并校验完成</h2>
+        <p class="stage-desc">点击下方按钮后，程序会先安全保存本机数据并关闭，随后自动启动新版安装向导，覆盖安装完成后即可继续使用。</p>
+        <div class="trust-strip" style="width:100%;margin-top:16px;">
+          <span>✅</span>
+          <span>安装包完整性校验已通过，所有本机业务数据与社媒登录状态均不受影响。</span>
+        </div>
+      </div>`;
+      footerEl.innerHTML = `
+        <button class="btn btn-ghost" id="act-folder">查看安装包</button>
+        <div class="footer-right">
+          <button class="btn btn-outline" id="act-later">稍后安装</button>
+          <button class="btn btn-primary" id="act-install">立即关闭并安装</button>
+        </div>`;
+      document.getElementById('act-folder').onclick = () => act('reveal');
+      document.getElementById('act-later').onclick = () => act('close');
+      document.getElementById('act-install').onclick = () => act('install');
+      return;
+    }
+
+    if (currentPhase === 'installing') {
+      contentEl.innerHTML = `<div class="center-stage">
+        <div class="ring-wrap"><div class="spinner-ring"></div>${LOGO_SVG}</div>
+        <h2 class="stage-title">正在准备安装新版…</h2>
+        <p class="stage-desc">正在安全保存并停止本机数据服务，几秒后将自动弹出安装向导，请勿强行关机。</p>
+      </div>`;
+      footerEl.innerHTML = '';
+      return;
+    }
+
+    if (currentPhase === 'no-asset') {
+      contentEl.innerHTML = `<div class="center-stage">
+        <div class="ring-wrap"><div class="warn-ring"></div>${LOGO_SVG}</div>
+        <h2 class="stage-title">新版安装包正在准备中</h2>
+        <p class="stage-desc">检测到新版本 v${esc(state.latestVersion)}，安装包正在上传中，请几分钟后再点「检查更新」。</p>
+      </div>`;
+      footerEl.innerHTML = `<div class="footer-right">
+        <button class="btn btn-outline" id="act-web">打开版本页</button>
+        <button class="btn btn-primary" id="act-close">知道了</button>
+      </div>`;
+      document.getElementById('act-web').onclick = () => act('open-release');
+      document.getElementById('act-close').onclick = () => act('close');
+      return;
+    }
+
+    contentEl.innerHTML = `<div class="center-stage">
+      <div class="ring-wrap"><div class="warn-ring"></div>${LOGO_SVG}</div>
+      <h2 class="stage-title">暂时无法完成更新</h2>
+      <p class="stage-desc">${esc(state.message || '当前网络连接不稳定，请检查网络或代理设置后重试。')}</p>
+    </div>`;
+    footerEl.innerHTML = `<div class="footer-right">
+      <button class="btn btn-outline" id="act-retry">重试</button>
+      <button class="btn btn-primary" id="act-close">关闭</button>
+    </div>`;
+    document.getElementById('act-retry').onclick = () => act('retry');
+    document.getElementById('act-close').onclick = () => act('close');
+  }
+
+  window.globalcrmUpdater.onState(render);
+</script>
+</body>
+</html>

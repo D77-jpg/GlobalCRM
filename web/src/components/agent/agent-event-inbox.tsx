@@ -1,9 +1,10 @@
 import * as React from 'react';
-import {apiGet,apiPut,toErrorMessage} from '@/lib/api';import {Button} from '@/components/ui/button';import {Input} from '@/components/ui/input';import {Label} from '@/components/ui/label';import {formatDateTime} from '@/lib/format';
+import {apiGet,apiPut,toErrorMessage} from '@/lib/api';import {useAuthStore} from '@/store/auth.store';import {Button} from '@/components/ui/button';import {Input} from '@/components/ui/input';import {Label} from '@/components/ui/label';import {formatDateTime} from '@/lib/format';
 interface Rule {version:number;enabled:boolean;inbound:boolean;due:boolean;sent:boolean;dailyLimit:number;tokenBudget:number}
 interface Event {id:string;customerName?:string;kind:'inbound'|'due'|'sent';status:string;reason?:string;taskId?:string;sourceId:string;createdAt:string}
 const names={inbound:'新来信',due:'跟进到期',sent:'邮件已发送'};const statusNames:Record<string,string>={pending:'待处理',waiting_budget:'等待可用额度',waiting_customer:'等待客户关联',task_created:'已转为任务',blocked:'已停止联系',completed:'已处理',ignored:'不再适用'};
 export function AgentEventInbox({onTask}:{onTask:(id:string)=>void}){
+ const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
  const [rule,setRule]=React.useState<Rule|null>(null);const [events,setEvents]=React.useState<Event[]>([]);const [error,setError]=React.useState('');const [busy,setBusy]=React.useState(false);const [dirty,setDirty]=React.useState(false);
  React.useEffect(()=>{let active=true;let timer:ReturnType<typeof setTimeout>;void apiGet<Rule>('/agent/automation-rule').then(r=>{if(active)setRule(r);}).catch(e=>setError(toErrorMessage(e)));const poll=async()=>{try{const rows=await apiGet<Event[]>('/agent/inbox');if(active)setEvents(rows);}catch(e){if(active)setError(toErrorMessage(e));}if(active)timer=setTimeout(()=>void poll(),2500);};void poll();return()=>{active=false;clearTimeout(timer);};},[]);
  function patch(value:Partial<Rule>){setRule(r=>r?{...r,...value}:r);setDirty(true);}
@@ -24,7 +25,7 @@ export function AgentEventInbox({onTask}:{onTask:(id:string)=>void}){
      </label>)}
     </fieldset>
     <div className="space-y-2"><Label htmlFor="event-daily-limit">每天最多准备的任务数</Label><Input id="event-daily-limit" type="number" min={1} max={20} value={rule.dailyLimit} onChange={e=>patch({dailyLimit:Number(e.target.value)})}/><p className="text-xs leading-5 text-muted-foreground">每天最多 20 项，超出的事项保留到后续处理。</p></div>
-    <details className="rounded-lg border p-3 text-sm"><summary className="cursor-pointer leading-6">高级设置</summary><div className="mt-4 space-y-2"><Label htmlFor="event-token-budget">每项任务的 AI 用量上限</Label><Input id="event-token-budget" type="number" min={10000} max={60000} step={1000} value={rule.tokenBudget} onChange={e=>patch({tokenBudget:Number(e.target.value)})}/><p className="text-xs leading-5 text-muted-foreground">按用量计算，范围 10,000–60,000。重试会沿用同一个任务的额度。</p></div></details>
+    {isAdmin && <details className="rounded-lg border p-3 text-sm"><summary className="cursor-pointer leading-6">高级设置（管理员）</summary><div className="mt-4 space-y-2"><Label htmlFor="event-token-budget">每项任务的 AI 用量上限</Label><Input id="event-token-budget" type="number" min={10000} max={60000} step={1000} value={rule.tokenBudget} onChange={e=>patch({tokenBudget:Number(e.target.value)})}/><p className="text-xs leading-5 text-muted-foreground">按用量计算，范围 10,000–60,000。重试会沿用同一个任务的额度。</p></div></details>}
     <p className="text-sm leading-6 text-muted-foreground">仅处理当前账号收到的邮件及本人负责客户的事项。开启前的历史邮件不会重复处理；未关联客户的来信需先由管理员确认。关闭或修改规则会停止未完成的自动任务，已有草稿保留。</p>
     <div className="flex flex-wrap items-center gap-3"><Button className="min-h-11" disabled={busy||!dirty||rule.dailyLimit<1||rule.dailyLimit>20||rule.tokenBudget<10000||rule.tokenBudget>60000} onClick={()=>void save()}>{busy?'正在保存…':'保存规则'}</Button>{dirty&&<span className="text-xs leading-5 text-muted-foreground">保存后生效</span>}</div>
    </section></details>}

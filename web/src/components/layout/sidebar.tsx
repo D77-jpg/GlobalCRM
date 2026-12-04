@@ -9,6 +9,7 @@ import { Link, matchPath, useLocation } from 'react-router-dom';
 import { Check, ChevronsUpDown, X } from 'lucide-react';
 import { ROUTES, USER_ROLE_LABEL } from '@/constants';
 import { PRODUCT_NAME } from '@/constants/brand';
+import { GlobalCrmLogo } from '@/components/brand/globalcrm-logo';
 import { useVisibleNavItems, type NavGroup } from './navigation';
 import { useAuthStore } from '@/store/auth.store';
 import { cn } from '@/lib/utils';
@@ -32,20 +33,7 @@ interface SidebarProps {
 }
 
 function BrandMark(): React.JSX.Element {
-  return (
-    <span className="brand-mark flex h-8 w-8 shrink-0 items-center justify-center rounded-lg">
-      <svg viewBox="0 0 28 28" fill="none" className="h-4.5 w-4.5" aria-hidden>
-        <path
-          d="M14 5a9 9 0 1 0 9 9h-7.2"
-          stroke="currentColor"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="14" cy="14" r="2" fill="currentColor" />
-      </svg>
-    </span>
-  );
+  return <GlobalCrmLogo className="h-8 w-8 rounded-xl" />;
 }
 
 function Brand({ collapsed }: { collapsed: boolean }): React.JSX.Element {

@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" fill="none">
+  <rect x="4" y="4" width="112" height="112" rx="28" fill="#FFFFFF" stroke="#ECE9FF" stroke-width="2"/>
+  <!-- 3 energetic AI spark rays -->
+  <line x1="25" y1="36" x2="18" y2="31" stroke="#6B5BFF" stroke-width="5.2" stroke-linecap="round"/>
+  <line x1="34" y1="28" x2="29" y2="20" stroke="#6B5BFF" stroke-width="5.2" stroke-linecap="round"/>
+  <line x1="45" y1="25" x2="44" y2="16" stroke="#6B5BFF" stroke-width="5.2" stroke-linecap="round"/>
+  <!-- Back coral-orange partner -->
+  <circle cx="80" cy="48" r="21" fill="#FF8A6B"/>
+  <rect x="77" y="41" width="4.4" height="10" rx="2.2" fill="#FFFFFF"/>
+  <rect x="86" y="41" width="4.4" height="10" rx="2.2" fill="#FFFFFF"/>
+  <!-- Front electric-indigo AI partner -->
+  <path d="M52 34C69 34 81 47 83 65C85 83 71 97 50 97H32C20 97 15 90 17 78L21 57C24 42 36 34 52 34Z" fill="#6B5BFF"/>
+  <!-- Expressive eyes -->
+  <ellipse cx="48" cy="64" rx="6.8" ry="10.2" fill="#FFFFFF"/>
+  <ellipse cx="66" cy="64" rx="6.8" ry="10.2" fill="#FFFFFF"/>
+  <ellipse cx="51" cy="65.5" rx="3.1" ry="4.5" fill="#1F1738"/>
+  <ellipse cx="69" cy="65.5" rx="3.1" ry="4.5" fill="#1F1738"/>
+</svg>

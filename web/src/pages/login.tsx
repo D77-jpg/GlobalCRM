@@ -38,25 +38,13 @@ import { selectDeploymentFeatures, useMetaStore } from '@/store/meta.store';
 import { usePageTitle } from '@/hooks/use-ui';
 import { ROUTES } from '@/constants';
 import { PRODUCT_NAME_UPPER, PRODUCT_TAGLINE_EN } from '@/constants/brand';
+import { GlobalCrmLogo } from '@/components/brand/globalcrm-logo';
 import { readStorage, writeStorage } from '@/lib/utils';
 
 const REMEMBER_KEY = 'cdlm-remembered-username';
 
 function LoginMark(): React.JSX.Element {
-  return (
-    <span className="brand-mark flex h-9 w-9 shrink-0 items-center justify-center rounded-lg">
-      <svg viewBox="0 0 28 28" fill="none" className="h-4.5 w-4.5" aria-hidden>
-        <path
-          d="M14 5a9 9 0 1 0 9 9h-7.2"
-          stroke="currentColor"
-          strokeWidth="2.4"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-        <circle cx="14" cy="14" r="2" fill="currentColor" />
-      </svg>
-    </span>
-  );
+  return <GlobalCrmLogo className="h-10 w-10 rounded-xl" />;
 }
 
 function BrandLockup(): React.JSX.Element {

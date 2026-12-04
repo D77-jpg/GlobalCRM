@@ -56,9 +56,43 @@ test('v3.2: human-approved outreach drafts bypass stale knowledge/bodyHash nits 
 test('v3.2: OutreachAutomationConfig defaults enable auto-pull from prospects with score threshold 60', () => {
   const doc = new OutreachAutomationConfig({
     projectId: '000000000000000000000003',
-    userId: '000000000000000000000001',
+    userId: '000000000000000001',
     name: 'Test Live Pipeline',
   });
   assert.equal(doc.autoPullFromProspects, true);
   assert.equal(doc.autoPullMinScore, 60);
+});
+
+test('v3.2.1: assertAutomaticDraftCanSend enforces rejected & conflict redlines clearly', async () => {
+  const rejectedDraft = {
+    subject: 'Custom Packaging Proposal',
+    contentText: 'Hi Alex, we produce rigid gift boxes.',
+    review: { decision: 'rejected', at: new Date(), by: dummyActor.id },
+  } as unknown as DevelopmentLetterDocument;
+
+  await assert.rejects(
+    async () => {
+      await assertAutomaticDraftCanSend(rejectedDraft, dummyActor);
+    },
+    /不通过/,
+  );
+
+  const conflictDraft = {
+    subject: 'Custom Packaging Proposal',
+    contentText: 'Hi Alex, we produce rigid gift boxes.',
+    knowledgeReview: {
+      status: 'conflict',
+      issues: [],
+      claims: [],
+      sources: [],
+      factAudit: { contract: 's4.1', mode: 'semantic', attempts: 1, checks: [], facts: [] },
+    },
+  } as unknown as DevelopmentLetterDocument;
+
+  await assert.rejects(
+    async () => {
+      await assertAutomaticDraftCanSend(conflictDraft, dummyActor);
+    },
+    /冲突/,
+  );
 });

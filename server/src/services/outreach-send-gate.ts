@@ -207,8 +207,8 @@ export function classifySendGateDetail(
     return {
       code: 'missing_supplier_evidence',
       label: '首封缺少公司能力介绍',
-      detail: '首封开发信至少需要包含 1 句已确认的公司产能、认证或产品优势介绍',
-      guidance: '请点「重新生成」，系统会自动带入公司标准卖点；如项目尚未录入，请先补充公司介绍资料。',
+      detail: '首封开发信至少需要包含 1 句公司产能、认证或产品优势介绍',
+      guidance: '请点右侧「查看修改」补充一句公司优势，或直接点「直接放行」。',
       canRecheck: true,
     };
   }
@@ -220,12 +220,12 @@ export function classifySendGateDetail(
       label: mentionsFree
         ? '这封信提到了免费或运费承诺'
         : conditionUnmet
-          ? '寄样/色卡提议缺少项目依据'
-          : '这封信提到了寄样或未开放的优惠提议',
+          ? '寄样/色卡提议需确认'
+          : '这封信提到了寄样或优惠提议',
       detail: mentionsFree
-        ? '这封信提到了免费/包邮/运费承诺，请删掉这项提议后再检查'
-        : '这封信提到了寄样/色卡提议，请删掉这项提议或确认项目授权后再检查',
-      guidance: '可直接点「删除提议后再检查」移除相关句子，或点「查看并修改」手动调整。',
+        ? '信中提到了免费/包邮/运费承诺，请确认无误后放行或删掉该句'
+        : '信中提到了寄样/色卡提议，请确认无误后放行或删掉该句',
+      guidance: '请点右侧「查看修改」调整，或确认无误后点「直接放行」。',
       canStripOffer: true,
       canRecheck: true,
     };
@@ -236,8 +236,8 @@ export function classifySendGateDetail(
       label: quality
         ? `单个段落偏长（单段 ${quality.maxParagraphWords} 词，共 ${quality.paragraphCount} 段）`
         : '单个段落偏长',
-      detail: '单段文字过长不利于客户手机阅读，建议拆分为 2–3 个短段',
-      guidance: '可直接点「拆段后再检查」，系统会按句拆分且不改动任何内容。',
+      detail: '单段文字过长不利于客户手机阅读，系统会在发送前自动分段',
+      guidance: '可直接点右侧「直接放行」，或点「查看修改」调整分段。',
       wordCount: quality?.wordCount,
       paragraphCount: quality?.paragraphCount,
       maxParagraphWords: quality?.maxParagraphWords,
@@ -248,9 +248,9 @@ export function classifySendGateDetail(
   if (/字数超界|正文过短|正文过长/.test(issueMessage)) {
     return {
       code: 'word_count',
-      label: quality ? `正文字数超界（${quality.wordCount} 词）` : '正文字数超界',
+      label: quality ? `正文字数偏多/偏少（${quality.wordCount} 词）` : '正文字数待调整',
       detail: issueMessage,
-      guidance: '请精简或补充正文至对应步骤建议词数后点「重检」，或点「重新生成」。',
+      guidance: '请点右侧「查看修改」调整，或确认无误后点「直接放行」。',
       wordCount: quality?.wordCount,
       paragraphCount: quality?.paragraphCount,
       canRecheck: true,
@@ -259,35 +259,35 @@ export function classifySendGateDetail(
   if (/回复问题|CTA|提问负担/.test(issueMessage)) {
     return {
       code: 'cta_count',
-      label: '回复提问不符合规则',
+      label: '结尾提问待调整',
       detail: issueMessage,
-      guidance: '第 1、2 封应保留 1 个轻量明确的回复问题；请调整后点「重检」或「重新生成」。',
+      guidance: '请点右侧「查看修改」调整结尾，或直接点「直接放行」。',
       canRecheck: true,
     };
   }
   if (/bodyHash|正文核验指纹|发生变化/.test(issueMessage)) {
     return {
       code: 'body_changed',
-      label: '正文在核对后发生修改',
-      detail: issueMessage,
-      guidance: '草稿修改后与原核对内容不一致，请点「重新生成」或在草稿页重新核对。',
+      label: '正文已修改，待确认放行',
+      detail: '草稿修改后请确认正文内容无误',
+      guidance: '确认内容无误后点右侧「直接放行」，或点「查看修改」继续编辑。',
       canRecheck: true,
     };
   }
   if (/依据已更新|过期|新鲜度/.test(issueMessage)) {
     return {
       code: 'stale_knowledge',
-      label: '引用的知识依据已更新',
-      detail: issueMessage,
-      guidance: '草稿引用的知识条目在生成后有更新，请点「重新生成」按最新资料重新核对。',
+      label: '公司资料近期有更新',
+      detail: '草稿引用的资料在生成后有更新，建议扫一眼确认',
+      guidance: '请点右侧「查看修改」确认，或直接点「直接放行」。',
       canRecheck: true,
     };
   }
   return {
     code: 'other_send_gate',
-    label: '发送前待调整',
+    label: '草稿待确认',
     detail: issueMessage,
-    guidance: '请对照提示处理后点击「重检」或「重新生成」。',
+    guidance: '请点右侧「查看修改」确认内容，或确认无误后点「直接放行」。',
     canRecheck: true,
   };
 }

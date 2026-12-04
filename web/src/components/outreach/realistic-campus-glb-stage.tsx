@@ -26,6 +26,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { Button } from '../ui/button';
+import { useAuthStore } from '../../store/auth.store';
 import type { OutreachLiveTelemetry } from '../../types/models';
 
 export interface RealisticCampusGlbStageProps {
@@ -680,6 +681,7 @@ export default function RealisticCampusGlbStage({
 }: RealisticCampusGlbStageProps) {
   const stageCardRef = useRef<HTMLDivElement | null>(null);
   const canvasHostRef = useRef<HTMLDivElement | null>(null);
+  const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [timePreset, setTimePreset] = useState<TimePreset>('day');
@@ -2212,23 +2214,27 @@ export default function RealisticCampusGlbStage({
             </Button>
           )}
 
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".glb,.gltf"
-            className="hidden"
-            onChange={handleFileChange}
-          />
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => fileInputRef.current?.click()}
-            title="导入本地 Blender / Sketchfab .glb 办公精模"
-            className="h-7 rounded-lg border border-white/10 bg-white/5 px-2.5 text-xs text-slate-200 hover:bg-white/10"
-          >
-            <Upload className="mr-1 h-3.5 w-3.5" />
-            导入 GLB
-          </Button>
+          {isAdmin ? (
+            <>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".glb,.gltf"
+                className="hidden"
+                onChange={handleFileChange}
+              />
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => fileInputRef.current?.click()}
+                title="导入自定义 3D 办公场景模型（仅管理员）"
+                className="h-7 rounded-lg border border-white/10 bg-white/5 px-2.5 text-xs text-slate-200 hover:bg-white/10"
+              >
+                <Upload className="mr-1 h-3.5 w-3.5" />
+                更换模型
+              </Button>
+            </>
+          ) : null}
 
           {customModelName && (
             <Button

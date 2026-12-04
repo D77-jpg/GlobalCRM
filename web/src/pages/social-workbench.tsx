@@ -576,7 +576,7 @@ export function SocialWorkbenchPage(): React.JSX.Element {
       );
       setTranslatedDraft(res.translated);
     } catch (err) {
-      toast.error(toErrorMessage(err, '翻译失败，请检查 AI 模型配置'));
+      toast.error(toErrorMessage(err, '翻译暂时失败，请稍后重试'));
     } finally {
       setTranslating(false);
     }

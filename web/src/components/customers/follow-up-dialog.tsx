@@ -1062,7 +1062,7 @@ export function FollowUpDialog({
                     className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline disabled:opacity-50"
                   >
                     {translatingEmail ? <Loader2 className="h-3 w-3 animate-spin" aria-hidden /> : <Languages className="h-3 w-3" aria-hidden />}
-                    免 Token 中文核对
+                    中文实时核对
                   </button>
                 </div>
                 <Textarea

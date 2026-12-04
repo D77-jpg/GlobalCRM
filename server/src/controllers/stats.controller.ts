@@ -5,6 +5,8 @@
  *   GET /api/health/live      仅进程存活，不访问数据库
  *   GET /api/health/ready     严格就绪：Mongo ping 成功且未在停机
  */
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import type { Request, Response } from 'express';
 import mongoose from 'mongoose';
 import { z } from 'zod';
@@ -105,7 +107,18 @@ export const dealRadarFeedbackHandler = asyncHandler(async (req: Request, res: R
   sendSuccess(res, await setDealRadarFeedback(input.dealId, input.suggestionKey, input.outcome, req.user!));
 });
 
-const APP_VERSION = '3.1.0';
+function resolveAppVersion(): string {
+  try {
+    const pkgPath = resolve(__dirname, '../../package.json');
+    const parsed = JSON.parse(readFileSync(pkgPath, 'utf8')) as { version?: string };
+    if (parsed.version?.trim()) return parsed.version.trim();
+  } catch {
+    // Fallback when bundled without adjacent package.json
+  }
+  return process.env.npm_package_version || '3.2.1';
+}
+
+const APP_VERSION = resolveAppVersion();
 
 /** 不依赖数据库的存活探针：容器重启循环不应因为 Mongo 慢查询误杀进程。 */
 export const liveHandler = (_req: Request, res: Response) => {

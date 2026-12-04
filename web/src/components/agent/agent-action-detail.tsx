@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { apiGet, toErrorMessage } from '@/lib/api';
+import { useAuthStore } from '@/store/auth.store';
 import { formatDateTime } from '@/lib/format';
 import {agentFailureLabel} from '@/lib/agent-display';
 import type { AgentActionDetail as ActionDetail, AgentRecordedWorkflow } from '@/types';
@@ -15,6 +16,7 @@ const inputLabels: Record<string, string> = { customerId: '客户', mailId: '邮
 export function AgentActionDetail({ actionId, label, onClose, onOpenWorkflow }: {
   actionId: string | null; label: string; onClose: () => void; onOpenWorkflow: (workflow: AgentRecordedWorkflow) => void;
 }): React.JSX.Element {
+  const isAdmin = useAuthStore((s) => s.user?.role === 'admin');
   const [detail, setDetail] = React.useState<ActionDetail | null>(null);
   const [error, setError] = React.useState('');
   const [attempt, setAttempt] = React.useState(0);
@@ -44,7 +46,7 @@ export function AgentActionDetail({ actionId, label, onClose, onOpenWorkflow }: 
             {detail.approvedAt && <div><dt className="text-xs text-muted-foreground">确认时间</dt><dd className="mt-1">{formatDateTime(detail.approvedAt)}</dd></div>}
 
           </dl>
-            {detail.run && <details className="col-span-2 rounded-lg border p-3"><summary className="cursor-pointer leading-6">AI 用量与处理详情</summary><dl className="mt-3 grid grid-cols-2 gap-4"><div><dt className="text-xs text-muted-foreground">模型</dt><dd className="mt-1 break-words">{detail.run.model}</dd></div><div><dt className="text-xs text-muted-foreground">运行耗时</dt><dd className="mt-1">{(detail.run.durationMs / 1000).toFixed(2)} 秒</dd></div><div><dt className="text-xs text-muted-foreground">输入 / 输出 Token</dt><dd className="mt-1 tabular-nums">{detail.run.inputTokens.toLocaleString()} / {detail.run.outputTokens.toLocaleString()}</dd></div></dl></details>}
+            {isAdmin && detail.run && <details className="col-span-2 rounded-lg border p-3"><summary className="cursor-pointer leading-6">AI 用量与处理详情（管理员）</summary><dl className="mt-3 grid grid-cols-2 gap-4"><div><dt className="text-xs text-muted-foreground">模型</dt><dd className="mt-1 break-words">{detail.run.model}</dd></div><div><dt className="text-xs text-muted-foreground">运行耗时</dt><dd className="mt-1">{(detail.run.durationMs / 1000).toFixed(2)} 秒</dd></div><div><dt className="text-xs text-muted-foreground">输入 / 输出 Token</dt><dd className="mt-1 tabular-nums">{detail.run.inputTokens.toLocaleString()} / {detail.run.outputTokens.toLocaleString()}</dd></div></dl></details>}
           {detail.run?.errorCode && <p className="rounded-lg border border-destructive/30 p-3 text-destructive">{agentFailureLabel(detail.run.errorCode)}</p>}
           {Object.keys(detail.inputs).length > 0 && <details><summary className="cursor-pointer py-2 font-medium leading-6">操作范围详情</summary><dl className="space-y-2 rounded-lg border p-3">{Object.entries(detail.inputs).map(([key, value]) => <div key={key} className="grid grid-cols-[6rem_minmax(0,1fr)] gap-2"><dt className="text-muted-foreground">{inputLabels[key] || key}</dt><dd className="break-all">{Array.isArray(value) ? value.join('、') : typeof value === 'boolean' ? value ? '是' : '否' : value === 'inbound' ? '收件' : value === 'outbound' ? '发件' : String(value)}</dd></div>)}</dl></details>}
           {!detail.run && <p className="text-xs text-muted-foreground">本次操作未使用 AI 分析。</p>}
