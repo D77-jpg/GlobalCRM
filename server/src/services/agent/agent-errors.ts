@@ -18,8 +18,8 @@ export function agentFailure(error: unknown): { code: string; message: string; r
   if (['NOT_FOUND', 'FORBIDDEN', 'UNAUTHORIZED'].includes(code)) return { code, message: '客户、会话或账号权限已变化，请重新选择有权访问的客户。', retryable: false };
   if (code === 'PAYLOAD_TOO_LARGE') return { code, message: '本次资料超过处理上限，请减少范围后重试。', retryable: false };
   if (/NOT_CONFIGURED/.test(code)) return { code, message: 'AI 服务尚未配置，请联系管理员处理。', retryable: false };
-  if (/INCOMPLETE|INVALID_STRUCTURED|UNVERIFIED_SOURCES/.test(code)) return { code, message: 'AI 本次生成内容不够完整，请重试一次。', retryable: true };
-  if (/TIMEOUT|ABORT/.test(code)) return { code, message: 'AI 助手响应稍慢，请稍后重试。', retryable: true };
+  if (/INCOMPLETE|INVALID_STRUCTURED|UNVERIFIED_SOURCES/.test(code)) return { code, message: 'AI 本次生成内容不够完整或格式异常，请重试一次。', retryable: true };
+  if (/TIMEOUT|ABORT/.test(code)) return { code, message: 'AI 助手响应超时，请稍后重试。', retryable: true };
   if (/CIRCUIT_OPEN/.test(code)) return { code, message: 'AI 助手暂时繁忙，请约 30 秒后重试。', retryable: true };
   if (/HTTP_401|HTTP_403/.test(code)) return { code, message: 'AI 服务暂不可用，请联系管理员检查配置。', retryable: true };
   if (/HTTP_429/.test(code)) return { code, message: 'AI 助手当前请求较多，请稍后重试。', retryable: true };
