@@ -1,6 +1,6 @@
 {
   "name": "globalcrm-desktop",
-  "version": "3.2.1",
+  "version": "3.2.2",
   "author": "GlobalCRM",
   "description": "GlobalCRM Windows 单机全功能工作台（内置本机数据库、知识库向量检索与社媒实时翻译）",
   "private": true,
@@ -20,6 +20,7 @@
   "build": {
     "appId": "com.globalcrm.desktop",
     "productName": "GlobalCRM",
+    "afterPack": "./scripts/after-pack-icon.cjs",
     "compression": "normal",
     "directories": {
       "output": "release"

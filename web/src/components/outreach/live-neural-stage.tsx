@@ -34,13 +34,14 @@ export interface LiveNeuralStageProps {
   mailboxReady?: boolean;
   mailboxWarmupText?: string;
   actionNeededCount?: number;
+  pausedCount?: number;
   eligibleCount?: number;
   onPullProspects: () => void;
   onToggleAutoPull: (next: boolean) => void;
   onForceResumePaused: () => void;
   onToggleRunning: () => void;
   onOpenSettings: () => void;
-  onSelectQueueFilter?: (filter: 'all' | 'action_needed' | 'paused') => void;
+  onSelectQueueFilter?: (filter: 'active' | 'today' | 'all' | 'action_needed' | 'paused') => void;
   onRefresh: () => void;
 }
 
@@ -244,6 +245,7 @@ export function LiveNeuralStage({
   mailboxReady,
   mailboxWarmupText,
   actionNeededCount = 0,
+  pausedCount: pausedCountProp,
   eligibleCount = 0,
   onPullProspects,
   onToggleAutoPull,
@@ -425,7 +427,7 @@ export function LiveNeuralStage({
   const outcomes = telemetry?.recentOutcomes ?? [];
   const signals = telemetry?.signals ?? [];
 
-  const pausedCount = pipe?.pausedCount ?? 0;
+  const pausedCount = pausedCountProp ?? pipe?.pausedCount ?? 0;
   const totalNeedsAttention = Math.max(pausedCount, actionNeededCount);
   const poolReadyCount = (pool?.availableCount ?? 0) + eligibleCount;
 

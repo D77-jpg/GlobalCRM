@@ -115,7 +115,7 @@ function resolveAppVersion(): string {
   } catch {
     // Fallback when bundled without adjacent package.json
   }
-  return process.env.npm_package_version || '3.2.1';
+  return process.env.npm_package_version || '3.2.2';
 }
 
 const APP_VERSION = resolveAppVersion();

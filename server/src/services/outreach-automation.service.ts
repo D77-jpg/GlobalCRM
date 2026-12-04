@@ -1642,7 +1642,22 @@ export async function getOutreachAutomationOverview(
     );
     let effectiveRowStatus = row.status;
     let effectivePauseOrigin = pauseOrigin;
-    if (shouldAutoUnblock) {
+    if (isRuleStopped && row.status === 'paused') {
+      staleErrorOps.push({
+        updateOne: {
+          filter: { _id: row._id, status: 'paused' },
+          update: {
+            $set: {
+              status: 'blocked',
+              lastError: (customerIneligibleReason || row.lastError || '客户已不在可开发状态').slice(0, 500),
+            },
+            $unset: { pauseOrigin: 1, pausedAt: 1, pausedReason: 1, recoveryContinuation: 1 },
+          },
+        },
+      });
+      effectiveRowStatus = 'blocked';
+      effectivePauseOrigin = undefined;
+    } else if (shouldAutoUnblock) {
       staleErrorOps.push({
         updateOne: {
           filter: { _id: row._id, status: row.status },
@@ -4770,11 +4785,6 @@ export async function getOutreachLiveTelemetry(actor: AuthUser, targetUserId?: s
       .lean(),
   ]);
 
-  const activeEnrollments = enrollments.filter((e) => e.status === 'active');
-  const pausedEnrollments = enrollments.filter((e) => e.status === 'paused');
-  const blockedEnrollments = enrollments.filter((e) => e.status === 'blocked');
-  const completedEnrollments = enrollments.filter((e) => e.status === 'completed');
-
   const relatedCustomerIds = [
     ...new Set([
       ...enrollments.slice(0, 150).map((e) => String(e.customerId)),
@@ -4785,10 +4795,22 @@ export async function getOutreachLiveTelemetry(actor: AuthUser, targetUserId?: s
   ];
   const customerRows = relatedCustomerIds.length
     ? await Customer.find({ _id: { $in: relatedCustomerIds }, projectId: config.projectId })
-        .select('_id name company country timezone status')
+        .select('_id name company country timezone status ownerId outreachRepliedAt outreachAbandonedAt')
         .lean()
     : [];
   const custMap = new Map(customerRows.map((c) => [String(c._id), c]));
+
+  const isTelemetryCustomerEligible = (customerId: unknown): boolean => {
+    const c = custMap.get(String(customerId));
+    if (!c) return false;
+    if (String(c.ownerId ?? '') !== String(config.userId)) return false;
+    if (c.outreachRepliedAt || c.outreachAbandonedAt) return false;
+    return AUTO_TARGET_STATUSES.includes(c.status as (typeof AUTO_TARGET_STATUSES)[number]);
+  };
+  const activeEnrollments = enrollments.filter((e) => e.status === 'active' && isTelemetryCustomerEligible(e.customerId));
+  const pausedEnrollments = enrollments.filter((e) => e.status === 'paused' && isTelemetryCustomerEligible(e.customerId));
+  const blockedEnrollments = enrollments.filter((e) => e.status === 'blocked' || (e.status === 'paused' && !isTelemetryCustomerEligible(e.customerId)));
+  const completedEnrollments = enrollments.filter((e) => e.status === 'completed');
 
   // Aggregate real buyer countries & timezones for the 3D Global Earth stage
   const geoAgg = new Map<

@@ -147,7 +147,7 @@ async function checkForUpdates({
   const url = `${apiBaseUrl.replace(/\/+$/, '')}/repos/${safeRepo}/releases/latest`;
   const headers = {
     Accept: 'application/vnd.github+json',
-    'User-Agent': `GlobalCRM-Desktop/${currentVersion || '3.2.1'}`,
+    'User-Agent': `GlobalCRM-Desktop/${currentVersion || '3.2.2'}`,
   };
 
   const controller = new AbortController();
