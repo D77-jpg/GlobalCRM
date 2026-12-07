@@ -1,0 +1,12 @@
+GlobalCRM Public Showcase & Open-Core Repository
+Copyright (c) 2026 GlobalCRM. All rights reserved.
+
+1. Core Commercial Product
+The core GlobalCRM application, proprietary backend, AI orchestration workflows,
+and standalone installers are closed-source commercial software maintained in a
+private repository. All rights are reserved unless explicitly granted in writing.
+
+2. Upcoming Open-Core Modules
+Standalone utility packages and open-source components published in this
+repository in the future will each include an explicit OSI-approved open-source
+license file (such as MIT or Apache-2.0) in their respective package directories.
