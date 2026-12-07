@@ -1,216 +1,237 @@
 <div align="center">
 
-<picture>
-  <img src="assets/logo.svg" alt="GlobalCRM Logo" width="104" height="104" />
-</picture>
+<a href="https://github.com/D77-jpg/GlobalCRM">
+  <img src="assets/hero-banner.jpg" alt="GlobalCRM — AI-Powered Local-First B2B Trade OS" width="100%" />
+</a>
 
-# GlobalCRM
+<br />
 
-### AI-Powered Local-First B2B Trade & Autonomous Outreach Operating System
-**面向跨境 B2B 外贸团队的本地优先 AI 客户开发、全渠道沟通与成交操作系统**
+<h1>GlobalCRM</h1>
 
 <p>
-  <a href="#系统全景架构">系统架构</a> •
-  <a href="#九大核心实力">九大核心实力</a> •
-  <a href="#完整功能矩阵">功能矩阵</a> •
-  <a href="#安全与工程底座">安全与底座</a> •
-  <a href="#english-overview">English</a> •
-  <a href="#open-core-开源路线图">开源计划</a> •
-  <a href="#交流与合作">联系合作</a>
+  <strong>会主动工作的 AI 外贸销售伙伴 · AI-Powered Local-First B2B Trade OS</strong><br />
+  集 4 视图自动开发驾驶舱、买方时区精准触达、双语邮件副驾驶、WhatsApp 实时翻译、<br />
+  本地离线 RAG 知识库与双模式 RFQ 报价于一体的私有化外贸成交操作系统
 </p>
 
-![Version](https://img.shields.io/badge/Release-v3.2.2-6B5BFF?style=flat-square)
-![Desktop](https://img.shields.io/badge/Desktop-Windows%20Standalone%20(Electron%2035)-1F1738?style=flat-square)
-![Server](https://img.shields.io/badge/Deployment-Docker%20Multi--Tenant%20%7C%20Local--First-0EA5E9?style=flat-square)
-![RAG](https://img.shields.io/badge/AI%20Knowledge-Offline%20ONNX%20%2B%20sqlite--vec-FF8A6B?style=flat-square)
-![Protocol](https://img.shields.io/badge/Integration-OpenAPI%20v1%20%7C%20HMAC%20Webhook%20%7C%20OIDC-10B981?style=flat-square)
+<p>
+  <a href="https://github.com/D77-jpg/GlobalCRM/stargazers"><img src="https://img.shields.io/github/stars/D77-jpg/GlobalCRM?style=for-the-badge&color=6B5BFF&labelColor=1F1738" alt="GitHub Stars" /></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/Release-v3.2.2-FF8A6B?style=for-the-badge&labelColor=1F1738" alt="Release v3.2.2" /></a>
+  <a href="#local-first-架构与企业级安全"><img src="https://img.shields.io/badge/Local--First-Windows%20%2B%20Docker-10B981?style=for-the-badge&labelColor=1F1738" alt="Local-First" /></a>
+  <a href="https://github.com/D77-jpg/GlobalCRM/discussions"><img src="https://img.shields.io/badge/Community-Discussions-38BDF8?style=for-the-badge&labelColor=1F1738" alt="Discussions" /></a>
+</p>
 
-> **一个会主动工作的 AI 销售伙伴。**  
-> Built from real-world export sales workflows — unifying 4-view autonomous outreach, buyer-timezone scheduling, bilingual Mail Copilot, WhatsApp live translation, customs intelligence, offline local RAG, dual-mode RFQ quoting, and enterprise security in one private workspace.
+<p>
+  <a href="#-4-视图自动开发驾驶舱">4 视图驾驶舱</a> &nbsp;·&nbsp;
+  <a href="#-双语邮件副驾驶--whatsapp-实时翻译">双语邮件 & 社媒</a> &nbsp;·&nbsp;
+  <a href="#-为什么选择-globalcrm">方案对比</a> &nbsp;·&nbsp;
+  <a href="#-local-first-架构与企业级安全">架构与安全</a> &nbsp;·&nbsp;
+  <a href="#-open-core-开源路线图">Open-Core 计划</a> &nbsp;·&nbsp;
+  <a href="#-english-overview">English</a>
+</p>
 
 </div>
 
 ---
 
-## 为什么打造 GlobalCRM？
-
-传统跨境 B2B 外贸团队每天都在“多工具割裂”中消耗大量时间：线索在表格里、海关数据在第三方网站、开发信靠人工复制粘贴、WhatsApp 聊天靠切窗口翻译、产品参数翻 PDF、做报价切 Excel、用通用 AI 聊天框还经常编造错误价格与交期。
-
-**GlobalCRM** 是一套历时深度打磨的 **全链路 B2B 外贸 AI 操作系统**：
-- **让 AI 真正按外贸规律替业务员持续开发客户**（自动领客 → 官网调研 → 依据知识库写信 → 买方工作日时段发送 → 回信自动停表转人工）；
-- **让业务员聚焦高价值谈单与成交**（双语邮件副驾驶、社媒实时翻译工作台、RFQ 报价与样品履约）；
-- **让企业数据 100% 留在自己手里**（本地优先单机桌面端 + 私有 Docker 多租户部署 + 本地离线向量知识库）。
+> **外贸业务员每天不该被切窗口、复制粘贴和 AI 胡编交期拖垮。**  
+> **GlobalCRM** 把线索挖掘、官网调研、海关情报、自动开发、邮件与 WhatsApp 沟通、离线知识库、报价 PDF 和样品履约收拢在一个**数据 100% 留在团队本地**的工作台里——AI 负责持续开发客户，业务员专注谈单与成交。
 
 ---
 
-## 系统全景架构
-
-```mermaid
-flowchart LR
-  subgraph IN["多源商机与情报输入"]
-    P1["高分线索池<br/>Excel / 公共池"]
-    P2["目标官网情报<br/>自动抓取分析"]
-    P3["海关贸易数据<br/>采购归因分析"]
-    P4["独立站 / 平台询盘<br/>API v1 / 阿里解析"]
-  end
-
-  subgraph CORE["Local-First AI 业务引擎 & 确定性护栏"]
-    RAG["本地离线 RAG 知识库<br/>PDF/Word/Excel/OCR<br/>ONNX + sqlite-vec 混合检索"]
-    GUARD["业务政策与 4 条硬红线护栏<br/>品牌话术卡 / 引用溯源 / 静默自愈"]
-    SCHED["买方时区排程引擎<br/>国家/IANA 时区 + 邮箱预热控频"]
-  end
-
-  subgraph WORK["一线业务员全场景工作台"]
-    W1["自动开发 4 视图驾驶舱<br/>暖白/暗夜拓扑 · 3D 办公厅 · 3D 地球"]
-    W2["三栏双语邮件副驾驶<br/>IMAP/SMTP · 同步滚动 · 多策略草稿"]
-    W3["社媒多渠道翻译台<br/>WhatsApp 独立隔离会话 + 实时互译"]
-    W4["产品库 · 核价 · RFQ 报价 · 样品履约<br/>品牌 PDF 报价单 · 商机看板"]
-  end
-
-  subgraph INFRA["企业级部署与安全底座"]
-    D1["Windows 单机离线桌面端<br/>内置便携库 + 卡片式 R2 私有 OTA"]
-    D2["Docker 多租户私有部署<br/>组织/项目隔离 · 加密存储 · OIDC/Webhook"]
-  end
-
-  IN --> CORE --> WORK --> INFRA
-```
-
----
-
-## 九大核心实力
-
-### 1. 全屏四视图「自动开发」实时驾驶舱（v3.2 旗舰体验）
-把原本看不见的后台自动化流程，做成业务员一眼看懂的实时指挥台，支持 **4 套视图自由切换**：
-- **暖白 / 暗夜全链路拓扑视图**：12 大核心节点（线索池、官网情报、知识库、智能领客、自动写信、4 红线护栏、买方时区定时发信、回信监测、邮箱直发、双语协同、CRM 台账）实时脉动与数据流可视化，点击任意节点即刻筛选下方对应客户队列。
-- **3D 外贸办公大厅（Three.js）**：将领客、写信、风控、排程四大 AI 角色具象为实时协作的 3D 数字销售团队大厅。
-- **NASA 3D 全球昼夜地球沙盘**：基于客户真实国家与 IANA 时区呈现全球光照昼夜线、买方分布热区与外贸开发航线。
-- **时间优先的「进行中 / 今日动态」队列**：默认优先展示正在推进的客户并按发送/计划时间排序，配以醒目的时间胶囊（`今日 HH:mm 已发` / `今日 HH:mm 待发` / `预计 MM-DD HH:mm`），当天开发进度一目了然。
-
-### 2. 买方时区自动排程 + 「仅 4 条红线」零卡死护栏
-- **自动领客补位 & 3 步递进序列**：自动从高分有效邮箱线索池领客入队，按节拍推进第 1 / 2 / 3 封个性化开发信；**一旦监测到客户回信、退订或转人工，系统秒级自动停表**，绝不打扰已进入谈单阶段的客户。
-- **买方本地工作日窗口**：自动识别客户国家与 IANA 时区（完整处理夏令时），只在买方当地时间工作日黄金时段发信，配合邮箱预热（Warmup）与同域名每日限流，保护企业邮箱域信誉。
-- **仅守 4 条业务硬红线 + 后台静默自愈**：
-  1. 空正文或未替换占位符；
-  2. 客户已回复 / 退订 / 硬退信 / 拒收；
-  3. 跨客户/跨邮箱串号冲突；
-  4. 未经授权的价格承诺、折扣优惠或免费寄样承诺。
-  - 其余段落过长、模型瞬时波动等非致命问题由后台自动静默修复与退避重试，彻底告别“动不动卡死等人点”的伪自动化。
-
-### 3. 三栏双语邮件工作台 & AI 副驾驶（Mail Copilot）
-- **双向同步与线程聚合**：支持个人业务邮箱独立加密接入（IMAP / POP3 / SMTP），自动聚合往来线程，长历史邮件自动裁剪引用噪音。
-- **中英双语对照 + 同步滚动审校**：外文收信自动提供清晰中文对照；AI 写信与回信支持多场景策略选择（初次破冰、跟进追单、澄清规格、推进样品/报价等）、评分拆解与品牌固定签名防重复保留。
-- **企业级发信合规**：内置域名 SPF / DKIM / DMARC 体检、RFC 8058 一键退订头、可见退订链接、退订与硬退信自动抑制名单、发送状态核实与失败安全重试。
-
-### 4. 社媒多渠道工作台 & 侧边实时互译
-- 桌面端内置独立隔离会话的 **社媒工作台（支持 WhatsApp 等主流外贸沟通渠道）**，不串号、不丢登录态。
-- 提供 **侧边实时自动翻译与一键发送辅助**，业务员用中文思考即可秒级输出自然地道的外贸英文回复，并与 CRM 客户档案、邮件和报价记录打通。
-- 同时支持 **阿里巴巴等平台询盘邮件自动解析入池**，避免多渠道询盘漏跟。
-
-### 5. 潜客挖掘、官网自动调研 & 海关贸易情报
-- **搜索画像与线索池管理**：支持按行业/国家/关键词沉淀线索池、公共池领客与退回、Excel 批量导入与智能查重。
-- **目标官网自动抓取调研**：自动提炼潜在买家的核心产品线、定位与采购线索，为 AI 写信提供真实个性化切入点，告别千篇一律的模板群发。
-- **海关贸易数据与 AI 归因**：支持海关贸易记录导入、多维检索、互动追踪与 AI 采购规律归因分析。
-- **每日跟进工作流（Daily Work & Deal Briefing）**：聚焦「社媒破冰 / 找采购负责人 / 推进报价」等高价值人工动作，每日自动生成重点客户简报与商机提醒。
-
-### 6. 本地离线 RAG 企业知识库 & 确定性事实约束
-- **完全离线、零数据外泄**：内嵌离线文档解析栈（支持 PDF、Word、Excel 与扫描件 **RapidOCR** 识别）与本地 **ONNX Embedding + Reranker + `sqlite-vec` 混合检索**。
-- **审核发布机制与引用溯源**：支持草稿修订与正式发布版本分离、品牌行业话术卡（Brand Playbook）导入导出、条件生效策略（MOQ / 交期 / 证书适用范围）；AI 生成草稿优先锚定已核准企业资料，杜绝编造交期、价格或认证资质。
-
-### 7. 产品目录、供应商核价、双模式报价/RFQ & 样品履约
-- **产品与核价体系**：完整管理产品 SKU、缩略图、MOQ、阶梯参考价与供应商成本核价面板。
-- **双模式报价 / RFQ 工作台**：支持快速报价与规范 RFQ 报价流、历史比价、版本追踪与多币种品牌 **PDF 报价单**自动渲染（支持中文字体嵌入、草稿水印与 ETag 缓存）。
-- **商机看板与样品履约**：可视化商机阶段看板（Deal Board）、样品单管理与出运履约记录，覆盖从开发信到成交出货的完整链路。
-
-### 8. Windows 单机全功能桌面端 & 私有极速 OTA 更新
-- **真正开箱即用的 Local-First 桌面端（Electron 35）**：单安装包内置便携 MongoDB、隔离 Python OCR 解析环境、本地 ONNX 语义模型与 Web/Server 全栈服务，业务员双击安装即用，零运维门槛。
-- **全新品牌视觉与卡片式自动更新**：无边框紫色品牌卡片更新窗口，展示版本跃迁、更新亮点、渐变进度条、实时网速（MB/s）与 **SHA-256 强制完整性校验**；覆盖升级 100% 自动保留本机业务数据、知识库索引与社媒登录态。
-- **私有高速分发通道**：支持基于 **Cloudflare R2 私有存储桶 + Worker 令牌鉴权** 的独立私有更新源，实现国内免代理高速更新，同时彻底隔离外网访问。
-- **单业务加密拆分与本机部署工具链**：支持将多项目主库按业务线一键导出独立加密数据包，业务电脑一键导入即拥有完全隔离的独立工作空间。
-
-### 9. 企业级多租户安全架构 & GlobalSite 开放生态协议
-- **组织 / 项目双层租户强隔离**：全模型注入租户隔离插件，配合细粒度 RBAC 角色（平台运营 / 组织管理员 / 项目管理员 / 销售 / 只读）。
-- **纵深安全防护**：邮箱授权码、AI Key 与渠道凭据均采用独立用途派生的 **AES-256-GCM** 静态加密；Web 端采用 HttpOnly Cookie + Double-Submit CSRF + 显式项目上下文头；私有附件全程鉴权流式访问。
-- **完整对外生态集成协议（OpenAPI v1）**：
-  - **公开只读接口**：仅暴露经运营审核公开的产品与企业资料，默认隔离内部价格策略与话术；
-  - **自助服务凭证管理**：项目级 Scope 权限控制、宽限期无缝轮换与即时吊销；
-  - **幂等询盘写入**：支持外部独立站询盘幂等落库、防 SSRF 私有附件安全拉取与待审回复草稿生成；
-  - **签名 Webhook 推送**：原始报文 HMAC-SHA256 签名（±300s 防重放）、公网 HTTPS + DNS 固定防 SSRF、失败重试与审计；
-  - **OAuth2 + PKCE S256 / OIDC 身份提供端**：标准协议实现与业务服务凭证彻底隔离。
-
----
-
-## 完整功能矩阵
-
-| 业务域 | 已上线核心模块 |
-| :--- | :--- |
-| **自动开发引擎** | 4 视图实时驾驶舱（暖白/暗夜拓扑、3D 办公厅、3D 地球）、线索池自动领客、买方时区排程、3 步递进序列、今日动态队列、4 红线护栏、回信自动停表 |
-| **潜客与情报** | 搜索画像、公共池领退、目标官网自动调研、海关贸易数据导入与 AI 归因、Excel 批量导入与查重 |
-| **客户与商机** | 客户 360° 档案、联系人、标签、优先级、活动时间线、商机阶段看板、每日重点工作简报（Daily Work / Deal Briefing）、私有附件管理 |
-| **邮件与合规** | IMAP/POP3/SMTP 双向邮件中心、三栏双语 AI 副驾驶、同步滚动审校、定时发送、模板与占位符、品牌签名防重复、SPF/DKIM/DMARC 检查、邮箱预热、退订抑制名单 |
-| **社媒与全渠道** | 独立隔离会话 WhatsApp 社媒工作台、侧边实时自动翻译与一键回填、阿里巴巴询盘邮件自动解析入池 |
-| **产品与成交** | 产品库（SKU / MOQ / 阶梯价）、供应商成本核价、双模式报价 / RFQ 工作台、多币种品牌 PDF 报价单、历史比价、样品单与出运履约跟踪 |
-| **企业知识与 AI** | 多 AI Provider 管理（OpenAI 兼容 / DeepSeek / GLM 等）、离线文档/OCR 解析、本地 ONNX + `sqlite-vec` 混合检索与 Reranker 精排、品牌行业话术卡、离线/在线写作质量评测 |
-| **桌面与私有部署** | Windows 一键离线桌面端（Electron 35）、全新品牌 Logo 与卡片式 OTA 更新、Cloudflare R2 私有鉴权更新源、Docker Compose 生产编排、单业务加密拆分导入导出 |
-| **组织与开放集成** | 组织/项目多租户隔离、RBAC 权限体系、套餐计量、OpenAPI v1 服务凭证/询盘/HMAC Webhook、OAuth2 + PKCE / OIDC 身份提供端 |
-
----
-
-## 安全与工程底座
-
-| 维度 | 技术架构与工程实践 |
-| :--- | :--- |
-| **前端工作台** | React 18 · TypeScript · Vite · Tailwind CSS · Radix UI · Zustand · Three.js（3D 办公厅 & 3D 全球地球） |
-| **服务端与后台** | Node.js `>= 22.12` · Express · TypeScript · Mongoose 8 · Zod 4 · 独立后台 Worker 进程解耦 |
-| **数据与本地检索** | MongoDB 7/8（副本集事务 + 版本化迁移 `001`–`018`）· Python 3.12 · RapidOCR · ONNX Runtime · `sqlite-vec` |
-| **桌面分发与更新** | Electron 35 · 纯 JS `resedit` PE 图标/元数据写入 · Cloudflare R2 + Worker 私有令牌鉴权 OTA · SHA-256 强制校验 |
-| **安全与治理** | 多租户插件强隔离 · AES-256-GCM 凭据加密 · HttpOnly Cookie + CSRF · SSRF 防护 · 结构化审计日志 · 自动化安全与契约回归门禁 |
-
----
-
-## English Overview
-
-**GlobalCRM** is a production-grade, **local-first AI B2B Trade & Autonomous Outreach Operating System** built for cross-border export sales teams.
-
-- **4-View Full-Screen Outreach Cockpit**: Real-time Light/Dark pipeline topology, a 3D Trade Office collaboration stage (Three.js), and a 3D Global Day/Night Earth visualizer mapped to real buyer countries and IANA timezones.
-- **Buyer-Timezone Automation with 4 Strict Redlines**: Auto-pulls qualified leads, sends 3-step personalized outreach strictly within each buyer's local business hours (DST-aware), stops immediately on reply or unsubscribe, and enforces 4 deterministic redlines while silently self-healing formatting or transient provider errors.
-- **Bilingual Mail Copilot & Social Translation Workbench**: Three-pane IMAP/SMTP email client with synchronized bilingual review, strategy-based AI reply drafting, domain deliverability checks, plus an isolated WhatsApp social workbench with side-by-side live translation.
-- **Offline Local RAG & Policy Grounding**: Bundles offline document/OCR parsing (PDF/Word/Excel/RapidOCR) with local ONNX embeddings, reranking, and `sqlite-vec` hybrid retrieval so proprietary specs and pricing never leave the team's infrastructure.
-- **End-to-End Quoting & Trade Intelligence**: Product catalog, supplier cost checking, dual-mode RFQ quoting with branded PDF generation, sample & shipment fulfillment tracking, website research, and customs trade intelligence.
-- **Dual Deployment (Windows Standalone + Multi-Tenant Docker)**: Zero-dependency Windows installer with a branded card-style OTA updater backed by private Cloudflare R2 + Worker token authentication, alongside multi-tenant Docker Compose deployment with OpenAPI v1, HMAC Webhooks, and OAuth2/OIDC support.
-
----
-
-## 版本演进里程碑
-
-- **`v3.2.2`（2026-12）**：时间优先的「进行中 / 今日动态」自动开发队列与时间胶囊、桌面 `.exe` 品牌图标与元数据写入、Cloudflare R2 私有高速更新通道落地。
-- **`v3.2.1`（2026-12）**：全新 GlobalCRM AI 销售伙伴品牌视觉全端换装、无边框卡片式自动更新窗口、4 条红线零死锁与后台静默自愈、全站业务员交互去技术化。
-- **`v3.2.0`（2026-12）**：全屏四视图自动开发驾驶舱（暖白/暗夜拓扑、3D 办公厅、NASA 3D 地球）、线索池自动领客补位、双语回复同步滚动升级。
-- **`v3.1.0`（2026-12）**：Windows 单机全功能离线桌面端与社媒多渠道实时翻译工作台上线。
-- **`v2.7.0`（2026-11）**：AI 邮件副驾驶、本地离线 RAG 知识库、双模式报价/RFQ、海关贸易数据归因、单业务加密拆分部署与对外 OpenAPI / Webhook / OIDC 生态完备。
-
-完整产品演进记录见：[CHANGELOG.md](CHANGELOG.md)。
-
----
-
-## Open-Core 开源路线图
-
-GlobalCRM 的核心商业工作台目前作为私有产品持续迭代；与此同时，我们计划陆续将系统中**高度通用、独立解耦的基础组件**以开源形式回馈社区：
-
-- [ ] **Buyer Timezone & Workday Scheduler**：面向跨境外贸的买方国家 / IANA 时区与夏令时工作日发信窗口计算库（TypeScript）
-- [ ] **B2B Reply & Unsubscribe Classifier**：面向外贸开发信的回信 / 自动回复 / 退订 / 硬退信轻量识别引擎
-- [ ] **Electron Branded Card Updater**：美观的无边框卡片式 Windows 自动更新器 + Cloudflare R2 私有鉴权 Worker 模板
-- [ ] **Offline Document OCR + ONNX Hybrid RAG Starter**：开箱即用的本地离线文档解析 + `sqlite-vec` 混合检索脚手架
-
-> 如果你也看好 **AI + 跨境外贸 / Local-First 桌面应用 / B2B 自动化销售**，欢迎点亮右上角 **Star ⭐** 关注后续开源组件发布与产品动态！
-
----
-
-## 交流与合作
-
-- **产品讨论与建议**：欢迎前往 [GitHub Discussions](https://github.com/D77-jpg/GlobalCRM/discussions) 或 [Issues](https://github.com/D77-jpg/GlobalCRM/issues) 交流外贸 AI 实践与需求
-- **版本更新记录**：查看 [CHANGELOG.md](CHANGELOG.md)
-- **商务合作 / 团队试用**：欢迎通过 GitHub 主页或 Discussions 留言联系
+## ✨ 4 视图自动开发驾驶舱
 
 <div align="center">
-  <sub>GlobalCRM — AI-Powered Local-First B2B Trade OS · Built with craft for export sales teams © 2026</sub>
+  <img src="assets/showcase-cockpit.jpg" alt="GlobalCRM 4-View Autonomous Outreach Cockpit" width="100%" />
+</div>
+
+<br />
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🌊 暖白 / 暗夜 12 节点实时拓扑</h3>
+      <p>线索池 → 官网情报 → 知识库 → 自动写信 → 4 红线护栏 → 买方时区定时发信 → 回信监测全程可视化，点击任意节点即刻定位对应客户队列。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>🏢 3D 外贸办公大厅 &amp; 3D 全球地球</h3>
+      <p>内置 Three.js <b>3D 办公协作大厅</b>与 <b>NASA 昼夜地球沙盘</b>，按买方真实国家与 IANA 时区动态呈现全球工作窗口与开发航线。</p>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <h3>🛡️ 「仅 4 条红线」零卡死护栏</h3>
+      <p>只拦截<b>空正文/占位符、已回复/退订拒收、跨客户串号、未授权价格/优惠/寄样承诺</b>；其余排版与瞬时波动后台静默自愈，客户一旦回信立即停表转人工。</p>
+    </td>
+    <td width="50%" valign="top">
+      <h3>⏱️ 时间优先「进行中 / 今日动态」队列</h3>
+      <p>高分线索自动领客补位、3 步递进发信、买方工作日窗口 + 邮箱预热控频；醒目时间胶囊（<code>今日 HH:mm 已发</code> / <code>今日 HH:mm 待发</code>）让当天进度一目了然。</p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 💬 双语邮件副驾驶 & WhatsApp 实时翻译
+
+<div align="center">
+  <img src="assets/showcase-omnichannel.svg" alt="GlobalCRM Bilingual Mail Copilot & WhatsApp Live Translation" width="100%" />
+</div>
+
+<br />
+
+<table>
+  <tr>
+    <td width="33.3%" valign="top">
+      <h4>✉️ 三栏双语邮件副驾驶</h4>
+      <p>IMAP/SMTP 双向同步、长线程去噪裁剪、<b>EN ↔ 中文同步滚动审校</b>、多策略 AI 回复草稿与引用溯源，支持品牌固定签名防重复。</p>
+    </td>
+    <td width="33.3%" valign="top">
+      <h4>🟢 隔离会话 WhatsApp 实时互译</h4>
+      <p>内置独立隔离社媒会话，中文输入秒转地道外贸英文、外文来信自动侧边译文，支持<b>阿里询盘邮件自动解析入池</b>，全渠道统一沉淀 360° 客户时间线。</p>
+    </td>
+    <td width="33.3%" valign="top">
+      <h4>📬 企业级发信合规与送达保护</h4>
+      <p>内置 <b>SPF / DKIM / DMARC</b> 域名体检、邮箱预热限流、RFC 8058 一键退订头、退订与硬退信自动抑制名单，持续保护主域名发信信誉。</p>
+    </td>
+  </tr>
+</table>
+
+---
+
+## ⚖️ 为什么选择 GlobalCRM？
+
+| 核心能力 | 传统外贸软件 / 表格拼装 | 通用 AI 聊天框 | **GlobalCRM v3.2** |
+| :--- | :---: | :---: | :---: |
+| 买方国家 / IANA 时区自动开发（含回信自动停表） | ❌ | ❌ | **✅ 全链路闭环 + 4 视图监控** |
+| 确定性 4 红线防胡编（价格 / 交期 / 寄样 / 退订） | ❌ | ❌ | **✅ 政策护栏 + 知识库引用溯源** |
+| 企业 PDF / Word / Excel / 扫描件 OCR 离线知识库 | ❌ | ⚠️ 需上传公有云 | **✅ 本地 ONNX + `sqlite-vec` 全离线** |
+| 双语邮件副驾驶 + WhatsApp 实时互译统一时间线 | ⚠️ 多软件割裂 | ❌ | **✅ 一体化工作台 + 阿里询盘解析** |
+| 官网自动调研 + 海关贸易数据归因 + 每日简报 | ⚠️ 单独付费订阅 | ❌ | **✅ 内置原生联动** |
+| 产品核价 + 双模式 RFQ 报价 + 品牌 PDF + 样品履约 | ⚠️ 模板僵硬 | ❌ | **✅ 版本比价 + 多币种 PDF + 看板** |
+| 零运维桌面安装 + 私有高速更新 + 100% 数据主权 | ❌ SaaS 托管 | ❌ 数据在云端 | **✅ Windows 离线包 + R2 私有 OTA / Docker** |
+
+---
+
+## 🏗️ Local-First 架构与企业级安全
+
+<div align="center">
+  <img src="assets/showcase-architecture.jpg" alt="GlobalCRM Local-First Offline RAG, Desktop OS & Private Cloud Architecture" width="100%" />
+</div>
+
+<br />
+
+<table>
+  <tr>
+    <td width="33.3%" valign="top">
+      <h4>🧠 本地离线 RAG 引擎</h4>
+      <p>内嵌 Python 文档解析、<b>RapidOCR</b> 与本地 <b>ONNX Embedding + Reranker + <code>sqlite-vec</code></b> 混合检索，报价单与工厂参数全程不离开本地。</p>
+    </td>
+    <td width="33.3%" valign="top">
+      <h4>💻 零依赖桌面 OS &amp; 私有 OTA</h4>
+      <p>Electron 35 单安装包集成便携 MongoDB 与全套运行环境；无边框品牌卡片更新窗口接入 <b>Cloudflare R2 + Worker 口令鉴权</b>，国内直连高速更新且防外人下载。</p>
+    </td>
+    <td width="33.3%" valign="top">
+      <h4>🔐 多租户隔离 &amp; 开放协议</h4>
+      <p>组织/项目双层租户隔离、<b>AES-256-GCM</b> 凭据加密、HttpOnly Cookie + CSRF，并原生提供 <b>OpenAPI v1、HMAC Webhook 与 OAuth2 / OIDC</b> 独立站集成能力。</p>
+    </td>
+  </tr>
+</table>
+
+<br />
+
+<details>
+<summary><b>📋 展开查看全站 9 大业务模块完整清单（34 工作台页面 · 42 业务接口域）</b></summary>
+
+<br />
+
+| 业务模块 | 已上线核心能力 |
+| :--- | :--- |
+| **自动开发引擎** | 4 视图实时驾驶舱（暖白/暗夜拓扑、3D 办公厅、3D 地球）、线索池自动领客、买方时区工作日排程、3 步递进序列、今日动态/进行中队列、4 红线护栏、回信自动停表 |
+| **潜客与贸易情报** | 搜索画像、公共池领退、目标官网自动调研、海关贸易数据导入查询与 AI 归因、Excel 批量导入与智能查重 |
+| **客户与商机管理** | 客户 360° 档案、联系人、标签、优先级、活动时间线、商机阶段看板（Deal Board）、每日重点跟进简报（Daily Work / Deal Briefing）、私有附件管理 |
+| **邮件中心与合规** | IMAP/POP3/SMTP 双向同步、三栏双语 AI 副驾驶、同步滚动审校、多策略回复、定时发送、模板占位符、品牌签名防重复、SPF/DKIM/DMARC 体检、邮箱预热、退订抑制名单 |
+| **社媒与全渠道** | 独立隔离会话 WhatsApp 社媒工作台、侧边实时自动互译与一键回填、阿里巴巴询盘邮件自动解析入池 |
+| **产品、报价与履约** | 产品目录（SKU / 缩略图 / MOQ / 阶梯价）、供应商成本核价、双模式报价 / RFQ 工作台、多币种品牌 PDF 报价单、历史比价、样品单与出运履约跟踪 |
+| **知识库与 AI 治理** | 多 AI Provider（OpenAI 兼容 / DeepSeek / GLM 等）、离线 PDF/Word/Excel/OCR 解析、本地 ONNX + `sqlite-vec` 混合检索、品牌行业话术卡、版本核准发布、离线/在线质量评测 |
+| **桌面端与私有部署** | Windows 单机离线桌面端（Electron 35）、全新品牌 Logo 与卡片式 OTA 更新、Cloudflare R2 私有鉴权更新源、Docker Compose 生产编排、单业务加密拆分导入导出 |
+| **组织权限与开放集成** | 组织/项目多租户强隔离、RBAC 角色体系、套餐计量、OpenAPI v1 公开读/服务凭证轮换/幂等询盘/HMAC-SHA256 防 SSRF Webhook、OAuth2 + PKCE S256 / OIDC 身份提供端 |
+
+</details>
+
+<details>
+<summary><b>🛠️ 展开查看技术底座与版本演进里程碑（v2.7 → v3.2.2）</b></summary>
+
+<br />
+
+- **前端工作台**：React 18 · TypeScript · Vite · Tailwind CSS · Radix UI · Zustand · Three.js
+- **服务端与数据**：Node.js `>= 22.12` · Express · TypeScript · Mongoose 8 · Zod 4 · MongoDB 7/8（副本集事务 + 版本化迁移 `001`–`018`）· 独立 Worker 进程
+- **离线 AI 栈**：Python 3.12 · RapidOCR · ONNX Runtime · `sqlite-vec`
+- **桌面分发栈**：Electron 35 · 纯 JS `resedit` PE 图标写入 · Cloudflare R2 + Worker 令牌鉴权 OTA · SHA-256 完整性校验
+
+| 版本 | 发布时间 | 里程碑亮点 |
+| :--- | :--- | :--- |
+| **`v3.2.2`** | 2026-12 | 时间优先「进行中 / 今日动态」队列与时间胶囊、`.exe` 品牌图标与元数据写入、Cloudflare R2 私有高速更新通道 |
+| **`v3.2.1`** | 2026-12 | 全新 GlobalCRM AI 销售伙伴品牌视觉全端换装、无边框卡片式自动更新窗口、4 红线零死锁与后台静默自愈 |
+| **`v3.2.0`** | 2026-12 | 全屏四视图自动开发驾驶舱（暖白/暗夜拓扑、3D 办公厅、NASA 3D 地球）、线索池自动领客补位、双语同步滚动 |
+| **`v3.1.0`** | 2026-12 | Windows 单机全功能离线桌面端与社媒多渠道实时翻译工作台 |
+| **`v2.7.0`** | 2026-11 | AI 邮件副驾驶、本地离线 RAG、双模式 RFQ 报价、海关贸易归因、单业务加密拆分部署与 OpenAPI / Webhook / OIDC |
+
+</details>
+
+<details>
+<summary><b>🌐 English Overview (Click to expand)</b></summary>
+
+<br />
+
+**GlobalCRM** is a production-grade, **local-first AI B2B Trade & Autonomous Outreach OS** engineered for cross-border export sales teams:
+
+- **4-View Full-Screen Outreach Cockpit**: Switch live between Light/Dark 12-node flow topology, a Three.js **3D Trade Office**, and a **3D Global Day/Night Earth** mapped to buyer timezones and trade routes.
+- **Buyer-Timezone Automation with 4 Strict Redlines**: Auto-pulls scored leads, sends 3-step sequences strictly within each buyer's local business hours (DST-aware), stops immediately on reply/unsubscribe, and enforces 4 deterministic redlines with silent background self-healing.
+- **Bilingual Mail Copilot & WhatsApp Live Translation**: Three-pane IMAP/SMTP workspace with synchronized EN/ZH review, policy-grounded AI reply strategies, deliverability checks (SPF/DKIM/DMARC), and isolated WhatsApp live translation synced to unified 360° timelines.
+- **Offline Local RAG & End-to-End Quoting**: Bundles offline document/OCR parsing (`RapidOCR`) + local `ONNX` embeddings/reranker + `sqlite-vec` hybrid retrieval alongside supplier pricing, dual-mode RFQ quoting, branded PDF generation, and sample/shipment fulfillment.
+- **Zero-Ops Desktop OS + Private Cloud**: Ships as a zero-dependency Electron 35 Windows standalone app with a branded card-style OTA updater powered by private **Cloudflare R2 + Worker token auth**, as well as multi-tenant Docker deployment with OpenAPI v1, HMAC Webhooks, and OAuth2/OIDC.
+
+</details>
+
+---
+
+## 🚀 Open-Core 开源路线图
+
+GlobalCRM 商业核心工作台目前处于私有化持续迭代阶段；我们计划逐步将以下**高通用、独立解耦的核心基础组件**开源回馈社区，欢迎通过 **Star ⭐** 与 **Discussions** 投票决定优先发布顺序：
+
+| 规划开源组件 | 解决的问题 | 状态 |
+| :--- | :--- | :---: |
+| **`buyer-timezone-scheduler`** | 跨境 B2B 国家 / IANA 时区 + 夏令时买方工作日发信窗口排程引擎（TypeScript） | `Planned` |
+| **`b2b-reply-guard`** | 外贸开发信回信 / 自动休假回复 / 退订 / 硬退信轻量确定性识别器 | `Planned` |
+| **`electron-branded-r2-updater`** | 无边框卡片式 Windows 更新窗口 + Cloudflare R2 私有口令鉴权 Worker 模板 | `Planned` |
+| **`local-onnx-rag-starter`** | 零云端依赖的 PDF/Word/Excel/OCR + ONNX + `sqlite-vec` 本地混合检索脚手架 | `Planned` |
+
+---
+
+## ⭐ Star History & 社区交流
+
+<div align="center">
+  <a href="https://star-history.com/#D77-jpg/GlobalCRM&Date">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=D77-jpg/GlobalCRM&type=Date&theme=dark" />
+      <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=D77-jpg/GlobalCRM&type=Date" />
+      <img alt="Star History Chart" src="https://api.star-history.com/svg?repos=D77-jpg/GlobalCRM&type=Date" width="680" />
+    </picture>
+  </a>
+</div>
+
+<br />
+
+<div align="center">
+  <p>
+    如果你也关注 <b>AI + 跨境外贸</b>、<b>Local-First 桌面应用</b> 或 <b>B2B 自动化销售系统</b>，<br />
+    欢迎点亮右上角 <b>Star ⭐</b> 支持项目成长，或在 <a href="https://github.com/D77-jpg/GlobalCRM/discussions"><b>Discussions</b></a> 交流想法与商务合作！
+  </p>
+  <p>
+    <a href="https://github.com/D77-jpg/GlobalCRM/discussions">💬 加入讨论</a> &nbsp;·&nbsp;
+    <a href="https://github.com/D77-jpg/GlobalCRM/issues">💡 提交建议</a> &nbsp;·&nbsp;
+    <a href="CHANGELOG.md">📜 更新日志</a>
+  </p>
+  <sub>Made with craft for global B2B export sales teams · GlobalCRM © 2026</sub>
 </div>

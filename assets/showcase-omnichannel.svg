@@ -1,0 +1,196 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 680" width="1280" height="680" role="img" aria-label="GlobalCRM Bilingual Mail Copilot and WhatsApp Live Translation">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#F6F4FF" />
+      <stop offset="52%" stop-color="#FBF9FF" />
+      <stop offset="100%" stop-color="#FFF5F1" />
+    </linearGradient>
+    <radialGradient id="glowViolet" cx="22%" cy="22%" r="45%">
+      <stop offset="0%" stop-color="#6B5BFF" stop-opacity="0.16" />
+      <stop offset="100%" stop-color="#6B5BFF" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="glowCoral" cx="84%" cy="76%" r="42%">
+      <stop offset="0%" stop-color="#FF8A6B" stop-opacity="0.18" />
+      <stop offset="100%" stop-color="#FF8A6B" stop-opacity="0" />
+    </radialGradient>
+    <linearGradient id="violetBtn" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#6B5BFF" />
+      <stop offset="100%" stop-color="#8B7BFF" />
+    </linearGradient>
+    <linearGradient id="coralBtn" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FF7A59" />
+      <stop offset="100%" stop-color="#FF9B7D" />
+    </linearGradient>
+    <linearGradient id="waHeader" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#059669" />
+      <stop offset="100%" stop-color="#10B981" />
+    </linearGradient>
+    <filter id="cardShadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#1F1738" flood-opacity="0.12" />
+    </filter>
+    <filter id="floatShadow" x="-14%" y="-12%" width="128%" height="132%">
+      <feDropShadow dx="0" dy="24" stdDeviation="26" flood-color="#1F1738" flood-opacity="0.18" />
+    </filter>
+  </defs>
+
+  <!-- Studio Canvas -->
+  <rect width="1280" height="680" rx="28" fill="url(#bgGrad)" />
+  <rect width="1280" height="680" rx="28" fill="url(#glowViolet)" />
+  <rect width="1280" height="680" rx="28" fill="url(#glowCoral)" />
+
+  <!-- Top Section Kicker -->
+  <rect x="52" y="34" width="218" height="30" rx="15" fill="#1F1738" />
+  <circle cx="71" cy="49" r="5" fill="#FF8A6B" />
+  <text x="86" y="54" fill="#FFFFFF" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="12.5" font-weight="600" letter-spacing="0.4">OMNICHANNEL WORKBENCH</text>
+  <text x="290" y="55" fill="#4C4468" font-family="Inter, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif" font-size="14" font-weight="500">Synchronized Bilingual Mail Copilot  ·  Isolated WhatsApp Live Translate</text>
+
+  <!-- Left Main Window: 3-Pane Bilingual Mail Copilot -->
+  <g filter="url(#cardShadow)">
+    <rect x="44" y="84" width="808" height="544" rx="20" fill="#FFFFFF" stroke="#E4DFF5" stroke-width="1.5" />
+    <!-- Window Chrome -->
+    <path d="M44 104 Q44 84 64 84 H832 Q852 84 852 104 V130 H44 Z" fill="#FAF9FF" />
+    <line x1="44" y1="130" x2="852" y2="130" stroke="#ECE8FA" stroke-width="1" />
+    <circle cx="70" cy="107" r="5.5" fill="#FF8A6B" />
+    <circle cx="88" cy="107" r="5.5" fill="#FBBF24" />
+    <circle cx="106" cy="107" r="5.5" fill="#34D399" />
+    <text x="132" y="112" fill="#1F1738" font-family="Inter, -apple-system, Segoe UI, sans-serif" font-size="13.5" font-weight="700">Bilingual Mail Copilot</text>
+    <rect x="296" y="95" width="114" height="24" rx="12" fill="#EEF0FF" />
+    <text x="312" y="111" fill="#5A4BFF" font-family="Inter, -apple-system, Segoe UI, sans-serif" font-size="11.5" font-weight="600">EN ↔ 中文 Sync</text>
+    <rect x="698" y="94" width="136" height="26" rx="13" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1" />
+    <circle cx="714" cy="107" r="4" fill="#10B981" />
+    <text x="725" y="111" fill="#047857" font-family="Inter, -apple-system, Segoe UI, sans-serif" font-size="11" font-weight="600">SPF · DKIM · DMARC</text>
+
+    <!-- Pane 1: Thread List -->
+    <line x1="238" y1="130" x2="238" y2="628" stroke="#EFEBF9" stroke-width="1" />
+    <rect x="60" y="146" width="162" height="72" rx="12" fill="#F3F0FF" stroke="#CFC7FF" stroke-width="1.2" />
+    <circle cx="82" cy="170" r="12" fill="#6B5BFF" />
+    <text x="77" y="174" fill="#FFFFFF" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="700">N</text>
+    <text x="102" y="168" fill="#1F1738" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="700">Nordic Studio</text>
+    <text x="102" y="185" fill="#6B5BFF" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="600">RFQ · Gift Boxes</text>
+    <rect x="70" y="196" width="54" height="14" rx="7" fill="#10B981" fill-opacity="0.14" />
+    <text x="78" y="206" fill="#047857" font-family="Inter, Segoe UI, sans-serif" font-size="9.5" font-weight="600">Replied</text>
+
+    <rect x="60" y="230" width="162" height="64" rx="12" fill="#FAFAFD" stroke="#F0EDF8" stroke-width="1" />
+    <circle cx="82" cy="254" r="12" fill="#FF8A6B" />
+    <text x="77" y="258" fill="#FFFFFF" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="700">A</text>
+    <text x="102" y="252" fill="#2E2649" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="600">Atelier Luxe</text>
+    <rect x="102" y="264" width="102" height="7" rx="3.5" fill="#E4DFF2" />
+    <rect x="102" y="277" width="72" height="6" rx="3" fill="#EFEBF9" />
+
+    <rect x="60" y="306" width="162" height="64" rx="12" fill="#FAFAFD" stroke="#F0EDF8" stroke-width="1" />
+    <circle cx="82" cy="330" r="12" fill="#38BDF8" />
+    <text x="77" y="334" fill="#FFFFFF" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="700">M</text>
+    <text x="102" y="328" fill="#2E2649" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="600">Maison Claire</text>
+    <rect x="102" y="340" width="92" height="7" rx="3.5" fill="#E4DFF2" />
+    <rect x="102" y="353" width="64" height="6" rx="3" fill="#EFEBF9" />
+
+    <rect x="60" y="382" width="162" height="64" rx="12" fill="#FAFAFD" stroke="#F0EDF8" stroke-width="1" />
+    <circle cx="82" cy="406" r="12" fill="#1F1738" />
+    <text x="77" y="410" fill="#FFFFFF" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="700">V</text>
+    <text x="102" y="404" fill="#2E2649" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="600">Verde Retail</text>
+    <rect x="102" y="416" width="96" height="7" rx="3.5" fill="#E4DFF2" />
+    <rect x="102" y="429" width="58" height="6" rx="3" fill="#EFEBF9" />
+
+    <!-- Pane 2: Side-by-Side Bilingual Thread -->
+    <line x1="606" y1="130" x2="606" y2="628" stroke="#EFEBF9" stroke-width="1" />
+    <text x="256" y="158" fill="#1F1738" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="700">Re: Custom Gift Box MOQ &amp; Lead Time</text>
+
+    <!-- Original EN Card -->
+    <rect x="256" y="176" width="332" height="156" rx="14" fill="#FAFAFD" stroke="#E8E3F6" stroke-width="1.2" />
+    <rect x="272" y="190" width="72" height="22" rx="11" fill="#1F1738" />
+    <text x="285" y="205" fill="#FFFFFF" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="700">ORIGINAL</text>
+    <text x="356" y="205" fill="#6D668A" font-family="Inter, Segoe UI, sans-serif" font-size="11">English Buyer Inquiry</text>
+    <text x="272" y="236" fill="#261E40" font-family="Inter, Segoe UI, sans-serif" font-size="12.5" font-weight="500">“Could you share MOQ and production lead</text>
+    <text x="272" y="256" fill="#261E40" font-family="Inter, Segoe UI, sans-serif" font-size="12.5" font-weight="500">time for 2,000 rigid velvet-lined boxes with</text>
+    <text x="272" y="276" fill="#261E40" font-family="Inter, Segoe UI, sans-serif" font-size="12.5" font-weight="500">foil logo? Target delivery before Q4.”</text>
+    <rect x="272" y="294" width="112" height="22" rx="11" fill="#EEF2FF" />
+    <text x="284" y="309" fill="#4F46E5" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="600">MOQ · 2,000 pcs</text>
+    <rect x="394" y="294" width="118" height="22" rx="11" fill="#FFF1EC" />
+    <text x="406" y="309" fill="#EA580C" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="600">Lead Time · Q4</text>
+
+    <!-- Synchronized ZH Translation Card -->
+    <rect x="256" y="348" width="332" height="148" rx="14" fill="#F5F3FF" stroke="#D5CDFF" stroke-width="1.2" />
+    <rect x="272" y="362" width="84" height="22" rx="11" fill="#6B5BFF" />
+    <text x="283" y="377" fill="#FFFFFF" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="700">中文同步对照</text>
+    <text x="368" y="377" fill="#5A4BFF" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="600">自动识别关键采购点</text>
+    <text x="272" y="408" fill="#1F1738" font-family="PingFang SC, Microsoft YaHei, Inter, sans-serif" font-size="12.5" font-weight="500">“能否告知 2,000 套天鹅绒内衬硬盒（烫金</text>
+    <text x="272" y="429" fill="#1F1738" font-family="PingFang SC, Microsoft YaHei, Inter, sans-serif" font-size="12.5" font-weight="500">Logo）的起订量与大货交期？期望在 Q4 前</text>
+    <text x="272" y="450" fill="#1F1738" font-family="PingFang SC, Microsoft YaHei, Inter, sans-serif" font-size="12.5" font-weight="500">完成交付。”</text>
+    <rect x="272" y="466" width="160" height="18" rx="9" fill="#FFFFFF" />
+    <text x="282" y="479" fill="#047857" font-family="Inter, Segoe UI, sans-serif" font-size="10" font-weight="600">✓ Matched Local RAG Spec</text>
+
+    <!-- Bottom Action Strip -->
+    <rect x="256" y="514" width="332" height="92" rx="14" fill="#1F1738" />
+    <text x="274" y="542" fill="#C4B5FD" font-family="Inter, Segoe UI, sans-serif" font-size="11" font-weight="600">POLICY-GROUNDED DRAFT READY</text>
+    <text x="274" y="564" fill="#FFFFFF" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="600">Approved Catalog + Brand Signature</text>
+    <rect x="274" y="576" width="124" height="20" rx="10" fill="#6B5BFF" fill-opacity="0.35" />
+    <text x="286" y="590" fill="#E9E5FF" font-family="Inter, Segoe UI, sans-serif" font-size="10" font-weight="600">4 Redlines Passed</text>
+    <rect x="480" y="564" width="94" height="30" rx="15" fill="url(#coralBtn)" />
+    <text x="501" y="583" fill="#FFFFFF" font-family="Inter, Segoe UI, sans-serif" font-size="11.5" font-weight="700">Apply Draft</text>
+
+    <!-- Pane 3: AI Copilot Strategy Panel -->
+    <text x="624" y="158" fill="#1F1738" font-family="Inter, Segoe UI, sans-serif" font-size="13.5" font-weight="700">AI Copilot</text>
+    <rect x="702" y="143" width="66" height="20" rx="10" fill="#F3F0FF" />
+    <text x="711" y="157" fill="#6B5BFF" font-family="Inter, Segoe UI, sans-serif" font-size="10" font-weight="700">SCORE 96</text>
+
+    <rect x="624" y="176" width="210" height="82" rx="12" fill="#F7F5FF" stroke="#DDD6FE" stroke-width="1" />
+    <text x="638" y="198" fill="#5A4BFF" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="700">01 · CLARIFY + QUOTE</text>
+    <rect x="638" y="210" width="166" height="7" rx="3.5" fill="#D4CCFA" />
+    <rect x="638" y="224" width="142" height="7" rx="3.5" fill="#E3DDFC" />
+    <rect x="638" y="238" width="102" height="7" rx="3.5" fill="#ECE8FD" />
+
+    <rect x="624" y="272" width="210" height="76" rx="12" fill="#FAFAFD" stroke="#ECE8F6" stroke-width="1" />
+    <text x="638" y="294" fill="#4C4468" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="700">02 · SAMPLE FIRST</text>
+    <rect x="638" y="306" width="154" height="7" rx="3.5" fill="#E4DFF2" />
+    <rect x="638" y="320" width="124" height="7" rx="3.5" fill="#EFEBF9" />
+
+    <rect x="624" y="362" width="210" height="108" rx="12" fill="#FFFFFF" stroke="#ECE8F6" stroke-width="1" />
+    <text x="638" y="384" fill="#1F1738" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="700">VERIFIED CITATIONS</text>
+    <rect x="638" y="396" width="182" height="24" rx="8" fill="#ECFDF5" />
+    <text x="650" y="412" fill="#047857" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="600">✓ Rigid Box Spec v3</text>
+    <rect x="638" y="428" width="182" height="24" rx="8" fill="#EEF2FF" />
+    <text x="650" y="444" fill="#4F46E5" font-family="Inter, Segoe UI, sans-serif" font-size="10.5" font-weight="600">✓ Q4 Lead Time Guide</text>
+  </g>
+
+  <!-- Right Floating Card: WhatsApp Live Translation (Clean Breathing Gap, Zero Overlap) -->
+  <g filter="url(#floatShadow)">
+    <rect x="872" y="84" width="364" height="544" rx="22" fill="#FFFFFF" stroke="#D1FAE5" stroke-width="1.8" />
+    <!-- Emerald Header -->
+    <path d="M872 106 Q872 84 894 84 H1214 Q1236 84 1236 106 V150 H872 Z" fill="url(#waHeader)" />
+    <circle cx="906" cy="117" r="15" fill="#FFFFFF" fill-opacity="0.22" />
+    <text x="898" y="122" fill="#FFFFFF" font-family="Inter, Segoe UI, sans-serif" font-size="13" font-weight="800">W</text>
+    <text x="932" y="113" fill="#FFFFFF" font-family="Inter, Segoe UI, sans-serif" font-size="14" font-weight="700">WhatsApp Live Translate</text>
+    <text x="932" y="131" fill="#D1FAE5" font-family="Inter, Segoe UI, sans-serif" font-size="11">Isolated Session · Auto Side-by-Side</text>
+
+    <!-- Incoming Message + Auto Translation -->
+    <rect x="890" y="172" width="328" height="114" rx="14" fill="#F8FAFC" stroke="#E2E8F0" stroke-width="1" />
+    <text x="906" y="196" fill="#0F172A" font-family="Inter, Segoe UI, sans-serif" font-size="12" font-weight="600">Buyer (London · EN)</text>
+    <text x="906" y="218" fill="#334155" font-family="Inter, Segoe UI, sans-serif" font-size="12">Can we add gold foil embossing on the lid?</text>
+    <line x1="906" y1="234" x2="1202" y2="234" stroke="#E2E8F0" stroke-width="1" />
+    <text x="906" y="256" fill="#059669" font-family="PingFang SC, Microsoft YaHei, Inter, sans-serif" font-size="12" font-weight="600">译：盒盖上可以增加烫金压纹工艺吗？</text>
+    <text x="906" y="275" fill="#64748B" font-family="Inter, Segoe UI, sans-serif" font-size="10">Synced to Customer Timeline · Just now</text>
+
+    <!-- Sales Rep Input (ZH) -> Instant EN Output -->
+    <rect x="890" y="304" width="328" height="134" rx="14" fill="#F5F3FF" stroke="#CFC7FF" stroke-width="1.2" />
+    <text x="906" y="328" fill="#5A4BFF" font-family="PingFang SC, Microsoft YaHei, Inter, sans-serif" font-size="11.5" font-weight="700">业务员输入（中文）→ 自动生成地道外贸英文</text>
+    <text x="906" y="350" fill="#1F1738" font-family="PingFang SC, Microsoft YaHei, Inter, sans-serif" font-size="12">完全支持，确认刀版后 7 天内可出打样。</text>
+    <rect x="906" y="366" width="296" height="56" rx="10" fill="#FFFFFF" stroke="#E0DBFF" stroke-width="1" />
+    <text x="918" y="388" fill="#1F1738" font-family="Inter, Segoe UI, sans-serif" font-size="11.5" font-weight="600">“Yes, gold foil embossing is supported.</text>
+    <text x="918" y="407" fill="#1F1738" font-family="Inter, Segoe UI, sans-serif" font-size="11.5" font-weight="600">Sample ready within 7 days after dieline.”</text>
+
+    <!-- Bottom Send Bar -->
+    <rect x="890" y="458" width="328" height="54" rx="14" fill="#FAFAFD" stroke="#E8E3F6" stroke-width="1.2" />
+    <text x="908" y="490" fill="#6D668A" font-family="Inter, Segoe UI, sans-serif" font-size="12">Type in Chinese → Auto-translate</text>
+    <rect x="1124" y="470" width="82" height="30" rx="15" fill="url(#violetBtn)" />
+    <text x="1146" y="489" fill="#FFFFFF" font-family="Inter, Segoe UI, sans-serif" font-size="11.5" font-weight="700">Send ↗</text>
+
+    <!-- Bottom Feature Chips -->
+    <rect x="890" y="532" width="158" height="68" rx="14" fill="#ECFDF5" />
+    <text x="906" y="560" fill="#047857" font-family="Inter, Segoe UI, sans-serif" font-size="11.5" font-weight="700">Alibaba Inquiry</text>
+    <text x="906" y="580" fill="#059669" font-family="Inter, Segoe UI, sans-serif" font-size="10.5">Auto-Parsed to CRM</text>
+
+    <rect x="1060" y="532" width="158" height="68" rx="14" fill="#FFF1EC" />
+    <text x="1076" y="560" fill="#C2410C" font-family="Inter, Segoe UI, sans-serif" font-size="11.5" font-weight="700">Unified 360° Log</text>
+    <text x="1076" y="580" fill="#EA580C" font-family="Inter, Segoe UI, sans-serif" font-size="10.5">Mail + Social + RFQ</text>
+  </g>
+</svg>
